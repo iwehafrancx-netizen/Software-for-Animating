@@ -531,22 +531,40 @@ function cameraMove(kind, secs, start = state.frame, followObj = null) {
 // ===========================================================================
 // Undo
 // ===========================================================================
-const undoStack = [];
-function pushUndo() {
-  undoStack.push({ keys: JSON.stringify([...keys]), pose: Object.fromEntries([...nodes].map(([id, o]) => [id, pack(o)])),
-    faces: objects.map((o) => [o.id, JSON.stringify(o.data.faceKeys || [])]), paths: objects.map((o) => [o.id, JSON.stringify(o.data.path || null)]), seconds: state.seconds });
-  if (undoStack.length > 80) undoStack.shift();
+const undoStack = [], redoStack = [];
+function snapshot() {
+  return { keys: JSON.stringify([...keys]), pose: Object.fromEntries([...nodes].map(([id, o]) => [id, pack(o)])),
+    faces: objects.map((o) => [o.id, JSON.stringify(o.data.faceKeys || [])]), paths: objects.map((o) => [o.id, JSON.stringify(o.data.path || null)]),
+    seconds: state.seconds, texts: JSON.stringify(texts), clips: sound.clips.map((c) => [c.id, c.start, c.volume, c.kind]), picked: [...selKeys] };
 }
-function undo() {
-  const u = undoStack.pop(); if (!u) { toast('Nothing to undo'); return; }
+function restore(u) {
   keys.clear(); for (const [f, k] of JSON.parse(u.keys)) keys.set(f, k);
   for (const [id, t] of Object.entries(u.pose)) { const o = nodes.get(id); if (o) unpack(o, t); }
   for (const [id, f] of u.faces) { const o = objectById(id); if (o && o.data.faceKeys) o.data.faceKeys = JSON.parse(f); }
   for (const [id, p] of u.paths) { const o = objectById(id); if (o) o.data.path = JSON.parse(p) || undefined; }
+  if (u.texts) { texts.length = 0; texts.push(...JSON.parse(u.texts)); }
+  if (u.clips) for (const [id, start, volume, kind] of u.clips) { const c = sound.byId(id); if (c) { c.start = start; c.volume = volume; c.kind = kind; } }
   state.seconds = u.seconds; $('seconds').value = u.seconds; drawTicks();
-  tracksDirty = true; drawKeyDots(); evaluate(state.frame); updateFaceUI(); drawPath(); changed();
-  toast('↩️ Undone');
+  tracksDirty = true;
+  selKeys.clear(); const still = keyFramesShown(); for (const f of u.picked || []) if (still.has(f)) selKeys.add(f); // picks come back too
+  tracksDirty = true; drawKeyDots(); evaluate(state.frame); updateFaceUI(); updateClipUI(); updateTextUI(); drawPath(); changed();
 }
+// call this BEFORE changing something, so it can be undone
+function pushUndo() {
+  undoStack.push(snapshot()); redoStack.length = 0;
+  if (undoStack.length > 80) undoStack.shift();
+  updateUndoButtons();
+}
+function undo() {
+  const u = undoStack.pop(); if (!u) { toast('Nothing to undo'); return; }
+  redoStack.push(snapshot()); restore(u); updateUndoButtons(); toast('↩️ Undone');
+}
+function redo() {
+  const u = redoStack.pop(); if (!u) { toast('Nothing to redo'); return; }
+  undoStack.push(snapshot()); restore(u); updateUndoButtons(); toast('↪️ Redone');
+}
+function forgetHistory() { undoStack.length = 0; redoStack.length = 0; updateUndoButtons(); }
+function updateUndoButtons() { $('btnUndo').disabled = !undoStack.length; $('btnRedo').disabled = !redoStack.length; }
 
 // ===========================================================================
 // Picking (one thing, or several with Shift)
@@ -919,30 +937,142 @@ function nextBeat() {
   const f = beats.map((b) => Math.round(b * state.fps)).find((b) => b > state.frame);
   if (f !== undefined && f < totalFrames()) { stop(); setFrame(f); }
 }
+const selKeys = new Set();   // picked keyframes (frame numbers)
+let keyDrag = null;          // while dragging picked keyframes
+// which saved poses a keyframe action changes: the picked things, or everything if nothing is picked
+const keyIds = () => (selected || multi.length ? nodesOfSelection() : [...nodes.keys()]);
+const keyObjs = () => (selected || multi.length ? selObjs() : objects).filter((o) => o.data.faceKeys);
+function keyFramesShown() {
+  const fr = new Set(); const mine = new Set(keyIds());
+  for (const [f, k] of keys) if (Object.keys(k).some((id) => mine.has(id))) fr.add(f);
+  for (const o of keyObjs()) for (const [f] of o.data.faceKeys) fr.add(f);
+  return fr;
+}
 function drawKeyDots() {
   const el = $('keyDots'); el.innerHTML = '';
   const mine = new Set(selected || multi.length ? nodesOfSelection() : []);
+  const shift = keyDrag ? keyDrag.delta : 0, moving = keyDrag ? new Set(keyDrag.frames.map((f) => f + shift)) : selKeys;
   for (const [f, k] of keys) {
     if (f >= totalFrames()) continue;
     const d = document.createElement('div');
     const my = Object.keys(k).filter((id) => mine.has(id));
-    d.className = 'keydot' + (!my.length ? '' : my.every((id) => k[id][10] === 1) ? ' move' : ' mine');
-    d.style.left = pct(f) + '%';
+    d.className = 'keydot' + (!my.length ? '' : my.every((id) => k[id][10] === 1) ? ' move' : ' mine') + (moving.has(f) ? ' sel' : '');
+    d.style.left = pct(f) + '%'; d.title = 'Keyframe on frame ' + f + ' — click to pick, Shift+click to pick more, drag to move';
     el.appendChild(d);
   }
   for (const o of selObjs()) if (o.data.faceKeys) for (const [f] of o.data.faceKeys) {
-    const d = document.createElement('div'); d.className = 'facedot'; d.style.left = pct(f) + '%'; el.appendChild(d);
+    const d = document.createElement('div'); d.className = 'facedot' + (moving.has(f) ? ' sel' : ''); d.style.left = pct(f) + '%'; el.appendChild(d);
   }
+  const n = selKeys.size;
+  $('keySelBar').hidden = !n;
+  if (n) $('keySelInfo').textContent = `🟡 ${n} keyframe${n > 1 ? 's' : ''} picked`;
   updateTimelineUI();
 }
 function trackFrame(e) {
   const r = $('trackIn').getBoundingClientRect();
   return Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (totalFrames() - 1));
 }
+// the keyframe under the mouse (within a few pixels), or null
+function keyAt(e) {
+  const r = $('trackIn').getBoundingClientRect(), total = Math.max(1, totalFrames() - 1);
+  let best = null, bd = 8;
+  for (const f of keyFramesShown()) { const x = r.left + f / total * r.width, d = Math.abs(e.clientX - x); if (d < bd) { bd = d; best = f; } }
+  return best;
+}
+// move the picked keyframes by delta frames, starting from a saved copy (base)
+function shiftKeys(base, frames, delta) {
+  keys.clear(); for (const [f, k] of JSON.parse(base.keys)) keys.set(f, k);
+  const ids = new Set(keyIds()), set = new Set(frames), moved = [];
+  for (const f of frames) { const k = keys.get(f); if (!k) continue; for (const id of Object.keys(k)) if (ids.has(id)) { moved.push([f + delta, id, k[id]]); delete k[id]; } if (!Object.keys(k).length) keys.delete(f); }
+  for (const [f, id, t] of moved) putKey(f, id, t);
+  for (const [id, fk] of base.faces) {
+    const o = objectById(id); if (!o) continue;
+    const list = JSON.parse(fk);
+    if (!keyObjs().includes(o)) { o.data.faceKeys = list; continue; }
+    const stay = list.filter(([f]) => !set.has(f)), go = list.filter(([f]) => set.has(f)).map(([f, fc]) => [f + delta, fc]);
+    const goF = new Set(go.map(([f]) => f));
+    o.data.faceKeys = stay.filter(([f]) => !goF.has(f)).concat(go).sort((a, b) => a[0] - b[0]);
+  }
+  tracksDirty = true;
+}
+function deletePickedKeys() {
+  if (!selKeys.size) return false;
+  pushUndo();
+  const ids = new Set(keyIds());
+  for (const f of selKeys) { const k = keys.get(f); if (!k) continue; for (const id of Object.keys(k)) if (ids.has(id)) delete k[id]; if (!Object.keys(k).length) keys.delete(f); }
+  for (const o of keyObjs()) o.data.faceKeys = o.data.faceKeys.filter(([f]) => !selKeys.has(f));
+  const n = selKeys.size; selKeys.clear();
+  tracksDirty = true; drawKeyDots(); evaluate(state.frame); updateFaceUI(); changed();
+  toast(`🗑️ ${n} keyframe${n > 1 ? 's' : ''} deleted`);
+  return true;
+}
+let keyClip = null, lastCopied = null;
+function copyPickedKeys() {
+  if (!selKeys.size) return false;
+  const ids = new Set(keyIds()), first = Math.min(...selKeys);
+  keyClip = { poses: [], faces: [] };
+  for (const f of selKeys) { const k = keys.get(f); if (k) for (const id of Object.keys(k)) if (ids.has(id)) keyClip.poses.push([f - first, id, k[id]]); }
+  for (const o of keyObjs()) for (const [f, fc] of o.data.faceKeys) if (selKeys.has(f)) keyClip.faces.push([f - first, o.id, fc]);
+  lastCopied = 'keys';
+  toast(`📋 ${selKeys.size} keyframe${selKeys.size > 1 ? 's' : ''} copied. Move the red line and press Ctrl+V to paste.`);
+  return true;
+}
+function pasteKeys() {
+  if (!keyClip) return false;
+  pushUndo();
+  const at = state.frame; let last = at;
+  selKeys.clear();
+  for (const [d, id, t] of keyClip.poses) if (nodes.has(id)) { putKey(at + d, id, t); selKeys.add(at + d); last = Math.max(last, at + d); }
+  for (const [d, oid, fc] of keyClip.faces) { const o = objectById(oid); if (o) { putFace(o, at + d, fc); selKeys.add(at + d); last = Math.max(last, at + d); } }
+  ensureLength(last); tracksDirty = true; drawKeyDots(); evaluate(state.frame); changed();
+  toast('📥 Keyframes pasted at frame ' + at);
+  return true;
+}
+function unpickKeys() { if (selKeys.size) { selKeys.clear(); drawKeyDots(); } }
+
 let scrubbing = false;
-$('track').addEventListener('pointerdown', (e) => { stop(); scrubbing = true; $('track').setPointerCapture(e.pointerId); setFrame(trackFrame(e)); updateFaceUI(); });
-$('track').addEventListener('pointermove', (e) => { if (scrubbing) setFrame(trackFrame(e)); });
-$('track').addEventListener('pointerup', () => { scrubbing = false; updateFaceUI(); });
+$('track').addEventListener('pointerdown', (e) => {
+  stop(); $('track').setPointerCapture(e.pointerId);
+  const f = keyAt(e);
+  if (f !== null) {
+    // a keyframe: pick it (Shift = pick more / unpick), then drag to move
+    if (e.shiftKey) { if (selKeys.has(f)) selKeys.delete(f); else selKeys.add(f); }
+    else if (!selKeys.has(f)) { selKeys.clear(); selKeys.add(f); }
+    if (selKeys.has(f)) { keyDrag = { x: e.clientX, base: snapshot(), frames: [...selKeys], delta: 0 }; }
+    setFrame(f); drawKeyDots(); updateFaceUI();
+    return;
+  }
+  if (!e.shiftKey) unpickKeys();
+  scrubbing = true; setFrame(trackFrame(e)); updateFaceUI();
+});
+$('track').addEventListener('pointermove', (e) => {
+  if (keyDrag) {
+    const r = $('trackIn').getBoundingClientRect();
+    let delta = Math.round((e.clientX - keyDrag.x) / r.width * (totalFrames() - 1));
+    delta = Math.max(delta, -Math.min(...keyDrag.frames));               // not before frame 0
+    delta = Math.min(delta, totalFrames() - 1 - Math.max(...keyDrag.frames)); // not past the end
+    if (delta !== keyDrag.delta) {
+      keyDrag.delta = delta; shiftKeys(keyDrag.base, keyDrag.frames, delta);
+      setFrame(keyDrag.frames[0] + delta); drawKeyDots();
+    }
+    return;
+  }
+  if (scrubbing) setFrame(trackFrame(e));
+});
+$('track').addEventListener('pointerup', () => {
+  if (keyDrag) {
+    if (keyDrag.delta) {
+      undoStack.push(keyDrag.base); redoStack.length = 0; updateUndoButtons();
+      const d = keyDrag.delta; selKeys.clear(); for (const f of keyDrag.frames) selKeys.add(f + d);
+      toast(`↔️ Moved ${keyDrag.frames.length} keyframe${keyDrag.frames.length > 1 ? 's' : ''} by ${d > 0 ? '+' : ''}${d} frames`); changed();
+    }
+    keyDrag = null; drawKeyDots(); evaluate(state.frame); updateFaceUI();
+  }
+  scrubbing = false; updateFaceUI();
+});
+$('keySelDelete').onclick = deletePickedKeys;
+$('keySelCopy').onclick = copyPickedKeys;
+$('keySelNone').onclick = unpickKeys;
 
 function play() {
   if (state.frame >= totalFrames() - 1) setFrame(0);
@@ -957,8 +1087,9 @@ $('tPrev').onclick = () => { stop(); setFrame(state.frame - 1); };
 $('tNext').onclick = () => { stop(); setFrame(state.frame + 1); };
 $('keySave').onclick = () => { pushUndo(); saveKey(); toast('📸 Pose saved on frame ' + state.frame); };
 $('keyDelete').onclick = () => {
+  if (deletePickedKeys()) return;
   pushUndo();
-  if (deleteKey(state.frame, selected || multi.length ? nodesOfSelection() : null)) toast('❌ Pose removed'); else { undoStack.pop(); toast('No saved pose on this frame'); }
+  if (deleteKey(state.frame, selected || multi.length ? nodesOfSelection() : null)) toast('❌ Pose removed'); else { undoStack.pop(); updateUndoButtons(); toast('No saved pose on this frame'); }
 };
 $('autoKey').onchange = (e) => { state.autoKey = e.target.checked; changed(); };
 $('ease').onchange = (e) => { state.ease = e.target.value; evaluate(state.frame); changed(); };
@@ -1062,6 +1193,7 @@ const MIRROR = { armL: 'armR', armR: 'armL', forearmL: 'forearmR', forearmR: 'fo
 function copyPose() {
   const o = selObj(); if (!isCharacter(o) || multi.length) return;
   poseClip = {}; for (const name of Object.keys(o.joints)) if (name !== 'root') poseClip[name] = charQ(o, name).toArray();
+  lastCopied = 'pose';
   toast('📋 Pose copied');
 }
 function pastePose(mirror = false) {
@@ -1098,7 +1230,7 @@ $('pathGo').onclick = () => {
     pushUndo();
     const [a, b] = followPath(o, $('pathMove').value, $('pathSpeed').value);
     drawKeyDots(); changed(); toast(`🛤️ Following the path: frames ${a} → ${b}`); setFrame(a); play();
-  } catch (err) { undoStack.pop(); toast('🛤️ ' + err.message); }
+  } catch (err) { undoStack.pop(); updateUndoButtons(); toast('🛤️ ' + err.message); }
 };
 
 // faces
@@ -1155,7 +1287,7 @@ for (const M of CAM_MOVES) {
       const follow = objectById($('camFollow').value);
       const [a, z] = cameraMove(M.id, +$('camSecs').value, state.frame, follow);
       drawKeyDots(); changed(); toast(`${M.emoji} ${M.label}: frames ${a} → ${z}`); setView('shot'); setFrame(a); play();
-    } catch (err) { undoStack.pop(); toast(err.message); }
+    } catch (err) { undoStack.pop(); updateUndoButtons(); toast(err.message); }
   };
   $('camGrid').appendChild(b);
 }
@@ -1194,7 +1326,7 @@ $('btnResetPart').onclick = () => {
 $('btnDelete').onclick = () => {
   const list = selObjs(); if (!list.length) return;
   for (const o of list) removeObject(o);
-  undoStack.length = 0; selectNode(null);
+  forgetHistory(); selectNode(null);
   toast('🗑️ Deleted ' + (list.length > 1 ? list.length + ' things' : list[0].name));
 };
 async function duplicate() {
@@ -1425,7 +1557,7 @@ function serialize() {
 async function load(p) {
   stop(); setView('free'); selectNode(null);
   for (const o of [...objects]) { scene.remove(o.root); for (const part of o.parts) { nodes.delete(part.nodeId); restPose.delete(part.nodeId); } }
-  objects.length = 0; keys.clear(); undoStack.length = 0; sound.clear(); texts.length = 0; selClip = null; selText = null;
+  objects.length = 0; keys.clear(); forgetHistory(); selKeys.clear(); sound.clear(); texts.length = 0; selClip = null; selText = null;
   Object.assign(state, { fps: p.fps || 30, seconds: p.seconds || 5, ease: p.ease || 'smooth', autoKey: p.autoKey !== false });
   nextId = p.nextId || 1;
   for (const o of p.objects || []) { try { await addObject(o.type, o.data, o.id, false); } catch (e) { console.error('Could not load', o.type, e); } }
@@ -1462,6 +1594,7 @@ $('btnNew').onclick = async () => {
   await load({ objects: [] }); await starterScene(); toast('🆕 Fresh start!');
 };
 $('btnUndo').onclick = undo;
+$('btnRedo').onclick = redo;
 
 // ===========================================================================
 // Make the video
@@ -1669,7 +1802,10 @@ window.addEventListener('keydown', (e) => {
   if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
   if (!$('skinModal').hidden || !$('renderModal').hidden || !$('aiModal').hidden) return;
   const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if (ctrl && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); redo(); return; }
   if (ctrl && k === 'z') { e.preventDefault(); undo(); return; }
+  if (ctrl && k === 'c' && selKeys.size) { e.preventDefault(); copyPickedKeys(); return; }
+  if (ctrl && k === 'v' && !e.shiftKey && lastCopied === 'keys') { e.preventDefault(); pasteKeys(); return; }
   if (ctrl && k === 'c') { e.preventDefault(); copyPose(); return; }
   if (ctrl && k === 'v') { e.preventDefault(); pastePose(e.shiftKey); return; }
   if (ctrl && k === 'd') { e.preventDefault(); duplicate(); return; }
@@ -1677,13 +1813,13 @@ window.addEventListener('keydown', (e) => {
   if (e.key === ' ') { e.preventDefault(); state.playing ? stop() : play(); }
   else if (e.key === 'ArrowRight') { stop(); setFrame(state.frame + 1); updateFaceUI(); }
   else if (e.key === 'ArrowLeft') { stop(); setFrame(state.frame - 1); updateFaceUI(); }
-  else if (e.key === 'Delete' || e.key === 'Backspace') { if (selObjs().length) $('btnDelete').click(); }
+  else if (e.key === 'Delete' || e.key === 'Backspace') { if (!deletePickedKeys() && selObjs().length) $('btnDelete').click(); }
   else if (k === 'b') nextBeat();
   else if (k === 'w') setMode('translate');
   else if (k === 'e') setMode('rotate');
   else if (k === 'r') setMode('scale');
   else if (e.key === 'Enter' && drawingPath) stopPathDrawing();
-  else if (e.key === 'Escape') { if (drawingPath) stopPathDrawing(); else selectNode(null); }
+  else if (e.key === 'Escape') { if (drawingPath) stopPathDrawing(); else if (selKeys.size) unpickKeys(); else selectNode(null); }
 });
 let toastTimer = null;
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2800); }
@@ -1712,7 +1848,7 @@ async function start() {
     if (saved) { await load(JSON.parse(saved)); loaded = objects.length > 0; if (loaded) toast('👋 Welcome back! Your last animation is open.'); }
   } catch (e) { console.error(e); }
   if (!loaded) await starterScene();
-  drawKeyDots(); setFrame(state.frame); updatePip(); updateSoundUI(); refreshFollowList();
+  drawKeyDots(); setFrame(state.frame); updatePip(); updateUndoButtons(); updateSoundUI(); refreshFollowList();
   try { if (!localStorage.getItem('blocky-animator-helped')) $('helpModal').hidden = false; } catch (e) { $('helpModal').hidden = false; }
   requestAnimationFrame(loop);
 }

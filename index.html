@@ -21,6 +21,7 @@
   <div class="logo">🧱 Blocky Animator</div>
   <nav class="top-buttons" aria-label="Project">
     <button id="btnUndo" title="Undo the last change (Ctrl+Z)">↩️ <span>Undo</span></button>
+    <button id="btnRedo" title="Redo what you undid (Ctrl+Y or Ctrl+Shift+Z)">↪️ <span>Redo</span></button>
     <button id="btnSave" title="Download your project as a file">💾 <span>Save</span></button>
     <button id="btnOpen" title="Open a project file you saved">📂 <span>Open</span></button>
     <button id="btnNew" title="Start a new animation">🆕 <span>New</span></button>
@@ -285,6 +286,12 @@
       <button id="keyDelete" title="Forget the saved pose on this frame">❌ Remove pose</button>
     </div>
     <label class="small" title="Save the pose by itself every time you move something"><input type="checkbox" id="autoKey" checked> Auto-save</label>
+    <div id="keySelBar" class="seg key-sel" hidden>
+      <span id="keySelInfo"></span>
+      <button id="keySelCopy" title="Copy the picked keyframes (Ctrl+C). Then move the red line and press Ctrl+V.">📋 Copy</button>
+      <button id="keySelDelete" class="red" title="Delete the picked keyframes (Delete key)">🗑️ Delete</button>
+      <button id="keySelNone" title="Unpick the keyframes (Esc)">✖</button>
+    </div>
     <span class="spacer"></span>
     <label class="small">Length <input type="number" id="seconds" min="1" max="300" value="5" step="1" title="How long the animation is, in seconds"> sec</label>
     <button id="btnSettings" title="More settings">⚙️</button>
@@ -417,7 +424,8 @@
     </ol>
     <p><b>Looking around:</b> left-drag = spin, right-drag = slide, wheel = zoom. Phone: 1 finger spins, 2 fingers zoom/slide.</p>
     <p><b>Picking:</b> click a chest once = whole body, again = just the body. <b>Shift+click</b> = pick more than one. Ctrl+A = pick everything.</p>
-    <p><b>Keys:</b> B next beat · Space play · ← → frame by frame · Ctrl+Z undo · Ctrl+C / Ctrl+V copy/paste pose · Ctrl+D copy thing · Delete · W/E/R move/turn/size</p>
+    <p><b>Keyframes:</b> click a dot on the timeline to pick it, <b>Shift+click</b> more dots to pick several, drag to move them, Delete to remove, Ctrl+C / Ctrl+V to copy them.</p>
+    <p><b>Keys:</b> Ctrl+Y redo · B next beat · Space play · ← → frame by frame · Ctrl+Z undo · Ctrl+C / Ctrl+V copy/paste pose · Ctrl+D copy thing · Delete · W/E/R move/turn/size</p>
     <p>Your work is kept in this browser by itself. Use 💾 Save to keep a file.</p>
     <button id="helpClose" class="wide green">Got it!</button>
   </div>

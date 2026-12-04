@@ -31,6 +31,7 @@ Each button also has a tooltip (`title`) in plain words, and the ids below are s
 | id | Label | What it does |
 |---|---|---|
 | `btnUndo` | ↩️ Undo | Undo the last change (Ctrl+Z) |
+| `btnRedo` | ↪️ Redo | Redo what was undone (Ctrl+Y or Ctrl+Shift+Z) |
 | `btnSave` | 💾 Save | Download the project as a `.blocky.json` file |
 | `btnOpen` | 📂 Open | Open a saved project file |
 | `btnNew` | 🆕 New | Start over (asks first) |
@@ -116,11 +117,12 @@ Sections appear only when they make sense.
 |---|---|
 | `tFirst` `tPrev` `tPlay` `tNext` `tLast` | Go to start, back 1 frame (←), play/stop (Space), forward 1 frame (→), go to end |
 | `frameLabel` | The current frame and time |
-| `keySave` / `keyDelete` | Save or remove the picked thing's pose on this frame |
+| `keySave` / `keyDelete` | Save or remove the picked thing's pose on this frame (if keyframes are picked, `keyDelete` removes those) |
+| `keySelBar` | Shown when keyframes are picked: `keySelInfo` (how many), `keySelCopy`, `keySelDelete`, `keySelNone` |
 | `autoKey` | Auto-save: moving something saves its pose by itself (on by default) |
 | `seconds` | How long the animation is |
 | `btnSettings` | `fps` (24/30/60) and `ease` (smooth or straight in-betweens) |
-| `track` | Click or drag to pick a moment (the **red line**). Dots are saved poses: yellow = the picked thing, small = from a ready-made move, pink diamonds = face changes. Blue marks are music beats (tall = every 4th). The B key jumps to the next beat |
+| `track` | Click or drag to pick a moment (the **red line**). Dots are saved poses: yellow = the picked thing, small = from a ready-made move, pink diamonds = face changes. Blue marks are music beats (tall = every 4th). The B key jumps to the next beat. **Keyframes:** click a dot to pick it, Shift+click more dots to pick several, drag a picked dot to move them all, Delete removes them, Ctrl+C / Ctrl+V copies them to the red line, Esc unpicks. They act on the picked things' keys, or on everything when nothing is picked |
 | `audioLane` | Sound clips (green = music, blue = voice, orange = effect). Drag to move them; they snap to the red line and to beats. Click to pick |
 | `textLane` | Words on the video (purple). Drag to move them, click to edit |
 

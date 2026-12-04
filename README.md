@@ -31,7 +31,8 @@ Not made by or connected to Mojang, Microsoft or Roblox.
 - **🤖 AI helper:**
   - describe a scene, copy the message into Claude or ChatGPT, then paste the answer back and it builds the animation
   - every button and command is documented in [`AI_GUIDE.md`](AI_GUIDE.md), so AI tools can understand the app
-- Copy, paste and mirror poses, duplicate, undo, and auto-save in the browser.
+- **Keyframes like a real animation program:** click a dot on the timeline to pick it, **Shift+click** to pick several, drag to move them, Delete to remove, Ctrl+C / Ctrl+V to copy them.
+- **Undo and Redo** (Ctrl+Z / Ctrl+Y), copy, paste and mirror poses, duplicate, and auto-save in the browser.
 
 ## How to animate
 
