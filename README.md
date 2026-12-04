@@ -50,7 +50,7 @@ There's no build step. This folder already is the website.
 
 1. On GitHub, open this repo → **Settings** → **Pages**.
 2. Pick **Deploy from a branch**, branch **main**, folder **/ (root)**, then **Save**.
-3. After about a minute it's at `https://iwehafrancx-netizen.github.io/software-for-animating/`.
+3. After about a minute it's at `https://iwehafrancx-netizen.github.io/Software-for-Animating/`.
 
 On a free GitHub account, Pages only works when the repo is **public** (Settings → General → Danger Zone → Change visibility).
 
