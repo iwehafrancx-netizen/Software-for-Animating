@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blocky Animator</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": { "three": "./lib/three.module.js" } }
+</script>
+</head>
+<body>
+
+<header id="topbar">
+  <div class="logo">🧱 Blocky Animator</div>
+  <div class="steps">
+    <span>1 ➕ Add stuff</span><span>2 🎥 Place camera</span><span>3 🕐 Pick a frame</span><span>4 🤸 Move parts</span><span>5 🎬 Make video</span>
+  </div>
+  <div class="top-buttons">
+    <button id="btnUndo" title="Undo (Ctrl+Z)">↩️ Undo</button>
+    <button id="btnSave" title="Download your project file">💾 Save</button>
+    <button id="btnOpen" title="Open a project file">📂 Open</button>
+    <button id="btnNew" title="Start over">🆕 New</button>
+    <button id="btnHelp" class="yellow">❓ Help</button>
+  </div>
+</header>
+
+<main id="layout">
+  <!-- LEFT: add stuff -->
+  <aside id="left" class="panel">
+    <h2>➕ Add stuff</h2>
+    <button class="big" id="addPixel"><span class="ico">🟩</span>Minecraft guy</button>
+    <button class="big" id="addBlocky"><span class="ico">🟨</span>Roblox guy</button>
+    <div class="row">
+      <button class="big grow" id="addBlock"><span class="ico">🧱</span>Block</button>
+      <select id="blockType" title="Block type">
+        <option value="grass">Grass</option>
+        <option value="dirt">Dirt</option>
+        <option value="stone">Stone</option>
+        <option value="planks">Wood</option>
+        <option value="log">Log</option>
+        <option value="sand">Sand</option>
+        <option value="brick">Brick</option>
+        <option value="leaves">Leaves</option>
+      </select>
+    </div>
+    <button class="big" id="addModel"><span class="ico">📦</span>Upload 3D model</button>
+    <p class="tip">.glb or .gltf files. Models with bones can be posed bone by bone.</p>
+
+    <h2>🌄 World</h2>
+    <label class="row">Sky <input type="color" id="skyColor" value="#87ceeb"></label>
+    <label class="row"><input type="checkbox" id="showGround" checked> Grass floor</label>
+  </aside>
+
+  <!-- CENTER: the 3D view -->
+  <section id="center">
+    <div id="viewTabs">
+      <button id="viewFree" class="tab on">👀 Look around</button>
+      <button id="viewShot" class="tab">🎥 Camera view</button>
+      <button id="camHere" class="green" title="Move the video camera to what you see now">🎥 Put camera here</button>
+    </div>
+    <div id="viewport">
+      <canvas id="canvas"></canvas>
+      <div id="hint">Click a body part to pick it. Drag the colored rings to move it.</div>
+    </div>
+  </section>
+
+  <!-- RIGHT: selected thing -->
+  <aside id="right" class="panel">
+    <h2>👆 Picked</h2>
+    <div id="selNone" class="tip">Nothing picked. Click something in the 3D view.</div>
+    <div id="selBox" hidden>
+      <div id="selName" class="selname"></div>
+      <div id="partChips" class="chips"></div>
+      <select id="partSelect" hidden></select>
+      <div class="modes">
+        <button id="modeMove" class="mode">✋<br>Move</button>
+        <button id="modeTurn" class="mode">🔄<br>Turn</button>
+        <button id="modeSize" class="mode">📏<br>Size</button>
+      </div>
+      <label class="row" id="colorRow" hidden>Color <input type="color" id="partColor"></label>
+      <button class="big" id="btnSkin" hidden><span class="ico">🎨</span>Upload skin (.png)</button>
+      <button class="big" id="btnResetPart"><span class="ico">🔁</span>Reset this part</button>
+      <button class="big red" id="btnDelete"><span class="ico">🗑️</span>Delete</button>
+    </div>
+  </aside>
+</main>
+
+<!-- BOTTOM: timeline -->
+<footer id="timeline">
+  <div class="tl-row">
+    <button id="tFirst" title="Go to start">⏮</button>
+    <button id="tPrev" title="Back 1 frame (←)">◀</button>
+    <button id="tPlay" class="play" title="Play / stop (Space)">▶️ Play</button>
+    <button id="tNext" title="Forward 1 frame (→)">▶</button>
+    <button id="tLast" title="Go to end">⏭</button>
+    <div id="frameLabel">Frame 0</div>
+    <button id="keySave" class="green" title="Remember how everything looks on this frame">📸 Save pose</button>
+    <button id="keyDelete" title="Forget the pose on this frame">❌ Remove pose</button>
+    <label class="small"><input type="checkbox" id="autoKey" checked> Auto-save pose</label>
+    <span class="spacer"></span>
+    <label class="small">Moves
+      <select id="ease"><option value="smooth">Smooth</option><option value="linear">Straight</option></select>
+    </label>
+    <label class="small">FPS
+      <select id="fps"><option>24</option><option selected>30</option><option>60</option></select>
+    </label>
+    <label class="small">Length <input type="number" id="seconds" min="1" max="120" value="5" step="1"> sec</label>
+    <button id="btnRender" class="yellow big-render">🎬 Make video</button>
+  </div>
+  <div id="track">
+    <div id="ticks"></div>
+    <div id="keyDots"></div>
+    <div id="playhead"></div>
+  </div>
+</footer>
+
+<!-- hidden file inputs -->
+<input type="file" id="fileModel" accept=".glb,.gltf" hidden>
+<input type="file" id="fileSkin" accept="image/png" hidden>
+<input type="file" id="fileProject" accept=".json,.blocky" hidden>
+
+<!-- render dialog -->
+<div id="renderModal" class="modal" hidden>
+  <div class="modal-box">
+    <h2>🎬 Make video</h2>
+    <div id="renderSetup">
+      <label class="row">Size
+        <select id="renderSize">
+          <option value="1280x720" selected>720p (1280×720)</option>
+          <option value="1920x1080">1080p (1920×1080)</option>
+          <option value="1080x1920">Shorts / TikTok (1080×1920)</option>
+        </select>
+      </label>
+      <p class="tip">The video is made from the 🎥 camera. It plays your whole animation once, so it takes as long as the animation.</p>
+      <button id="renderGo" class="big green"><span class="ico">⏺️</span>Start</button>
+    </div>
+    <div id="renderProgress" hidden>
+      <div class="bar"><div id="renderBar"></div></div>
+      <p id="renderText">Recording…</p>
+    </div>
+    <div id="renderDone" hidden>
+      <video id="renderVideo" controls></video>
+      <a id="renderLink" class="big green linkbtn" download>⬇️ Download video</a>
+    </div>
+    <button id="renderClose" class="big">Close</button>
+  </div>
+</div>
+
+<!-- help dialog -->
+<div id="helpModal" class="modal" hidden>
+  <div class="modal-box">
+    <h2>❓ How to animate</h2>
+    <ol class="help">
+      <li><b>➕ Add stuff.</b> Click <i>Minecraft guy</i>, <i>Roblox guy</i> or <i>Block</i> on the left.</li>
+      <li><b>🎥 Place the camera.</b> Look around until you like the view, then click <i>Put camera here</i>. Click <i>Camera view</i> to see exactly what the video will show.</li>
+      <li><b>🕐 Pick a frame.</b> Click on the timeline at the bottom. 30 frames = 1 second.</li>
+      <li><b>🤸 Move parts.</b> Click an arm, leg, head or the body, then drag the colored rings or arrows. The pose is saved on that frame by itself (a 🟡 dot shows up).</li>
+      <li><b>Do it again</b> a bit later on the timeline. The app fills in the frames in between for you.</li>
+      <li><b>▶️ Play</b> to watch it. <b>🎬 Make video</b> to download it.</li>
+    </ol>
+    <p><b>Looking around:</b> left-drag = spin, right-drag = slide, wheel = zoom. On a phone: one finger = spin, two fingers = zoom/slide.</p>
+    <p><b>Keys:</b> Space = play, ← → = frame by frame, Ctrl+Z = undo, Delete = delete picked thing, W/E/R = move/turn/size.</p>
+    <p><b>Your work</b> is kept in this browser automatically. Use 💾 Save to keep a file of it.</p>
+    <button id="helpClose" class="big green">Got it!</button>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
