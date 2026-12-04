@@ -1,0 +1,29 @@
+# Blocky Animator
+
+> A free, browser-only 3D animator for Minecraft-style and Roblox-style videos (YouTube, Shorts, TikTok). Made to be easy for complete beginners. No server, no account. 30 frames per second by default.
+
+Main features:
+
+- Minecraft and Roblox style characters with elbows and knees
+- Upload .glb, .fbx or .obj models (auto-rigged) and .png skins
+- 12 ready-made moves
+- Walk along a drawn path
+- 18 face expressions and separate eye, brow and mouth parts
+- Auto talk and auto blink
+- Camera moves
+- Music with beat detection, recorded voice and built-in sound effects on a timeline lane
+- Words on the video
+- MP4 export from 180p to 4K, in 16:9, 9:16 or 1:1
+
+## Docs
+
+- [AI guide](AI_GUIDE.md): every button id, the JSON command language, the `window.blocky` JavaScript API, the export details and the project file format
+- [README](README.md): what it does, and how to host and run it
+
+## Commands
+
+- [Command reference](js/ai.js): the `COMMANDS` text. It is also returned by `blocky.help()` in the page.
+
+## Optional
+
+- [Main program](js/app.js)

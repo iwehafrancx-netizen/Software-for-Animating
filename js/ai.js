@@ -1,0 +1,122 @@
+// AI helper: a simple list of commands (JSON) that any AI (Claude, ChatGPT…) can write
+// to build and animate a scene. The app runs them one by one.
+// The same commands can be run from the browser console: blocky.run([...])
+
+export const COMMANDS = `
+Each command is an object with "do". Frames: the animation runs at FPS frames per second (frame 0 = start).
+Distances are in blocks (1 block = 1 unit). The ground is at height 0. A character is about 2 blocks tall.
+"at" on the ground is [x, z]. +x is to the right of the default view, +z is toward the default camera.
+"turn" is in degrees around the up axis: 0 = facing +z (toward the default camera), 90 = facing +x, 180 = facing away.
+
+ADD THINGS
+{"do":"add","what":"minecraft","name":"Steve","at":[0,0],"turn":0}
+{"do":"add","what":"roblox","name":"Noob","at":[2,0]}
+{"do":"add","what":"block","block":"stone","at":[3,-2]}      block: grass dirt stone planks log sand brick leaves
+{"do":"delete","who":"Noob"}
+{"do":"clear"}                                                 remove everything and start empty
+
+PLACE / POSE (saved on a frame)
+{"do":"place","who":"Steve","frame":0,"at":[1,2],"turn":180}
+{"do":"pose","who":"Steve","frame":30,"joints":{"armR":[-90,0,0],"head":[0,30,0]}}
+   joints: head body armL forearmL armR forearmR legL shinL legR shinR (forearm = elbow, shin = knee)
+   values are [x, y, z] degrees from standing straight:
+   arms/legs x: minus = forward, plus = back · elbows x: minus = bend · knees x: plus = bend
+   left arm z: plus = out to the side · right arm z: minus = out to the side
+   head y: plus = look to its left · head x: plus = look down · body x: plus = lean forward
+
+READY-MADE MOVES (start at "frame")
+{"do":"move","who":"Steve","move":"run","frame":0,"times":2,"forward":true}
+   moves: idle walk run jump dance wave cheer mine zombie sneak sit fall
+{"do":"path","who":"Steve","frame":0,"points":[[0,0],[4,2],[6,6]],"move":"walk","speed":"normal"}
+   walks/runs along the points, turning to follow them. move: walk run sneak zombie glide (glide = slide, for objects)
+   speed: slow normal fast
+
+FACES (stay until changed)
+{"do":"face","who":"Steve","frame":40,"expression":"angry"}
+   expressions: normal happy laugh sad cry angry furious shocked scared nervous love sleepy confused smug dizzy wink silly blink
+{"do":"face","who":"Steve","frame":50,"eyes":"wide","brows":"raised","mouth":"O","look":"l","blush":true}
+   eyes: default open wide half closed happy wink tiny dizzy hearts
+   brows: default normal raised angry sad one
+   mouth: default closed smile grin sad flat O shout wavy smirk teeth tongue talk
+   look: c l r u d    · blush / tears / sweat: true or false   · "eye":"#22aa22" = eye color
+{"do":"talk","who":"Steve","frame":60,"seconds":2}       mouth moves as if talking (follows the sound track if there is one)
+{"do":"blink","who":"Steve"}                               adds natural blinks over the whole animation
+
+CAMERA
+{"do":"camera","frame":0,"at":[0,1.6,6],"lookAt":[0,1,0]}
+{"do":"camera","frame":60,"move":"zoomIn","seconds":2}
+   moves: zoomIn zoomOut orbit panLeft panRight shake follow   (follow needs "who")
+
+SOUND EFFECTS AND WORDS ON THE VIDEO
+{"do":"sfx","effect":"boing","frame":45}
+   effects: pop boing whoosh punch ouch coin levelup ding boom break steps click drum fail
+{"do":"text","words":"3 HOURS LATER...","frame":90,"seconds":2,"style":"title"}
+   styles: title (big, middle) caption (bottom bar) meme (top, yellow) subscribe (red button; words optional)
+If the scene lists "beats" (frames where the music hits), start moves and camera cuts on them.
+Add "onBeat":true to a move, path, face, sfx or camera command to move its frame to the nearest beat.
+
+SCENE
+{"do":"length","seconds":10}
+{"do":"sky","color":"#ff9966"}
+`;
+
+export function buildPrompt(request, scene) {
+  return `You are helping me make an animation in "Blocky Animator", a simple 3D animator for Minecraft-style and Roblox-style videos.
+Reply with ONLY a JSON array of commands (no other text). I will paste it into the app and it will run them in order.
+
+COMMANDS
+${COMMANDS}
+THE SCENE RIGHT NOW
+${JSON.stringify(scene, null, 1)}
+
+WHAT I WANT
+${request || '(describe your scene here)'}
+
+Tips: plan the timing in frames (${scene.fps} frames = 1 second). Use faces to show feelings, the camera to make it exciting,
+and keep the animation shorter than about 60 seconds. Make sure the length is long enough for everything.`;
+}
+
+// Pull the JSON array out of an AI reply (it may be wrapped in ``` code fences or text)
+export function parseReply(text) {
+  const t = text.trim();
+  const start = t.indexOf('['), end = t.lastIndexOf(']');
+  if (start < 0 || end < start) throw new Error('No list of commands found. The reply should start with [ and end with ].');
+  const arr = JSON.parse(t.slice(start, end + 1));
+  if (!Array.isArray(arr)) throw new Error('The commands must be a list [ … ].');
+  return arr;
+}
+
+// Run commands with the app's functions (api). Returns a list of lines to show.
+export async function runActions(actions, api) {
+  const log = [];
+  for (const [i, a] of actions.entries()) {
+    const n = i + 1;
+    try {
+      if (a.onBeat && a.frame !== undefined && api.nearestBeat) a.frame = api.nearestBeat(a.frame);
+      const who = a.who ? api.find(a.who) : null;
+      if (a.who && !who && a.who !== 'camera') throw new Error(`I can't find "${a.who}"`);
+      switch (a.do) {
+        case 'add': await api.add(a); break;
+        case 'delete': api.remove(who); break;
+        case 'clear': await api.clear(); break;
+        case 'place': api.place(who, a.frame ?? 0, a.at, a.turn); break;
+        case 'pose': api.pose(who, a.frame ?? 0, a.joints || {}); break;
+        case 'move': api.move(who, a.move, a.frame ?? 0, a.times ?? 2, a.forward !== false); break;
+        case 'path': api.path(who, a.frame ?? 0, a.points || [], a.move || 'walk', a.speed || 'normal'); break;
+        case 'face': api.face(who, a.frame ?? 0, a); break;
+        case 'talk': api.talk(who, a.frame ?? 0, a.seconds ?? 2); break;
+        case 'blink': api.blink(who); break;
+        case 'camera': api.camera(a); break;
+        case 'length': api.length(a.seconds); break;
+        case 'sky': api.sky(a.color); break;
+        case 'sfx': await api.sfx(a.effect, a.frame ?? 0, a.volume); break;
+        case 'text': api.text(a.words ?? a.text, a.frame ?? 0, a.seconds ?? 2, a.style || 'title'); break;
+        default: throw new Error(`unknown command "${a.do}"`);
+      }
+      log.push(`✅ ${n}. ${a.do}${a.who ? ' ' + a.who : ''}${a.move ? ' ' + a.move : ''}${a.expression ? ' ' + a.expression : ''}${a.effect ? ' ' + a.effect : ''}`);
+    } catch (e) {
+      log.push(`⚠️ ${n}. ${a.do}: ${e.message}`);
+    }
+  }
+  return log;
+}

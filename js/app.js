@@ -1,5 +1,6 @@
 // Blocky Animator — main program.
 // A tiny 3D animator for Minecraft-style and Roblox-style videos. Runs fully in the browser.
+// Guide for people and AI tools: AI_GUIDE.md
 import * as THREE from 'three';
 import { OrbitControls } from '../lib/addons/controls/OrbitControls.js';
 import { TransformControls } from '../lib/addons/controls/TransformControls.js';
@@ -8,14 +9,20 @@ import { FBXLoader } from '../lib/addons/loaders/FBXLoader.js';
 import { OBJLoader } from '../lib/addons/loaders/OBJLoader.js';
 import { tex, blockMaterials } from './textures.js';
 import { buildPixelGuy, buildBlockyGuy, setPixelSkin, setBlockyColor, setShirtPicture, applyFace, composeSkin, colorKey } from './characters.js';
-import { EXPRESSIONS, DEFAULT_FACE } from './faces.js';
+import { EXPRESSIONS, EYES, BROWS, MOUTHS, DEFAULT_FACE, normalizeFace, expressionFace, matchExpression } from './faces.js';
 import { PRESETS } from './presets.js';
 import { scanModel } from './scanner.js';
 import { openSkinEditor, initSkinEditor } from './skineditor.js';
+import { AudioMix, blobToDataURL } from './sound.js';
+import { SFX, sfxDataURL } from './sfx.js';
+import { drawTexts, TEXT_STYLES } from './captions.js';
+import { QUALITIES, SHAPES, videoSize, canWebCodecs, exportMP4, exportRecorder } from './exporter.js';
+import { buildPrompt, parseReply, runActions, COMMANDS } from './ai.js';
 
 const $ = (id) => document.getElementById(id);
 const VIDEO_ASPECT = 16 / 9;
 const deg = THREE.MathUtils.degToRad;
+const UP = new THREE.Vector3(0, 1, 0);
 
 // ===========================================================================
 // 3D setup
@@ -48,10 +55,13 @@ gizmo.setSize(0.85);
 const gizmoHelper = gizmo.getHelper ? gizmo.getHelper() : gizmo;
 scene.add(gizmoHelper);
 
+// things only shown while editing (never in the video)
 const editorOnly = new THREE.Group(); scene.add(editorOnly);
 const grid = new THREE.GridHelper(60, 60, 0x000000, 0x000000);
 grid.material.opacity = 0.12; grid.material.transparent = true; grid.position.y = 0.002;
 editorOnly.add(grid);
+const pathGroup = new THREE.Group(); editorOnly.add(pathGroup);
+const selBoxes = new THREE.Group(); editorOnly.add(selBoxes);
 
 const groundTex = tex('grassTop').clone();
 groundTex.wrapS = groundTex.wrapT = THREE.RepeatWrapping; groundTex.repeat.set(60, 60); groundTex.needsUpdate = true;
@@ -59,7 +69,6 @@ const ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.MeshSta
 ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
 scene.add(ground);
 
-// the little camera you see in the world
 const camGizmo = new THREE.Group();
 {
   const body = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.22, 0.35), new THREE.MeshStandardMaterial({ color: 0x333333 }));
@@ -78,12 +87,15 @@ const camGizmo = new THREE.Group();
 }
 shotCam.add(camGizmo);
 
+// helper the gizmo holds when several things are picked
+const groupPivot = new THREE.Object3D(); scene.add(groupPivot);
+
 // ===========================================================================
 // Things in the scene
 // ===========================================================================
-const objects = [];          // every character / block / model
-const nodes = new Map();     // nodeId → the 3D piece that can be animated
-const restPose = new Map();  // nodeId → its starting pose (for "Reset part")
+const objects = [];
+const nodes = new Map();     // nodeId → 3D piece that can be animated
+const restPose = new Map();  // nodeId → its normal pose
 let nextId = 1;
 nodes.set('camera', shotCam);
 
@@ -94,7 +106,8 @@ function markPick(root, objId, nodeId) {
   root.traverse((m) => { if (m.isMesh) { m.userData.pick = { objId, nodeId }; m.castShadow = true; m.receiveShadow = true; } });
 }
 const objectById = (id) => objects.find((o) => o.id === id);
-const isCharacter = (o) => o && (o.type === 'pixel' || o.type === 'blocky' || (o.type === 'model' && o.kind !== 'object'));
+const isCharacter = (o) => !!o && (o.type === 'pixel' || o.type === 'blocky' || (o.type === 'model' && o.kind !== 'object'));
+const hasFace = (o) => !!o && (o.type === 'pixel' || o.type === 'blocky');
 
 const JOINT_LABEL = {
   root: 'Whole body', body: 'Body', head: 'Head', armL: 'Left arm', forearmL: 'Left elbow', armR: 'Right arm', forearmR: 'Right elbow',
@@ -102,7 +115,6 @@ const JOINT_LABEL = {
 };
 const PICK_ORDER = ['body', 'head', 'armL', 'armR', 'forearmL', 'forearmR', 'legL', 'legR', 'shinL', 'shinR'];
 
-// Hook up a character's joints so they can be picked and animated
 function setupJoints(obj, jointObjs, pickMode = 'pieces') {
   obj.joints = {}; obj.parts = [];
   for (const [name, o] of Object.entries(jointObjs)) {
@@ -111,16 +123,17 @@ function setupJoints(obj, jointObjs, pickMode = 'pieces') {
     obj.parts.push({ nodeId: id, label: JOINT_LABEL[name] || name });
   }
   if (pickMode === 'near') markPick(obj.root, obj.id, '@near');
-  else {
-    markPick(obj.root, obj.id, obj.id + '/root');
-    for (const n of PICK_ORDER) if (jointObjs[n]) markPick(jointObjs[n], obj.id, obj.joints[n]);
-    // the chest picks the whole body (click again for just the body)
-    if (obj.joints.body) obj.root.traverse((m) => { if (m.isMesh && m.userData.pick.nodeId === obj.joints.body) m.userData.pick = { objId: obj.id, nodeId: obj.joints.root }; });
-  }
+  else repick(obj);
   computeNeutral(obj);
 }
+function repick(obj) {
+  markPick(obj.root, obj.id, obj.joints.root);
+  for (const n of PICK_ORDER) if (obj.joints[n]) markPick(nodes.get(obj.joints[n]), obj.id, obj.joints[n]);
+  // the chest picks the whole body (click again for just the body)
+  if (obj.joints.body) obj.root.traverse((m) => { if (m.isMesh && m.userData.pick.nodeId === obj.joints.body) m.userData.pick = { objId: obj.id, nodeId: obj.joints.root }; });
+}
 
-// Remember how each joint sits when standing normally; ready-made moves are measured from this.
+// how each joint sits when standing normally; moves are measured from this
 function computeNeutral(obj) {
   obj.root.updateMatrixWorld(true);
   const rootInv = obj.root.getWorldQuaternion(new THREE.Quaternion()).invert();
@@ -134,21 +147,15 @@ function computeNeutral(obj) {
   obj.k = obj.k || 1;
 }
 
-// ---- built-in characters ----
 async function buildCharacter(obj) {
   const rig = obj.type === 'pixel' ? buildPixelGuy(obj) : buildBlockyGuy(obj);
   obj.root = rig.root;
   obj.kind = obj.type === 'pixel' ? 'minecraft' : 'roblox';
   setupJoints(obj, rig.J);
-  if (obj.type === 'pixel' && obj.data.skin) { await setPixelSkin(obj, obj.data.skin); markPick(obj.root, obj.id, obj.id + '/root'); setupPickAgain(obj); }
-  obj.data.faceKeys = obj.data.faceKeys || [];
-}
-function setupPickAgain(obj) {
-  for (const n of PICK_ORDER) if (obj.joints[n]) markPick(nodes.get(obj.joints[n]), obj.id, obj.joints[n]);
-  obj.root.traverse((m) => { if (m.isMesh && m.userData.pick.nodeId === obj.joints.body) m.userData.pick = { objId: obj.id, nodeId: obj.joints.root }; });
+  if (obj.type === 'pixel' && obj.data.skin) { await setPixelSkin(obj, obj.data.skin); repick(obj); }
+  obj.data.faceKeys = (obj.data.faceKeys || []).map(([f, fc]) => [f, normalizeFace(fc)]);
 }
 
-// ---- blocks ----
 function buildBlock(obj) {
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), blockMaterials(obj.data.blockType));
   mesh.position.y = 0.5;
@@ -160,7 +167,6 @@ function buildBlock(obj) {
   markPick(obj.root, obj.id, obj.id + '/root');
 }
 
-// ---- uploaded models: load, scan, rig ----
 function dataURLToBuffer(url) {
   const bin = atob(url.split(',')[1]); const buf = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
@@ -177,7 +183,6 @@ async function loadModelFile(data) {
 async function buildModel(obj) {
   const model = await loadModelFile(obj.data);
   model.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; if (o.isSkinnedMesh) o.frustumCulled = false; } });
-  // make it about as tall as a person (2 blocks) and stand it on the floor
   const box = new THREE.Box3().setFromObject(model);
   const size = box.getSize(new THREE.Vector3());
   const big = Math.max(size.x, size.y, size.z) || 1;
@@ -186,7 +191,6 @@ async function buildModel(obj) {
   model.position.set(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
   holder.add(model);
   obj.root = new THREE.Group(); obj.root.add(holder);
-  // texture size helps to spot Minecraft models (64x64 pictures)
   let texSize = 0;
   model.traverse((o) => { const m = o.isMesh && (Array.isArray(o.material) ? o.material[0] : o.material); if (m && m.map && m.map.image && !texSize) texSize = m.map.image.width; });
   const scan = scanModel(model, { texSize });
@@ -199,9 +203,8 @@ async function buildModel(obj) {
     markPick(obj.root, obj.id, obj.id + '/root');
   } else {
     setupJoints(obj, { root: obj.root, ...scan.joints }, scan.mode === 'bones' ? 'near' : 'pieces');
-    obj.scanLabel += ' · ' + (Object.keys(scan.joints).length) + ' joints';
+    obj.scanLabel += ' · ' + Object.keys(scan.joints).length + ' joints';
   }
-  // any other bones can still be picked from a list
   const used = new Set(Object.values(obj.joints).map((id) => nodes.get(id)));
   let i = 0;
   model.traverse((o) => {
@@ -210,7 +213,6 @@ async function buildModel(obj) {
       registerNode(id, o); obj.parts.push({ nodeId: id, label: '🦴 ' + (o.name || 'Bone ' + i) });
     }
   });
-  obj.scan = scan;
 }
 
 async function addObject(type, data = {}, id = null, select = true) {
@@ -224,17 +226,19 @@ async function addObject(type, data = {}, id = null, select = true) {
   scene.add(obj.root);
   objects.push(obj);
   if (select) selectNode(obj.joints.root);
+  refreshFollowList();
   return obj;
 }
 
 function removeObject(obj) {
   if (selected && selected.objId === obj.id) selectNode(null);
+  multi = multi.filter((id) => id !== obj.id);
   scene.remove(obj.root);
   for (const p of obj.parts) { nodes.delete(p.nodeId); restPose.delete(p.nodeId); }
   for (const k of keys.values()) for (const n of Object.keys(k)) if (n.startsWith(obj.id + '/')) delete k[n];
   for (const [f, k] of [...keys]) if (!Object.keys(k).length) keys.delete(f);
   objects.splice(objects.indexOf(obj), 1);
-  tracksDirty = true; drawKeyDots(); changed();
+  tracksDirty = true; drawKeyDots(); refreshFollowList(); changed();
 }
 
 function spawnSpot() {
@@ -244,19 +248,23 @@ function spawnSpot() {
 }
 
 // ===========================================================================
-// Animation: poses saved on frames, frames in between are filled in
+// Animation: saved poses on frames, frames in between filled in
 // ===========================================================================
 const state = { fps: 30, seconds: 5, frame: 0, playing: false, view: 'free', autoKey: true, ease: 'smooth', repeat: 2 };
 const keys = new Map();   // frame → { nodeId: pose }   (pose[10] = 1 means "straight in-between")
 let tracks = new Map(), tracksDirty = true;
 const totalFrames = () => Math.round(state.fps * state.seconds);
+const sound = new AudioMix();   // music, voices, sound effects
+const texts = [];               // words on the video: {id, text, start, secs, style}
 
-function nodesOf(sel) {
-  if (!sel) return [...nodes.keys()];
-  if (sel.objId === 'camera') return ['camera'];
-  const o = objectById(sel.objId); return o ? o.parts.map((p) => p.nodeId) : [];
+function nodesOfObjs(list) { return list.flatMap((o) => o.parts.map((p) => p.nodeId)); }
+function nodesOfSelection() {
+  if (multi.length) return nodesOfObjs(selObjs());
+  if (!selected) return [...nodes.keys()];
+  if (selected.objId === 'camera') return ['camera'];
+  const o = selObj(); return o ? o.parts.map((p) => p.nodeId) : [];
 }
-function saveKey(frame = state.frame, ids = nodesOf(selected)) {
+function saveKey(frame = state.frame, ids = nodesOfSelection()) {
   const k = keys.get(frame) || {};
   for (const id of ids) { const o = nodes.get(id); if (o) k[id] = pack(o); }
   keys.set(frame, k); tracksDirty = true; drawKeyDots(); changed();
@@ -269,6 +277,11 @@ function deleteKey(frame = state.frame, ids = null) {
   if (did) { tracksDirty = true; drawKeyDots(); evaluate(state.frame); changed(); }
   return did;
 }
+function clearKeysOf(ids, from, to) {
+  const set = new Set(ids);
+  for (const [f, k] of [...keys]) if (f > from && f <= to) { for (const id of Object.keys(k)) if (set.has(id)) delete k[id]; if (!Object.keys(k).length) keys.delete(f); }
+}
+function putKey(frame, id, arr) { const k = keys.get(frame) || {}; k[id] = arr; keys.set(frame, k); }
 function rebuildTracks() {
   tracks = new Map();
   for (const f of [...keys.keys()].sort((a, b) => a - b)) for (const [id, t] of Object.entries(keys.get(f))) {
@@ -294,7 +307,7 @@ function evaluate(frame) {
     o.scale.set(A[7] + (B[7] - A[7]) * t, A[8] + (B[8] - A[8]) * t, A[9] + (B[9] - A[9]) * t);
   }
   for (const obj of objects) {
-    if (obj.type !== 'pixel' && obj.type !== 'blocky') continue;
+    if (!hasFace(obj)) continue;
     const f = faceAt(obj, frame), s = JSON.stringify(f);
     if (obj._faceShown !== s) { obj._faceShown = s; applyFace(obj, f); }
   }
@@ -303,62 +316,216 @@ function setFrame(f) {
   state.frame = Math.max(0, Math.min(totalFrames() - 1, Math.round(f)));
   evaluate(state.frame); updateTimelineUI();
 }
+function ensureLength(endFrame) {
+  if (endFrame > totalFrames() - 1) { state.seconds = Math.ceil((endFrame + 1) / state.fps); $('seconds').value = state.seconds; drawTicks(); }
+}
 
-// ---- faces over time ----
+// ===========================================================================
+// Faces over time
+// ===========================================================================
 function faceAt(obj, frame) {
   let face = DEFAULT_FACE;
   for (const [f, fc] of obj.data.faceKeys || []) if (f <= frame) face = fc; else break;
   return face;
 }
-function setFace(patch) {
-  const obj = selObj(); if (!obj || !obj.data.faceKeys) return;
+function putFace(obj, frame, face) {
+  obj.data.faceKeys = obj.data.faceKeys.filter(([f]) => f !== frame).concat([[frame, normalizeFace(face)]]).sort((a, b) => a[0] - b[0]);
+}
+function setFaceOn(list, frame, patch, replace = false) {
+  for (const obj of list) {
+    if (!hasFace(obj)) continue;
+    const base = replace ? DEFAULT_FACE : faceAt(obj, frame);
+    putFace(obj, frame, { ...base, ...patch });
+  }
+}
+function setFace(patch, replace = false) {
+  const list = selObjs().filter(hasFace); if (!list.length) return;
   pushUndo();
-  const next = { ...DEFAULT_FACE, ...faceAt(obj, state.frame), ...patch };
-  obj.data.faceKeys = obj.data.faceKeys.filter(([f]) => f !== state.frame).concat([[state.frame, next]]).sort((a, b) => a[0] - b[0]);
+  setFaceOn(list, state.frame, patch, replace);
   evaluate(state.frame); drawKeyDots(); updateFaceUI(); changed();
 }
+// mouth moves like talking; follows the sound's loudness if there is a sound
+function autoTalk(list, start, secs) {
+  const end = start + Math.max(2, Math.round(secs * state.fps));
+  ensureLength(end);
+  const useSound = sound.loaded && sound.loudness(start / state.fps, end / state.fps) > 0.005;
+  let peak = 0;
+  if (useSound) for (let f = start; f < end; f += 2) peak = Math.max(peak, sound.loudness(f / state.fps, (f + 2) / state.fps));
+  for (const obj of list) {
+    if (!hasFace(obj)) continue;
+    const before = faceAt(obj, start), after = faceAt(obj, end);
+    obj.data.faceKeys = obj.data.faceKeys.filter(([f]) => f < start || f > end);
+    let last = null, f = start, i = 0;
+    const pattern = ['talk', 'closed', 'O', 'talk', 'flat', 'talk', 'closed', 'grin'];
+    while (f < end) {
+      let mouth;
+      if (useSound) {
+        const v = sound.loudness(f / state.fps, (f + 2) / state.fps) / (peak || 1);
+        mouth = v > 0.55 ? 'talk' : v > 0.3 ? 'O' : v > 0.12 ? 'flat' : 'closed';
+      } else mouth = pattern[i++ % pattern.length];
+      if (mouth !== last) { putFace(obj, f, { ...before, mouth }); last = mouth; }
+      f += useSound ? 2 : 3 + (i % 2);
+    }
+    putFace(obj, end, after);
+  }
+}
+function autoBlink(list) {
+  for (const obj of list) {
+    if (!hasFace(obj)) continue;
+    let f = 20 + Math.floor(Math.random() * 30);
+    while (f < totalFrames() - 4) {
+      const now = faceAt(obj, f), after = faceAt(obj, f + 3);
+      if (!['closed', 'happy', 'hearts', 'dizzy'].includes(now.eyes) && !obj.data.faceKeys.some(([k]) => k > f && k <= f + 3)) {
+        putFace(obj, f, { ...now, eyes: 'closed' });
+        putFace(obj, f + 3, after);
+      }
+      f += Math.round(state.fps * (2.2 + Math.random() * 2.5));
+    }
+  }
+}
 
-// ---- ready-made moves ----
-function jointLocal(obj, name, euler) {
+// ===========================================================================
+// Moving joints: everything is measured from the normal standing pose
+// ===========================================================================
+// local rotation for a joint, from a rotation in "character space"
+function localFromQ(obj, name, Q) {
   const n = obj.neutral[name];
-  const Q = new THREE.Quaternion().setFromEuler(new THREE.Euler(deg(euler[0]), deg(euler[1]), deg(euler[2])));
   const Qf = obj.F.clone().multiply(Q).multiply(obj.F.clone().invert());
   return n.q.clone().multiply(n.wInv.clone().multiply(Qf).multiply(n.w));
 }
-function applyPreset(obj, P) {
-  pushUndo();
-  const nf = Math.max(2, Math.round(P.frames * state.fps / 30));
-  const total = P.loop ? nf * state.repeat : nf;
-  const start = state.frame, end = start + total;
-  if (end > totalFrames() - 1) { state.seconds = Math.ceil((end + 1) / state.fps); $('seconds').value = state.seconds; drawTicks(); }
+const qFromDeg = (e) => new THREE.Quaternion().setFromEuler(new THREE.Euler(deg(e[0] || 0), deg(e[1] || 0), deg(e[2] || 0)));
+// the opposite: what a joint's current rotation is in "character space"
+function charQ(obj, name) {
+  const n = obj.neutral[name], local = nodes.get(obj.joints[name]).quaternion;
+  const Qf = n.w.clone().multiply(n.q.clone().invert().multiply(local)).multiply(n.wInv);
+  return obj.F.clone().invert().multiply(Qf).multiply(obj.F);
+}
+function jointKey(obj, name, Q) { const n = obj.neutral[name]; return [...n.p.toArray(), ...localFromQ(obj, name, Q).toArray(), ...n.s.toArray(), 1]; }
+
+// ---- ready-made moves ----
+function applyPreset(obj, P, opts = {}) {
+  let nf = Math.max(2, Math.round(P.frames * state.fps / 30));
+  const times = opts.times ?? state.repeat;
+  let start = opts.start ?? state.frame;
+  // follow the beat of the music: start on a beat, one move = a whole number of beats
+  const bpm = sound.bpm();
+  if (bpm && (opts.beat ?? $('beatSync').checked)) {
+    const beatF = state.fps * 60 / bpm;
+    const b = nearestBeatFrame(start); if (b !== null) start = b;
+    if (P.loop) nf = Math.max(2, Math.round(Math.max(1, Math.round(nf / beatF)) * beatF));
+  }
+  const total = P.loop ? nf * times : nf;
+  const end = start + total;
+  ensureLength(end);
   evaluate(start);
   const rootNode = nodes.get(obj.joints.root);
   const bp = rootNode.position.clone(), bq = rootNode.quaternion.clone(), bs = rootNode.scale.clone();
-  const ids = obj.parts.map((p) => p.nodeId);
-  for (const [f, k] of [...keys]) if (f > start && f <= end) { for (const id of ids) delete k[id]; if (!Object.keys(k).length) keys.delete(f); }
-  const forward = $('moveForward').checked;
+  clearKeysOf(obj.parts.map((p) => p.nodeId), start, end);
+  const forward = opts.forward ?? $('moveForward').checked;
   const frames = []; for (let f = 0; f < total; f += 2) frames.push(f); frames.push(total);
   for (const f of frames) {
     const t = P.loop ? (f % nf) / nf : Math.min(1, f / nf);
     const pose = P.fn(t);
-    const k = keys.get(start + f) || {};
-    for (const [name, id] of Object.entries(obj.joints)) {
-      if (name === 'root') continue;
-      const n = obj.neutral[name];
-      const q = jointLocal(obj, name, pose.j[name] || [0, 0, 0]);
-      k[id] = [...n.p.toArray(), ...q.toArray(), ...n.s.toArray(), 1];
-    }
+    for (const [name, id] of Object.entries(obj.joints)) if (name !== 'root') putKey(start + f, id, jointKey(obj, name, qFromDeg(pose.j[name] || [0, 0, 0])));
     const r = pose.r || {};
     const dist = forward && P.move ? P.move * (f / nf) * obj.k : 0;
     const off = new THREE.Vector3((r.x || 0) * obj.k, (r.y || 0) * obj.k, (r.z || 0) * obj.k + dist).applyQuaternion(obj.F).applyQuaternion(bq);
-    const rq = new THREE.Quaternion().setFromEuler(new THREE.Euler(deg(r.rx || 0), deg(r.ry || 0), deg(r.rz || 0)));
-    const q = bq.clone().multiply(obj.F.clone().multiply(rq).multiply(obj.F.clone().invert()));
-    k[obj.joints.root] = [...bp.clone().add(off).toArray(), ...q.toArray(), ...bs.toArray(), 1];
-    keys.set(start + f, k);
+    const q = bq.clone().multiply(obj.F.clone().multiply(qFromDeg([r.rx, r.ry, r.rz])).multiply(obj.F.clone().invert()));
+    putKey(start + f, obj.joints.root, [...bp.clone().add(off).toArray(), ...q.toArray(), ...bs.toArray(), 1]);
   }
-  tracksDirty = true; drawKeyDots();
-  toast(`${P.emoji} ${P.label}: frames ${start} → ${end}`);
-  setFrame(start); play(); changed();
+  tracksDirty = true;
+  return [start, end];
+}
+function presetOnSelection(P) {
+  const list = selObjs().filter(isCharacter);
+  if (!list.length) { toast('Pick a character first'); return; }
+  pushUndo();
+  let range;
+  for (const o of list) range = applyPreset(o, P);
+  drawKeyDots(); changed();
+  toast(`${P.emoji} ${P.label}${list.length > 1 ? ' × ' + list.length : ''}: frames ${range[0]} → ${range[1]}`);
+  setFrame(range[0]); play();
+}
+
+// ---- path: walk along a line ----
+const SPEEDS = { slow: 0.65, normal: 1, fast: 1.5 };
+function makeCurve(points) { return new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p)), false, 'centripetal'); }
+function followPath(obj, moveId = 'walk', speedName = 'normal', start = state.frame) {
+  const pts = obj.data.path || [];
+  if (pts.length < 2) throw new Error('Draw a path with at least 2 points first');
+  const curve = makeCurve(pts), L = curve.getLength();
+  const speed = SPEEDS[speedName] || 1;
+  const P = isCharacter(obj) && moveId !== 'glide' ? PRESETS.find((p) => p.id === moveId) || PRESETS.find((p) => p.id === 'walk') : null;
+  const nf = P ? Math.max(4, Math.round(P.frames * state.fps / 30 / speed)) : state.fps;
+  const D = P ? P.move * obj.k : 2.5 * speed; // distance per cycle
+  const total = Math.max(2, Math.round(L / D * nf));
+  const end = start + total + 8;
+  ensureLength(end);
+  evaluate(start);
+  const rootNode = nodes.get(obj.joints.root), bs = rootNode.scale.clone();
+  clearKeysOf(obj.parts.map((p) => p.nodeId), start - 1, end);
+  const Finv = obj.F.clone().invert();
+  const frames = []; for (let f = 0; f < total; f += 2) frames.push(f); frames.push(total);
+  let lastQ = null, lastP = null;
+  for (const f of frames) {
+    const u = Math.min(1, f / total);
+    const p = curve.getPointAt(u), tg = curve.getTangentAt(u);
+    const yaw = new THREE.Quaternion().setFromAxisAngle(UP, Math.atan2(tg.x, tg.z));
+    const pose = P ? P.fn((f % nf) / nf) : { j: {}, r: {} };
+    if (P) for (const [name, id] of Object.entries(obj.joints)) if (name !== 'root') putKey(start + f, id, jointKey(obj, name, qFromDeg(pose.j[name] || [0, 0, 0])));
+    const r = pose.r || {};
+    const pos = p.clone().add(new THREE.Vector3((r.x || 0) * obj.k, (r.y || 0) * obj.k, 0).applyQuaternion(yaw));
+    const q = yaw.clone().multiply(qFromDeg([r.rx, r.ry, r.rz])).multiply(Finv);
+    putKey(start + f, obj.joints.root, [...pos.toArray(), ...q.toArray(), ...bs.toArray(), 1]);
+    lastQ = yaw.clone().multiply(Finv); lastP = p;
+  }
+  // come to a stop and stand normally
+  if (P) for (const [name, id] of Object.entries(obj.joints)) if (name !== 'root') putKey(end, id, jointKey(obj, name, new THREE.Quaternion()));
+  putKey(end, obj.joints.root, [...lastP.toArray(), ...lastQ.toArray(), ...bs.toArray()]);
+  tracksDirty = true;
+  return [start, end];
+}
+
+// ---- camera moves ----
+const CAM_MOVES = [
+  { id: 'zoomIn', emoji: '🔍', label: 'Zoom in' }, { id: 'zoomOut', emoji: '🔭', label: 'Zoom out' },
+  { id: 'orbit', emoji: '🔄', label: 'Go around' }, { id: 'panLeft', emoji: '⬅️', label: 'Pan left' },
+  { id: 'panRight', emoji: '➡️', label: 'Pan right' }, { id: 'shake', emoji: '💥', label: 'Shake' },
+  { id: 'follow', emoji: '🎯', label: 'Follow' },
+];
+function lookQuat(eye, target) { const m = new THREE.Matrix4().lookAt(eye, target, UP); return new THREE.Quaternion().setFromRotationMatrix(m); }
+function cameraMove(kind, secs, start = state.frame, followObj = null) {
+  const n = Math.max(2, Math.round(secs * state.fps)), end = start + n;
+  ensureLength(end);
+  evaluate(start);
+  const p0 = shotCam.position.clone(), q0 = shotCam.quaternion.clone();
+  const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(q0);
+  // how far away the action is: the nearest character in front of the camera
+  let d = 5;
+  for (const o of objects) { const v = o.root.position.clone().add(new THREE.Vector3(0, 1, 0)).sub(p0); const along = v.dot(dir); if (along > 0.5 && v.length() < d * 1.6) d = Math.min(d, along); }
+  const center = p0.clone().addScaledVector(dir, d);
+  clearKeysOf(['camera'], start, end);
+  const ease = (t) => t * t * (3 - 2 * t);
+  let offset = null;
+  if (kind === 'follow') { if (!followObj) throw new Error('Pick who to follow'); offset = p0.clone().sub(followObj.root.position); }
+  const step = kind === 'shake' ? 1 : 2;
+  for (let f = 0; f <= n; f += step) {
+    const t = f / n, e = ease(t);
+    let p = p0.clone(), q = q0.clone();
+    if (kind === 'zoomIn') p.addScaledVector(dir, d * 0.45 * e);
+    if (kind === 'zoomOut') p.addScaledVector(dir, -d * 0.6 * e);
+    if (kind === 'orbit') { p = p0.clone().sub(center).applyAxisAngle(UP, deg(90) * e).add(center); q = lookQuat(p, center); }
+    if (kind === 'panLeft' || kind === 'panRight') q = new THREE.Quaternion().setFromAxisAngle(UP, deg(kind === 'panLeft' ? 25 : -25) * e).multiply(q0);
+    if (kind === 'shake' && f < n) {
+      const a = 1.6 * (1 - t);
+      q = q0.clone().multiply(qFromDeg([(Math.random() - 0.5) * a * 2, (Math.random() - 0.5) * a * 2, (Math.random() - 0.5) * a]));
+    }
+    if (kind === 'follow') { evaluate(start + f); p = followObj.root.position.clone().add(offset); }
+    putKey(start + f, 'camera', [...p.toArray(), ...q.toArray(), 1, 1, 1, 1]);
+  }
+  if (kind === 'follow' && n % 2) { evaluate(end); putKey(end, 'camera', [...followObj.root.position.clone().add(offset).toArray(), ...q0.toArray(), 1, 1, 1, 1]); }
+  tracksDirty = true;
+  return [start, end];
 }
 
 // ===========================================================================
@@ -367,7 +534,7 @@ function applyPreset(obj, P) {
 const undoStack = [];
 function pushUndo() {
   undoStack.push({ keys: JSON.stringify([...keys]), pose: Object.fromEntries([...nodes].map(([id, o]) => [id, pack(o)])),
-    faces: objects.map((o) => [o.id, JSON.stringify(o.data.faceKeys || [])]), seconds: state.seconds });
+    faces: objects.map((o) => [o.id, JSON.stringify(o.data.faceKeys || [])]), paths: objects.map((o) => [o.id, JSON.stringify(o.data.path || null)]), seconds: state.seconds });
   if (undoStack.length > 80) undoStack.shift();
 }
 function undo() {
@@ -375,36 +542,58 @@ function undo() {
   keys.clear(); for (const [f, k] of JSON.parse(u.keys)) keys.set(f, k);
   for (const [id, t] of Object.entries(u.pose)) { const o = nodes.get(id); if (o) unpack(o, t); }
   for (const [id, f] of u.faces) { const o = objectById(id); if (o && o.data.faceKeys) o.data.faceKeys = JSON.parse(f); }
+  for (const [id, p] of u.paths) { const o = objectById(id); if (o) o.data.path = JSON.parse(p) || undefined; }
   state.seconds = u.seconds; $('seconds').value = u.seconds; drawTicks();
-  tracksDirty = true; drawKeyDots(); evaluate(state.frame); updateFaceUI(); changed();
+  tracksDirty = true; drawKeyDots(); evaluate(state.frame); updateFaceUI(); drawPath(); changed();
   toast('↩️ Undone');
 }
 
 // ===========================================================================
-// Picking
+// Picking (one thing, or several with Shift)
 // ===========================================================================
-let selected = null; // { objId, nodeId }
+let selected = null;  // { objId, nodeId } — the main picked thing
+let multi = [];       // object ids when more than one thing is picked
 const selObj = () => selected && objectById(selected.objId);
+function selObjs() { if (multi.length) return multi.map(objectById).filter(Boolean); const o = selObj(); return o ? [o] : []; }
 const raycaster = new THREE.Raycaster();
 
 function selectNode(nodeId) {
-  if (!nodeId) { selected = null; gizmo.detach(); updateSelUI(); return; }
+  multi = [];
+  if (!nodeId) { selected = null; gizmo.detach(); afterSelect(); return; }
   const objId = nodeId === 'camera' ? 'camera' : nodeId.split('/')[0];
   selected = { objId, nodeId };
   if (state.view === 'shot' && nodeId === 'camera') gizmo.detach(); else gizmo.attach(nodes.get(nodeId));
   const obj = selObj();
-  const whole = nodeId === 'camera' || (obj && nodeId === obj.joints.root);
-  setMode(whole ? 'translate' : 'rotate');
-  updateSelUI(); drawKeyDots();
+  setMode(nodeId === 'camera' || (obj && nodeId === obj.joints.root) ? 'translate' : 'rotate');
+  afterSelect();
+}
+function selectMany(ids) {
+  ids = [...new Set(ids)].filter((id) => objectById(id));
+  if (ids.length <= 1) { selectNode(ids.length ? objectById(ids[0]).joints.root : null); return; }
+  multi = ids;
+  selected = { objId: ids[0], nodeId: objectById(ids[0]).joints.root };
+  placePivot(); gizmo.attach(groupPivot); setMode('translate');
+  afterSelect();
+}
+function placePivot() {
+  const c = new THREE.Vector3(); for (const o of selObjs()) c.add(o.root.position); c.divideScalar(Math.max(1, multi.length));
+  groupPivot.position.copy(c); groupPivot.quaternion.identity(); groupPivot.scale.set(1, 1, 1); groupPivot.updateMatrixWorld(true);
+}
+function afterSelect() {
+  if (drawingPath && (!selected || selected.objId !== drawingPath)) stopPathDrawing();
+  updateSelUI(); drawKeyDots(); drawPath(); updateSelBoxes();
+}
+function updateSelBoxes() {
+  for (const c of [...selBoxes.children]) { selBoxes.remove(c); c.geometry.dispose(); }
+  for (const o of selObjs()) { const b = new THREE.BoxHelper(o.root, multi.length ? 0xffd23f : 0xffffff); b.userData.target = o.root; b.material.transparent = true; b.material.opacity = multi.length ? 0.9 : 0.35; selBoxes.add(b); }
 }
 function setMode(mode) {
   gizmo.setMode(mode);
-  gizmo.setSpace(mode === 'translate' ? 'world' : 'local');
+  gizmo.setSpace(mode === 'translate' || multi.length ? 'world' : 'local');
   for (const [id, m] of [['modeMove', 'translate'], ['modeTurn', 'rotate'], ['modeSize', 'scale']]) $(id).classList.toggle('on', m === mode);
   updateHint();
 }
 
-// nearest joint to a clicked point (for skinned models)
 const CHILD = { body: 'head', armL: 'forearmL', armR: 'forearmR', legL: 'shinL', legR: 'shinR' };
 function nearestJoint(obj, p) {
   let best = null, bd = Infinity;
@@ -429,6 +618,10 @@ function viewRect() {
 }
 const activeCam = () => (state.view === 'shot' ? shotCam : editCam);
 function isShown(o) { for (let p = o; p; p = p.parent) if (!p.visible) return false; return true; }
+function rayFrom(e) {
+  const r = canvas.getBoundingClientRect(), v = viewRect();
+  raycaster.setFromCamera(new THREE.Vector2(((e.clientX - r.left - v.x) / v.w) * 2 - 1, -((e.clientY - r.top - v.y) / v.h) * 2 + 1), activeCam());
+}
 
 let downAt = null;
 canvas.addEventListener('pointerdown', (e) => { downAt = gizmo.axis ? null : { x: e.clientX, y: e.clientY }; });
@@ -436,30 +629,94 @@ canvas.addEventListener('pointerup', (e) => {
   if (!downAt || gizmo.dragging) return;
   const moved = Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y); downAt = null;
   if (moved > 6 || e.button !== 0) return;
-  const r = canvas.getBoundingClientRect(), v = viewRect();
-  raycaster.setFromCamera(new THREE.Vector2(((e.clientX - r.left - v.x) / v.w) * 2 - 1, -((e.clientY - r.top - v.y) / v.h) * 2 + 1), activeCam());
+  rayFrom(e);
+  if (drawingPath) { addPathPoint(); return; }
   const targets = [];
   scene.traverse((o) => { if (o.isMesh && o.userData.pick && isShown(o)) { if (o.isSkinnedMesh) o.boundingSphere = null; targets.push(o); } });
   const hit = raycaster.intersectObjects(targets, false)[0];
-  if (!hit) { selectNode(null); return; }
+  if (!hit) { if (!e.shiftKey) selectNode(null); return; }
   let { objId, nodeId } = hit.object.userData.pick;
   const obj = objectById(objId);
-  if (nodeId === '@near') {
-    const j = nearestJoint(obj, hit.point);
-    nodeId = (!j || j === 'body') ? obj.joints.root : obj.joints[j];
+  if (e.shiftKey && obj) {
+    // Shift+click: add or remove whole things from the picked group
+    const now = multi.length ? [...multi] : (selected && selected.objId !== 'camera' ? [selected.objId] : []);
+    selectMany(now.includes(objId) ? now.filter((id) => id !== objId) : [...now, objId]);
+    toast(multi.length ? `👥 ${multi.length} things picked` : 'Picked 1 thing');
+    return;
   }
-  // clicking the chest again picks just the body (to bend it)
-  if (obj && selected && selected.nodeId === nodeId && nodeId === obj.joints.root && obj.joints.body) nodeId = obj.joints.body;
+  if (nodeId === '@near') { const j = nearestJoint(obj, hit.point); nodeId = (!j || j === 'body') ? obj.joints.root : obj.joints[j]; }
+  if (obj && selected && !multi.length && selected.nodeId === nodeId && nodeId === obj.joints.root && obj.joints.body) nodeId = obj.joints.body;
   selectNode(nodeId);
 });
 
+// moving several things together
+let groupStart = null;
+gizmo.addEventListener('mouseDown', () => {
+  if (!multi.length) return;
+  groupPivot.updateMatrixWorld(true);
+  groupStart = { inv: groupPivot.matrixWorld.clone().invert(), mats: selObjs().map((o) => [o, o.root.matrix.clone()]) };
+});
+gizmo.addEventListener('objectChange', () => {
+  if (!multi.length || !groupStart) return;
+  groupPivot.updateMatrixWorld(true);
+  const delta = groupPivot.matrixWorld.clone().multiply(groupStart.inv);
+  for (const [o, m] of groupStart.mats) delta.clone().multiply(m).decompose(o.root.position, o.root.quaternion, o.root.scale);
+});
 gizmo.addEventListener('dragging-changed', (e) => {
   orbit.enabled = !e.value;
   if (e.value) pushUndo();
-  else if (state.autoKey) { saveKey(); firstKeyHint(); } else changed();
+  else {
+    groupStart = null;
+    if (state.autoKey) { saveKey(); firstKeyHint(); } else changed();
+    if (multi.length) placePivot();
+  }
 });
 orbit.addEventListener('start', () => { if (state.view === 'shot') pushUndo(); });
 orbit.addEventListener('end', () => { if (state.view === 'shot') { if (state.autoKey) saveKey(state.frame, ['camera']); else changed(); } });
+
+// ===========================================================================
+// Path drawing
+// ===========================================================================
+let drawingPath = null; // object id while drawing
+function startPathDrawing() {
+  const o = selObj(); if (!o || multi.length) return;
+  if (state.view !== 'free') setView('free');
+  drawingPath = o.id; pushUndo();
+  if (!o.data.path || o.data.path.length < 1) o.data.path = [o.root.position.toArray()];
+  $('pathBar').hidden = false; gizmo.detach(); drawPath(); updateHint(); updatePip();
+}
+function stopPathDrawing() {
+  drawingPath = null; $('pathBar').hidden = true; updatePip();
+  if (selected) gizmo.attach(multi.length ? groupPivot : nodes.get(selected.nodeId));
+  drawPath(); updateSelUI(); changed();
+}
+function addPathPoint() {
+  const o = objectById(drawingPath); if (!o) return;
+  const targets = [ground, ...objects.filter((b) => b.type === 'block').map((b) => b.root.children[0])];
+  const hit = raycaster.intersectObjects(targets, false)[0];
+  if (!hit) return;
+  o.data.path.push([+hit.point.x.toFixed(3), +Math.max(0, hit.point.y).toFixed(3), +hit.point.z.toFixed(3)]);
+  drawPath(); updatePathInfo();
+}
+function drawPath() {
+  for (const c of [...pathGroup.children]) { pathGroup.remove(c); c.geometry && c.geometry.dispose(); }
+  const o = drawingPath ? objectById(drawingPath) : selObj();
+  if (!o || multi.length || !o.data.path || !o.data.path.length) return;
+  const pts = o.data.path.map((p) => new THREE.Vector3(p[0], p[1] + 0.05, p[2]));
+  if (pts.length >= 2) {
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(makeCurve(o.data.path).getPoints(pts.length * 16).map((p) => p.setY(p.y + 0.05))),
+      new THREE.LineDashedMaterial({ color: 0xffd23f, dashSize: 0.25, gapSize: 0.12 }));
+    line.computeLineDistances(); pathGroup.add(line);
+  }
+  pts.forEach((p, i) => {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.04, 16), new THREE.MeshBasicMaterial({ color: i === 0 ? 0x2a9d4b : i === pts.length - 1 ? 0xd64545 : 0xffd23f }));
+    m.position.copy(p); pathGroup.add(m);
+  });
+}
+function updatePathInfo() {
+  const o = selObj(), n = o && o.data.path ? o.data.path.length : 0;
+  $('pathInfo').textContent = n >= 2 ? `✅ Path with ${n} points (${makeCurve(o.data.path).getLength().toFixed(1)} blocks long). 🟢 start · 🔴 end` : 'No path yet.';
+}
 
 // ===========================================================================
 // Views
@@ -479,7 +736,7 @@ function setView(v) {
   } else {
     orbit.object = editCam; gizmo.camera = editCam;
     orbit.target.copy(freeTarget);
-    if (selected) gizmo.attach(nodes.get(selected.nodeId));
+    if (selected && !drawingPath) gizmo.attach(multi.length ? groupPivot : nodes.get(selected.nodeId));
   }
   orbit.update(); updatePip(); updateHint();
 }
@@ -489,11 +746,13 @@ function putCameraHere() {
   if (state.autoKey) saveKey(state.frame, ['camera']); else changed();
   toast('📍 Camera placed! The small window shows what it films.');
 }
-function updatePip() { $('pip').hidden = !($('pipToggle').checked && state.view === 'free'); }
+function updatePip() { $('pip').hidden = !($('pipToggle').checked && state.view === 'free' && !drawingPath); }
 function updateHint() {
   let t;
-  if (state.view === 'shot') t = '🎥 This is what the video shows. Drag to aim, scroll to zoom.';
-  else if (!selected) t = 'Click a body part to pick it';
+  if (drawingPath) t = 'Click on the ground (or on blocks) to add path points';
+  else if (state.view === 'shot') t = '🎥 This is what the video shows. Drag to aim, scroll to zoom.';
+  else if (multi.length) t = `👥 ${multi.length} things picked — drag to move them together (Shift+click to add/remove)`;
+  else if (!selected) t = 'Click a body part to pick it · Shift+click to pick more';
   else {
     const obj = selObj();
     const name = selected.objId === 'camera' ? 'camera' : (obj && obj.parts.find((p) => p.nodeId === selected.nodeId) || {}).label || 'it';
@@ -513,7 +772,6 @@ function resize() {
   editCam.aspect = w / Math.max(1, h); editCam.updateProjectionMatrix();
 }
 function editorStuff(on) { editorOnly.visible = on; camGizmo.visible = on; gizmoHelper.visible = on; }
-
 function renderShot(x, y, w, h) {
   const H = canvas.clientHeight;
   renderer.setScissorTest(true);
@@ -524,6 +782,7 @@ function renderShot(x, y, w, h) {
 }
 function draw() {
   resize();
+  for (const b of selBoxes.children) b.update();
   const w = canvas.clientWidth, h = canvas.clientHeight;
   if (state.view === 'shot') {
     editorStuff(false); gizmoHelper.visible = !!gizmo.object;
@@ -540,6 +799,33 @@ function draw() {
       editorStuff(true);
     }
   }
+  drawOverlay();
+}
+// words on the video, shown over the camera view (or the small preview)
+const overlay = $('overlay'), octx = overlay.getContext('2d');
+function drawOverlay() {
+  const w = canvas.clientWidth, h = canvas.clientHeight, pr = Math.min(window.devicePixelRatio || 1, 2);
+  if (overlay.width !== Math.round(w * pr) || overlay.height !== Math.round(h * pr)) { overlay.width = Math.round(w * pr); overlay.height = Math.round(h * pr); }
+  octx.setTransform(1, 0, 0, 1, 0, 0); octx.clearRect(0, 0, overlay.width, overlay.height);
+  octx.setTransform(pr, 0, 0, pr, 0, 0);
+  const t = state.frame / state.fps;
+  if (state.view === 'shot') {
+    const v = viewRect();
+    // dashed box: the part that a Shorts / TikTok video shows
+    const sw = v.h * 9 / 16;
+    octx.save(); octx.setLineDash([6, 6]); octx.strokeStyle = 'rgba(255,255,255,0.45)'; octx.lineWidth = 1.5;
+    octx.strokeRect(v.x + (v.w - sw) / 2, v.y + 1, sw, v.h - 2);
+    octx.fillStyle = 'rgba(255,255,255,0.6)'; octx.font = '11px sans-serif'; octx.fillText('📱 Shorts / TikTok area', v.x + (v.w - sw) / 2 + 5, v.y + v.h - 8);
+    octx.restore();
+    if (texts.length) drawTexts(octx, texts, t, v.x, v.y, v.w, v.h);
+    return;
+  }
+  if (!texts.length) return;
+  if (!$('pip').hidden) {
+    const r = $('pip').getBoundingClientRect(), cr = canvas.getBoundingClientRect();
+    octx.save(); octx.beginPath(); octx.rect(r.left - cr.left + 3, r.top - cr.top + 3, r.width - 6, r.height - 6); octx.clip();
+    drawTexts(octx, texts, t, r.left - cr.left + 3, r.top - cr.top + 3, r.width - 6, r.height - 6); octx.restore();
+  }
 }
 
 let lastTime = performance.now(), playAcc = 0;
@@ -550,7 +836,8 @@ function loop(now) {
     playAcc += dt; const step = 1 / state.fps;
     if (playAcc >= step) {
       const n = Math.floor(playAcc / step); playAcc -= n * step;
-      let f = state.frame + n; if (f >= totalFrames()) f = 0;
+      let f = state.frame + n;
+      if (f >= totalFrames()) { f = 0; sound.play(0); }
       setFrame(f);
     }
   }
@@ -563,6 +850,7 @@ function loop(now) {
 const pct = (f) => (totalFrames() <= 1 ? 0 : f / (totalFrames() - 1)) * 100;
 function updateTimelineUI() {
   $('playhead').style.left = pct(state.frame) + '%';
+  for (const h of document.querySelectorAll('.lanehead')) h.style.left = pct(state.frame) + '%';
   $('frameLabel').textContent = `Frame ${state.frame} · ${(state.frame / state.fps).toFixed(1)}s`;
 }
 function drawTicks() {
@@ -573,21 +861,76 @@ function drawTicks() {
     t.style.left = pct(Math.min(totalFrames() - 1, s * state.fps)) + '%'; t.textContent = s + 's';
     el.appendChild(t);
   }
+  drawLanes();
+}
+function drawLanes() {
+  const total = Math.max(1, totalFrames() - 1);
+  const place = (el, startSec, secs) => {
+    const a = startSec * state.fps, z = Math.min(total, (startSec + secs) * state.fps);
+    el.style.left = (a / total * 100) + '%'; el.style.width = Math.max(0.6, (z - a) / total * 100) + '%';
+  };
+  // things that overlap go on separate rows
+  const stack = (items, len, lane) => {
+    const ends = []; const rows = new Map();
+    for (const it of [...items].sort((a, b) => a.start - b.start)) {
+      let r = ends.findIndex((e) => e <= it.start + 0.001); if (r < 0) { r = ends.length; ends.push(0); }
+      ends[r] = it.start + len(it); rows.set(it.id, r);
+    }
+    lane.style.height = (Math.max(1, ends.length) * 20 + 4) + 'px';
+    return rows;
+  };
+  const crow = stack(sound.clips, (c) => c.buffer.duration, $('audioLane'));
+  const al = $('audioLaneIn'); al.innerHTML = '<div class="lanehead"></div>';
+  for (const c of sound.clips) {
+    const d = document.createElement('div');
+    d.className = 'clip ' + c.kind + (c.id === selClip ? ' on' : '');
+    d.textContent = (c.kind === 'music' ? '🎵 ' : c.kind === 'voice' ? '🗣️ ' : '💥 ') + c.name;
+    d.title = c.name + ' — drag to move, click to change';
+    d.dataset.clip = c.id; place(d, c.start, c.buffer.duration); d.style.top = (2 + crow.get(c.id) * 20) + 'px'; al.appendChild(d);
+  }
+  $('audioEmpty').hidden = sound.clips.length > 0;
+  const trow = stack(texts, (t) => t.secs, $('textLane'));
+  const tl = $('textLaneIn'); tl.innerHTML = '<div class="lanehead"></div>';
+  for (const t of texts) {
+    const d = document.createElement('div');
+    d.className = 'clip text' + (t.id === selText ? ' on' : '');
+    d.textContent = (TEXT_STYLES.find((x) => x.id === t.style) || {}).emoji + ' ' + (t.text || 'Subscribe');
+    d.title = 'Words: drag to move, click to edit';
+    d.dataset.text = t.id; place(d, t.start, t.secs); d.style.top = (2 + trow.get(t.id) * 20) + 'px'; tl.appendChild(d);
+  }
+  $('textEmpty').hidden = texts.length > 0;
+  // beat marks on the timeline
+  const bm = $('beatMarks'); bm.innerHTML = '';
+  const beats = sound.beats();
+  $('beatSyncRow').hidden = !beats.length;
+  if (beats.length && beats.length < 1500) beats.forEach((b, i) => {
+    const f = b * state.fps; if (f > total) return;
+    const d = document.createElement('div'); d.className = 'beat' + (i % 4 === 0 ? ' bar' : ''); d.style.left = (f / total * 100) + '%'; bm.appendChild(d);
+  });
+  updateTimelineUI();
+}
+function nearestBeatFrame(frame) {
+  const beats = sound.beats(); if (!beats.length) return null;
+  let best = null; for (const b of beats) { const f = Math.round(b * state.fps); if (best === null || Math.abs(f - frame) < Math.abs(best - frame)) best = f; }
+  return best !== null && Math.abs(best - frame) <= state.fps ? Math.max(0, best) : frame;
+}
+function nextBeat() {
+  const beats = sound.beats(); if (!beats.length) { toast('🥁 Add music first. Its beats show as blue marks.'); return; }
+  const f = beats.map((b) => Math.round(b * state.fps)).find((b) => b > state.frame);
+  if (f !== undefined && f < totalFrames()) { stop(); setFrame(f); }
 }
 function drawKeyDots() {
   const el = $('keyDots'); el.innerHTML = '';
-  const mine = new Set(selected ? nodesOf(selected) : []);
+  const mine = new Set(selected || multi.length ? nodesOfSelection() : []);
   for (const [f, k] of keys) {
     if (f >= totalFrames()) continue;
     const d = document.createElement('div');
     const my = Object.keys(k).filter((id) => mine.has(id));
-    // big dot = a pose you saved, small dots = a ready-made move
     d.className = 'keydot' + (!my.length ? '' : my.every((id) => k[id][10] === 1) ? ' move' : ' mine');
     d.style.left = pct(f) + '%';
     el.appendChild(d);
   }
-  const obj = selObj();
-  if (obj && obj.data.faceKeys) for (const [f] of obj.data.faceKeys) {
+  for (const o of selObjs()) if (o.data.faceKeys) for (const [f] of o.data.faceKeys) {
     const d = document.createElement('div'); d.className = 'facedot'; d.style.left = pct(f) + '%'; el.appendChild(d);
   }
   updateTimelineUI();
@@ -597,12 +940,16 @@ function trackFrame(e) {
   return Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (totalFrames() - 1));
 }
 let scrubbing = false;
-$('track').addEventListener('pointerdown', (e) => { stop(); scrubbing = true; $('track').setPointerCapture(e.pointerId); setFrame(trackFrame(e)); });
+$('track').addEventListener('pointerdown', (e) => { stop(); scrubbing = true; $('track').setPointerCapture(e.pointerId); setFrame(trackFrame(e)); updateFaceUI(); });
 $('track').addEventListener('pointermove', (e) => { if (scrubbing) setFrame(trackFrame(e)); });
-$('track').addEventListener('pointerup', () => { scrubbing = false; });
+$('track').addEventListener('pointerup', () => { scrubbing = false; updateFaceUI(); });
 
-function play() { if (state.frame >= totalFrames() - 1) setFrame(0); state.playing = true; playAcc = 0; gizmo.enabled = false; $('tPlay').textContent = '⏸️ Stop'; }
-function stop() { if (!state.playing) return; state.playing = false; gizmo.enabled = true; $('tPlay').textContent = '▶️ Play'; }
+function play() {
+  if (state.frame >= totalFrames() - 1) setFrame(0);
+  state.playing = true; playAcc = 0; gizmo.enabled = false; $('tPlay').textContent = '⏸️ Stop';
+  sound.play(state.frame / state.fps);
+}
+function stop() { if (!state.playing) return; state.playing = false; gizmo.enabled = true; $('tPlay').textContent = '▶️ Play'; sound.stop(); updateFaceUI(); }
 $('tPlay').onclick = () => (state.playing ? stop() : play());
 $('tFirst').onclick = () => { stop(); setFrame(0); };
 $('tLast').onclick = () => { stop(); setFrame(totalFrames() - 1); };
@@ -611,7 +958,7 @@ $('tNext').onclick = () => { stop(); setFrame(state.frame + 1); };
 $('keySave').onclick = () => { pushUndo(); saveKey(); toast('📸 Pose saved on frame ' + state.frame); };
 $('keyDelete').onclick = () => {
   pushUndo();
-  if (deleteKey(state.frame, selected ? nodesOf(selected) : null)) toast('❌ Pose removed'); else { undoStack.pop(); toast('No saved pose on this frame'); }
+  if (deleteKey(state.frame, selected || multi.length ? nodesOfSelection() : null)) toast('❌ Pose removed'); else { undoStack.pop(); toast('No saved pose on this frame'); }
 };
 $('autoKey').onchange = (e) => { state.autoKey = e.target.checked; changed(); };
 $('ease').onchange = (e) => { state.ease = e.target.value; evaluate(state.frame); changed(); };
@@ -633,24 +980,33 @@ let keyHint = false;
 function firstKeyHint() { if (!keyHint) { keyHint = true; toast('🟡 Pose saved! Now click further along the timeline and pose again.'); } }
 
 // ===========================================================================
-// Right panel (the picked thing)
+// Right panel
 // ===========================================================================
 function updateSelUI() {
-  $('selNone').hidden = !!selected; $('selBox').hidden = !selected;
+  const any = !!selected || multi.length > 0;
+  $('selNone').hidden = any; $('selBox').hidden = !any;
   updateHint();
-  if (!selected) return;
-  const cam = selected.objId === 'camera';
-  const obj = selObj();
-  const char = !cam && isCharacter(obj);
-  $('selName').textContent = cam ? '🎥 Video camera' : obj.name;
-  $('selKind').textContent = cam ? 'Move it to film from a new place' : (obj.scanLabel || { pixel: '🟩 Minecraft-style character', blocky: '🟨 Roblox-style character', block: '🧱 Block' }[obj.type] || '');
-  $('bodyMap').hidden = !char;
-  if (char) {
-    for (const b of document.querySelectorAll('#bodyMap [data-j]')) {
-      b.classList.toggle('missing', !obj.joints[b.dataset.j]);
-      b.classList.toggle('on', obj.joints[b.dataset.j] === selected.nodeId);
-    }
+  if (!any) return;
+  const many = multi.length > 1;
+  const list = selObjs();
+  const cam = !many && selected.objId === 'camera';
+  const obj = many ? null : selObj();
+  const chars = list.filter(isCharacter);
+  if (many) {
+    $('selName').textContent = `👥 ${list.length} things picked`;
+    $('selKind').textContent = list.map((o) => o.name).join(', ');
+  } else {
+    $('selName').textContent = cam ? '🎥 Video camera' : obj.name;
+    $('selKind').textContent = cam ? 'Move it, or use a camera move below' : (obj.scanLabel || { pixel: '🟩 Minecraft-style character', blocky: '🟨 Roblox-style character', block: '🧱 Block' }[obj.type] || '');
   }
+  const oneChar = !many && isCharacter(obj);
+  $('bodyMap').hidden = !oneChar;
+  $('poseTools').hidden = !(oneChar || (many && chars.length));
+  if (oneChar) for (const b of document.querySelectorAll('#bodyMap [data-j]')) {
+    b.classList.toggle('missing', !obj.joints[b.dataset.j]);
+    b.classList.toggle('on', obj.joints[b.dataset.j] === selected.nodeId);
+  }
+  $('copyPose').hidden = many;
   const extra = obj && obj.parts.filter((p) => p.label.startsWith('🦴'));
   $('boneSelect').hidden = !(extra && extra.length);
   if (extra && extra.length) {
@@ -659,27 +1015,31 @@ function updateSelUI() {
     for (const p of extra) { const o = document.createElement('option'); o.value = p.nodeId; o.textContent = p.label; sel.appendChild(o); }
     sel.value = extra.some((p) => p.nodeId === selected.nodeId) ? selected.nodeId : '';
   }
-  $('secMoves').hidden = !char;
-  const faced = obj && (obj.type === 'pixel' || obj.type === 'blocky');
-  $('secFace').hidden = !faced;
-  $('secLook').hidden = cam;
+  $('secMoves').hidden = !chars.length;
+  $('secPath').hidden = many || cam;
+  if (!many && !cam) { updatePathInfo(); $('pathMove').querySelectorAll('option').forEach((o) => { o.hidden = !isCharacter(obj) && o.value !== 'glide'; }); if (!isCharacter(obj)) $('pathMove').value = 'glide'; }
+  $('secFace').hidden = !list.some(hasFace);
+  $('secCamera').hidden = !cam;
+  $('secLook').hidden = cam || many;
   $('lookPixel').hidden = !(obj && obj.type === 'pixel');
   $('lookBlocky').hidden = !(obj && obj.type === 'blocky');
-  $('lookOther').hidden = !obj || faced;
+  $('lookOther').hidden = !obj || hasFace(obj);
   if (obj && obj.type === 'blocky') $('partColor').value = obj.data.colors[colorKey(partName() === 'root' ? 'body' : partName())] || '#ffffff';
-  $('btnDelete').hidden = cam;
-  for (const b of document.querySelectorAll('#lookSeg .ud')) b.hidden = !(obj && obj.type === 'blocky');
+  $('btnDelete').hidden = cam; $('btnDuplicate').hidden = cam; $('btnResetPart').hidden = many;
   updateFaceUI();
 }
 function partName() { const obj = selObj(); if (!obj) return null; return Object.keys(obj.joints).find((k) => obj.joints[k] === selected.nodeId) || null; }
 function updateFaceUI() {
-  const obj = selObj(); if (!obj || !obj.data.faceKeys) return;
+  const obj = selObjs().find(hasFace); if (!obj) return;
   const f = faceAt(obj, state.frame);
-  for (const b of document.querySelectorAll('#exprGrid button')) b.classList.toggle('on', b.dataset.expr === f.expr);
-  for (const b of document.querySelectorAll('#lookSeg button')) b.classList.toggle('on', b.dataset.look === (f.look || 'c'));
+  const ex = matchExpression(f);
+  for (const b of document.querySelectorAll('#exprGrid button')) b.classList.toggle('on', b.dataset.expr === ex);
+  for (const [seg, key] of [['eyesSeg', 'eyes'], ['browsSeg', 'brows'], ['mouthSeg', 'mouth']]) for (const b of $(seg).querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === f[key]);
+  $('fxBlush').classList.toggle('on', !!f.blush); $('fxTears').classList.toggle('on', !!f.tears); $('fxSweat').classList.toggle('on', !!f.sweat);
+  for (const b of document.querySelectorAll('#lookPad button')) b.classList.toggle('on', b.dataset.look === (f.look || 'c'));
+  if (f.eye) $('eyeColor').value = f.eye;
 }
 
-// body map buttons
 for (const b of document.querySelectorAll('#bodyMap [data-j]')) b.onclick = () => { const o = selObj(); if (o && o.joints[b.dataset.j]) selectNode(o.joints[b.dataset.j]); };
 $('boneSelect').onchange = (e) => { if (e.target.value) selectNode(e.target.value); };
 $('modeMove').onclick = () => setMode('translate');
@@ -688,23 +1048,93 @@ $('modeSize').onclick = () => setMode('scale');
 
 // ready-made moves
 for (const P of PRESETS) {
-  const b = document.createElement('button'); b.innerHTML = `<b>${P.emoji}</b>${P.label}`;
-  b.onclick = () => { const o = selObj(); if (isCharacter(o)) applyPreset(o, P); else toast('Pick a character first'); };
+  const b = document.createElement('button'); b.innerHTML = `<b>${P.emoji}</b>${P.label}`; b.title = P.label + (P.loop ? ' (repeats)' : '');
+  b.onclick = () => presetOnSelection(P);
   $('presetGrid').appendChild(b);
 }
 for (const b of document.querySelectorAll('#repeatSeg button')) b.onclick = () => {
   state.repeat = +b.dataset.n; for (const x of document.querySelectorAll('#repeatSeg button')) x.classList.toggle('on', x === b);
 };
 
+// copy / paste / mirror pose
+let poseClip = null;
+const MIRROR = { armL: 'armR', armR: 'armL', forearmL: 'forearmR', forearmR: 'forearmL', legL: 'legR', legR: 'legL', shinL: 'shinR', shinR: 'shinL' };
+function copyPose() {
+  const o = selObj(); if (!isCharacter(o) || multi.length) return;
+  poseClip = {}; for (const name of Object.keys(o.joints)) if (name !== 'root') poseClip[name] = charQ(o, name).toArray();
+  toast('📋 Pose copied');
+}
+function pastePose(mirror = false) {
+  if (!poseClip) { toast('Copy a pose first (📋)'); return; }
+  const list = selObjs().filter(isCharacter); if (!list.length) return;
+  pushUndo();
+  for (const o of list) {
+    for (const name of Object.keys(o.joints)) {
+      if (name === 'root') continue;
+      const src = mirror ? (MIRROR[name] || name) : name;
+      if (!poseClip[src]) continue;
+      const q = new THREE.Quaternion().fromArray(poseClip[src]);
+      if (mirror) { q.y = -q.y; q.z = -q.z; }
+      nodes.get(o.joints[name]).quaternion.copy(localFromQ(o, name, q));
+    }
+    if (state.autoKey) saveKey(state.frame, o.parts.map((p) => p.nodeId));
+  }
+  changed(); toast(mirror ? '🪞 Flipped pose pasted' : '📥 Pose pasted');
+}
+$('copyPose').onclick = copyPose;
+$('pastePose').onclick = () => pastePose(false);
+$('pasteMirror').onclick = () => pastePose(true);
+
+// path
+$('pathDraw').onclick = () => (drawingPath ? stopPathDrawing() : startPathDrawing());
+$('pathDone').onclick = stopPathDrawing;
+const pathUndo = () => { const o = objectById(drawingPath) || selObj(); if (o && o.data.path && o.data.path.length) { o.data.path.pop(); drawPath(); updatePathInfo(); } };
+$('pathUndo2').onclick = pathUndo;
+$('pathClear').onclick = () => { const o = selObj(); if (!o) return; pushUndo(); delete o.data.path; if (drawingPath) stopPathDrawing(); drawPath(); updatePathInfo(); changed(); };
+$('pathGo').onclick = () => {
+  const o = selObj(); if (!o) return;
+  if (drawingPath) stopPathDrawing();
+  try {
+    pushUndo();
+    const [a, b] = followPath(o, $('pathMove').value, $('pathSpeed').value);
+    drawKeyDots(); changed(); toast(`🛤️ Following the path: frames ${a} → ${b}`); setFrame(a); play();
+  } catch (err) { undoStack.pop(); toast('🛤️ ' + err.message); }
+};
+
 // faces
 for (const E of EXPRESSIONS) {
-  const b = document.createElement('button'); b.dataset.expr = E.id; b.innerHTML = `<b>${E.emoji}</b>${E.label}`;
-  b.onclick = () => setFace({ expr: E.id });
+  const b = document.createElement('button'); b.dataset.expr = E.id; b.innerHTML = `<b>${E.emoji}</b>${E.label}`; b.title = E.label + ' face from this moment';
+  b.onclick = () => setFace({ ...expressionFace(E.id), look: 'c' }, true);
   $('exprGrid').appendChild(b);
 }
-for (const b of document.querySelectorAll('#lookSeg button')) b.onclick = () => setFace({ look: b.dataset.look });
+for (const [seg, key, list] of [['eyesSeg', 'eyes', EYES], ['browsSeg', 'brows', BROWS], ['mouthSeg', 'mouth', MOUTHS]]) {
+  for (const [v, emoji, label] of list) {
+    const b = document.createElement('button'); b.dataset.v = v; b.textContent = emoji + ' ' + label; b.title = label;
+    b.onclick = () => setFace({ [key]: v });
+    $(seg).appendChild(b);
+  }
+}
+for (const [id, key] of [['fxBlush', 'blush'], ['fxTears', 'tears'], ['fxSweat', 'sweat']]) $(id).onclick = () => {
+  const o = selObjs().find(hasFace); if (!o) return; setFace({ [key]: !faceAt(o, state.frame)[key] });
+};
+for (const b of document.querySelectorAll('#lookPad button')) b.onclick = () => setFace({ look: b.dataset.look });
 $('eyeColor').onchange = (e) => setFace({ eye: e.target.value });
-$('faceNormal').onclick = () => { setFace({ ...DEFAULT_FACE }); toast('↩️ Normal face from frame ' + state.frame); };
+$('eyeColorOff').onclick = () => setFace({ eye: null });
+$('faceNormal').onclick = () => { setFace({ ...DEFAULT_FACE }, true); toast('↩️ Normal face from frame ' + state.frame); };
+$('autoTalk').onclick = () => {
+  const list = selObjs().filter(hasFace); if (!list.length) return;
+  pushUndo(); autoTalk(list, state.frame, +$('talkSecs').value || 2);
+  evaluate(state.frame); drawKeyDots(); changed();
+  toast(sound.loaded ? '🗣️ Talking, following your sound' : '🗣️ Talking added');
+};
+$('autoBlink').onclick = () => {
+  const list = selObjs().filter(hasFace); if (!list.length) return;
+  pushUndo(); autoBlink(list); evaluate(state.frame); drawKeyDots(); changed(); toast('😌 Blinks added over the whole animation');
+};
+$('faceClear').onclick = () => {
+  const list = selObjs().filter(hasFace); if (!list.length) return;
+  pushUndo(); for (const o of list) o.data.faceKeys = []; evaluate(state.frame); drawKeyDots(); updateFaceUI(); changed(); toast('🗑️ Face changes removed');
+};
 let picFor = 'face';
 $('facePicBtn').onclick = () => { picFor = 'face'; $('filePic').click(); };
 $('shirtPicBtn').onclick = () => { picFor = 'shirt'; $('filePic').click(); };
@@ -712,10 +1142,29 @@ $('shirtPicOff').onclick = () => { const o = selObj(); if (o) { setShirtPicture(
 $('filePic').onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   const url = await shrinkPicture(f, 512);
-  const o = selObj(); if (!o) return;
-  if (picFor === 'face') { setFace({ pic: url }); toast('🖼️ Picture on face from frame ' + state.frame + '. Use "Normal face" later to take it off.'); }
-  else { setShirtPicture(o, url); changed(); }
+  if (picFor === 'face') { setFace({ pic: url }); toast('🖼️ Picture on face from frame ' + state.frame + '. "Normal face" takes it off.'); }
+  else { const o = selObj(); if (o) { setShirtPicture(o, url); changed(); } }
 };
+
+// camera moves
+for (const M of CAM_MOVES) {
+  const b = document.createElement('button'); b.innerHTML = `<b>${M.emoji}</b>${M.label}`; b.title = M.label;
+  b.onclick = () => {
+    try {
+      pushUndo();
+      const follow = objectById($('camFollow').value);
+      const [a, z] = cameraMove(M.id, +$('camSecs').value, state.frame, follow);
+      drawKeyDots(); changed(); toast(`${M.emoji} ${M.label}: frames ${a} → ${z}`); setView('shot'); setFrame(a); play();
+    } catch (err) { undoStack.pop(); toast(err.message); }
+  };
+  $('camGrid').appendChild(b);
+}
+function refreshFollowList() {
+  const sel = $('camFollow'), v = sel.value; sel.innerHTML = '';
+  for (const o of objects.filter((x) => x.type !== 'block')) { const op = document.createElement('option'); op.value = o.id; op.textContent = o.name; sel.appendChild(op); }
+  if ([...sel.options].some((o) => o.value === v)) sel.value = v;
+}
+$('pickCamera').onclick = () => { selectNode('camera'); const d = $('secCamera'); d.open = true; };
 
 // look & skin
 $('partColor').oninput = (e) => {
@@ -732,7 +1181,7 @@ $('fileSkin').onchange = async (e) => {
   const o = selObj(); if (!o || o.type !== 'pixel') return;
   const url = await fileToDataURL(f);
   o.data.skin = url; o.data.skinOriginal = url;
-  await setPixelSkin(o, url); setupPickAgain(o); changed(); toast('🎨 New skin on!' + (o.slim ? ' (slim arms)' : ''));
+  await setPixelSkin(o, url); repick(o); changed(); toast('🎨 New skin on!' + (o.slim ? ' (slim arms)' : ''));
 };
 $('btnResetPart').onclick = () => {
   if (!selected) return;
@@ -742,17 +1191,36 @@ $('btnResetPart').onclick = () => {
   else if (rest) unpack(o, rest);
   if (state.autoKey) saveKey(); else changed();
 };
-$('btnDelete').onclick = () => { const o = selObj(); if (o) { removeObject(o); undoStack.length = 0; toast('🗑️ Deleted ' + o.name); } };
+$('btnDelete').onclick = () => {
+  const list = selObjs(); if (!list.length) return;
+  for (const o of list) removeObject(o);
+  undoStack.length = 0; selectNode(null);
+  toast('🗑️ Deleted ' + (list.length > 1 ? list.length + ' things' : list[0].name));
+};
+async function duplicate() {
+  const list = selObjs(); if (!list.length) return;
+  const made = [];
+  for (const o of list) {
+    const data = JSON.parse(JSON.stringify(o.data)); data.name = o.name + ' copy'; delete data.path;
+    const c = await addObject(o.type, data, null, false);
+    o.parts.forEach((p, i) => { const src = nodes.get(p.nodeId), dst = c.parts[i] && nodes.get(c.parts[i].nodeId); if (dst) unpack(dst, pack(src)); });
+    c.root.position.x += 1.2;
+    for (const p of c.parts) restPose.set(p.nodeId, restPose.get(o.parts.find((q) => q.label === p.label)?.nodeId) || pack(nodes.get(p.nodeId)));
+    for (const k of keys.values()) for (const p of c.parts) k[p.nodeId] = pack(nodes.get(p.nodeId));
+    made.push(c.id);
+  }
+  tracksDirty = true; selectMany(made); changed(); toast('➕ Copied');
+}
+$('btnDuplicate').onclick = duplicate;
 
 // ===========================================================================
-// Adding things / uploads
+// Adding things / uploads / sound
 // ===========================================================================
-async function addAndPlace(type, data) {
-  const spot = spawnSpot();
+async function addAndPlace(type, data, pos = null) {
+  const spot = pos || spawnSpot();
   const obj = await addObject(type, data);
   obj.root.position.copy(spot);
   for (const p of obj.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
-  // so it does not jump around on frames that already have saved poses
   for (const k of keys.values()) for (const p of obj.parts) k[p.nodeId] = pack(nodes.get(p.nodeId));
   tracksDirty = true; changed();
   return obj;
@@ -776,12 +1244,140 @@ async function handleFile(f) {
       const url = await fileToDataURL(f);
       const obj = await addAndPlace('model', { model: url, format: ext === 'gltf' ? 'glb' : ext, name: base });
       toast(obj.kind === 'object' ? '📦 Added as an object (no body parts found). You can move, turn and resize it.' : '✅ Found: ' + obj.scanLabel + '. Ready-made moves work on it!');
-    } else alert('Please use a .glb, .fbx, .obj model or a .png skin.');
+    } else if (['mp3', 'wav', 'ogg', 'm4a', 'aac', 'webm'].includes(ext) || f.type.startsWith('audio')) {
+      await addSound(f);
+    } else alert('Please use a .glb, .fbx, .obj model, a .png skin, or a sound file.');
   } catch (err) {
     console.error(err);
     alert('Sorry, this file could not be opened. Tip: .glb files work best (a .gltf that needs extra files will not work).');
   }
 }
+// ---- sounds under the timeline ----
+let selClip = null, selText = null;
+async function addSoundURL(url, name, kind = null, start = state.frame / state.fps) {
+  const c = await sound.add(url, { name, start, kind });
+  ensureLength(Math.ceil((c.start + c.buffer.duration) * state.fps));
+  selClip = c.id; selText = null; drawLanes(); updateClipUI(); changed();
+  return c;
+}
+async function addSound(f) {
+  const url = await fileToDataURL(f);
+  const c = await addSoundURL(url, f.name.replace(/\.[^.]+$/, ''));
+  toast(c.kind === 'music' && c.bpm ? `🎵 Music added! About ${c.bpm} beats per minute — blue marks on the timeline show the beats.` : '🎵 Sound added at ' + c.start.toFixed(1) + 's');
+}
+function updateClipUI() {
+  const c = sound.byId(selClip);
+  $('clipBox').hidden = !c; if (!c) return;
+  $('clipName').textContent = `${c.name} · starts ${c.start.toFixed(1)}s · ${c.buffer.duration.toFixed(1)}s long`;
+  $('clipKind').value = c.kind; $('clipVol').value = c.volume;
+  const colors = { music: '#48c774', voice: '#5fb3ff', sfx: '#ffa94d' }; $('clipBox').style.borderColor = colors[c.kind];
+  $('beatInfo').hidden = !(c.kind === 'music' && c.bpm);
+  if (c.bpm) $('beatInfo').textContent = `🥁 About ${c.bpm} beats per minute. Press B to jump to the next beat. Moves follow the beat.`;
+}
+function updateSoundUI() { drawLanes(); updateClipUI(); }
+$('soundAdd').onclick = () => $('fileSound').click();
+$('fileSound').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) { try { await addSound(f); } catch (err) { console.error(err); alert('Sorry, this sound could not be opened. Try an .mp3 or .wav file.'); } } };
+$('clipKind').onchange = (e) => { const c = sound.byId(selClip); if (!c) return; sound.setKind(c, e.target.value); updateSoundUI(); changed(); };
+$('clipVol').oninput = (e) => { const c = sound.byId(selClip); if (c) { c.volume = +e.target.value; changed(); } };
+$('clipPlay').onclick = () => { const c = sound.byId(selClip); if (c) sound.preview(c); };
+$('clipHere').onclick = () => { const c = sound.byId(selClip); if (!c) return; c.start = state.frame / state.fps; ensureLength(Math.ceil((c.start + c.buffer.duration) * state.fps)); updateSoundUI(); changed(); };
+$('clipRemove').onclick = () => { if (!selClip) return; sound.remove(selClip); selClip = null; updateSoundUI(); changed(); toast('🗑️ Sound removed'); };
+for (const S of SFX) {
+  const b = document.createElement('button'); b.textContent = S.emoji + ' ' + S.label; b.title = 'Add the ' + S.label + ' sound at the red line';
+  b.onclick = async () => { const c = await addSoundURL(sfxDataURL(S.id), S.label, 'sfx'); sound.preview(c); toast(S.emoji + ' ' + S.label + ' added at ' + c.start.toFixed(1) + 's'); };
+  $('sfxGrid').appendChild(b);
+}
+
+// record a voice with the microphone, while the animation plays
+let recorder = null;
+$('recordVoice').onclick = async () => {
+  if (recorder) { recorder.stop(); return; }
+  let mic;
+  try { mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+  catch (e) { alert('The microphone could not be opened. Allow the microphone for this page in your browser and try again.'); return; }
+  const startSec = state.frame / state.fps;
+  const chunks = []; recorder = new MediaRecorder(mic);
+  recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+  recorder.onstop = async () => {
+    mic.getTracks().forEach((t) => t.stop()); recorder = null; stop();
+    $('recordVoice').classList.remove('rec'); $('recordVoice').textContent = '🎙️ Record voice';
+    try {
+      const url = await blobToDataURL(new Blob(chunks, { type: chunks[0] ? chunks[0].type : 'audio/webm' }));
+      const n = sound.clips.filter((c) => c.kind === 'voice').length + 1;
+      await addSoundURL(url, 'My voice ' + n, 'voice', startSec);
+      toast('🎙️ Voice added! Tip: pick a character and press 🗣️ Talk to move its mouth with your voice.');
+    } catch (e) { console.error(e); alert('Sorry, the recording could not be used.'); }
+  };
+  recorder.start();
+  $('recordVoice').classList.add('rec'); $('recordVoice').textContent = '⏹️ Stop recording';
+  toast('🔴 Recording! Talk now. Press ⏹️ to stop.');
+  play();
+};
+
+// words on the video
+let textStyle = 'title';
+for (const S of TEXT_STYLES) {
+  const b = document.createElement('button'); b.dataset.style = S.id; b.textContent = S.emoji + ' ' + S.label; b.title = S.label;
+  b.onclick = () => { textStyle = S.id; updateTextUI(); const t = texts.find((x) => x.id === selText); if (t) { t.style = S.id; drawLanes(); changed(); } };
+  $('textStyles').appendChild(b);
+}
+function updateTextUI() {
+  for (const b of $('textStyles').querySelectorAll('button')) b.classList.toggle('on', b.dataset.style === textStyle);
+  const t = texts.find((x) => x.id === selText);
+  $('textAdd').textContent = t ? '✅ Update words' : '➕ Add words';
+  $('textRemove').hidden = !t; $('textNew').hidden = !t;
+}
+function selectText(id) {
+  selText = id; selClip = null;
+  const t = texts.find((x) => x.id === id);
+  if (t) { $('textInput').value = t.text; $('textSecs').value = t.secs; textStyle = t.style; }
+  updateTextUI(); updateClipUI(); drawLanes();
+}
+function addText(text, style = 'title', start = state.frame / state.fps, secs = 2) {
+  const t = { id: 't' + Date.now().toString(36) + Math.floor(Math.random() * 1000), text, style, start, secs };
+  texts.push(t); ensureLength(Math.ceil((start + secs) * state.fps)); return t;
+}
+$('textAdd').onclick = () => {
+  const text = $('textInput').value.trim(), secs = Math.max(0.5, +$('textSecs').value || 2);
+  if (!text && textStyle !== 'subscribe') { toast('📝 Type some words first'); $('textInput').focus(); return; }
+  const t = texts.find((x) => x.id === selText);
+  if (t) { t.text = text; t.secs = secs; t.style = textStyle; ensureLength(Math.ceil((t.start + secs) * state.fps)); toast('✅ Words updated'); }
+  else { const n = addText(text, textStyle, state.frame / state.fps, secs); selText = n.id; toast('📝 Words added. Look in 🎥 Camera view to see them.'); }
+  updateTextUI(); drawLanes(); changed();
+};
+$('textRemove').onclick = () => { const i = texts.findIndex((x) => x.id === selText); if (i >= 0) texts.splice(i, 1); selectText(null); $('textInput').value = ''; changed(); };
+$('textNew').onclick = () => { selectText(null); $('textInput').value = ''; $('textInput').focus(); };
+updateTextUI();
+
+// drag sounds and words along the timeline
+function laneDrag(lane, attr, getItem) {
+  let drag = null;
+  lane.addEventListener('pointerdown', (e) => {
+    const el = e.target.closest('.clip'); if (!el) return;
+    const item = getItem(el.dataset[attr]); if (!item) return;
+    e.preventDefault(); stop();
+    if (attr === 'clip') { selClip = item.id; selText = null; updateClipUI(); updateTextUI(); } else selectText(item.id);
+    drag = { item, x: e.clientX, start: item.start, moved: false };
+    lane.setPointerCapture(e.pointerId); drawLanes();
+  });
+  lane.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const r = lane.querySelector('.laneIn').getBoundingClientRect();
+    const dx = (e.clientX - drag.x) / r.width * ((totalFrames() - 1) / state.fps);
+    if (Math.abs(e.clientX - drag.x) > 3) drag.moved = true;
+    if (!drag.moved) return;
+    let t = Math.max(0, drag.start + dx);
+    // snap to the red line or a beat when close
+    const snaps = [state.frame / state.fps, ...sound.beats()];
+    for (const sn of snaps) if (Math.abs(sn - t) < 0.08) { t = sn; break; }
+    drag.item.start = +t.toFixed(3);
+    drawLanes(); if (attr === 'clip') updateClipUI();
+  });
+  lane.addEventListener('pointerup', () => { if (drag && drag.moved) changed(); drag = null; });
+}
+laneDrag($('audioLane'), 'clip', (id) => sound.byId(id));
+laneDrag($('textLane'), 'text', (id) => texts.find((x) => x.id === id));
+
 const vp = $('viewport');
 vp.addEventListener('dragover', (e) => { e.preventDefault(); $('dropHint').hidden = false; });
 vp.addEventListener('dragleave', () => { $('dropHint').hidden = true; });
@@ -790,7 +1386,6 @@ vp.addEventListener('drop', (e) => { e.preventDefault(); $('dropHint').hidden = 
 function fileToDataURL(file) {
   return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
 }
-// keep pictures small so projects stay light
 function shrinkPicture(file, max) {
   return new Promise((res, rej) => {
     const img = new Image();
@@ -817,29 +1412,33 @@ $('pip').onclick = () => setView('shot');
 // ===========================================================================
 function serialize() {
   return {
-    app: 'blocky-animator', version: 2,
+    app: 'blocky-animator', version: 4,
     fps: state.fps, seconds: state.seconds, ease: state.ease, autoKey: state.autoKey, frame: state.frame,
     sky: '#' + scene.background.getHexString(), ground: ground.visible, nextId,
     objects: objects.map((o) => ({ id: o.id, type: o.type, data: o.data })),
     pose: Object.fromEntries([...nodes].map(([id, o]) => [id, pack(o)])),
     keys: [...keys],
+    sounds: sound.toJSON(), texts,
     editCam: { p: editCam.position.toArray(), t: (orbit.object === editCam ? orbit.target : freeTarget).toArray() },
   };
 }
 async function load(p) {
   stop(); setView('free'); selectNode(null);
   for (const o of [...objects]) { scene.remove(o.root); for (const part of o.parts) { nodes.delete(part.nodeId); restPose.delete(part.nodeId); } }
-  objects.length = 0; keys.clear(); undoStack.length = 0;
+  objects.length = 0; keys.clear(); undoStack.length = 0; sound.clear(); texts.length = 0; selClip = null; selText = null;
   Object.assign(state, { fps: p.fps || 30, seconds: p.seconds || 5, ease: p.ease || 'smooth', autoKey: p.autoKey !== false });
   nextId = p.nextId || 1;
   for (const o of p.objects || []) { try { await addObject(o.type, o.data, o.id, false); } catch (e) { console.error('Could not load', o.type, e); } }
   for (const [id, t] of Object.entries(p.pose || {})) { const n = nodes.get(id); if (n) unpack(n, t); }
   for (const [f, k] of p.keys || []) keys.set(f, k);
+  if (p.sound) p.sounds = [{ data: p.sound.data, name: p.sound.name, start: p.sound.start }]; // version 2 projects
+  for (const c of p.sounds || []) { try { await sound.add(c.data, c); } catch (e) { console.error('Could not load sound', e); } }
+  for (const t of p.texts || []) texts.push({ ...t });
   scene.background.set(p.sky || '#87ceeb'); $('skyColor').value = p.sky || '#87ceeb';
   ground.visible = p.ground !== false; $('showGround').checked = ground.visible;
   if (p.editCam) { editCam.position.fromArray(p.editCam.p); orbit.target.fromArray(p.editCam.t); orbit.update(); }
   $('fps').value = state.fps; $('seconds').value = state.seconds; $('ease').value = state.ease; $('autoKey').checked = state.autoKey;
-  tracksDirty = true; drawTicks(); drawKeyDots(); setFrame(p.frame || 0);
+  tracksDirty = true; drawTicks(); drawKeyDots(); updateSoundUI(); refreshFollowList(); setFrame(p.frame || 0);
 }
 let saveTimer = null;
 function changed() {
@@ -867,76 +1466,233 @@ $('btnUndo').onclick = undo;
 // ===========================================================================
 // Make the video
 // ===========================================================================
-let rendering = false, cancelRender = false;
-$('btnRender').onclick = () => { stop(); $('renderSetup').hidden = false; $('renderProgress').hidden = true; $('renderDone').hidden = true; $('renderModal').hidden = false; };
+let rendering = false, cancelRender = false, exportShape = 'wide';
+for (const S of SHAPES) {
+  const b = document.createElement('button'); b.dataset.shape = S.id; b.innerHTML = `<b>${S.emoji}</b>${S.label}`;
+  b.title = S.label + (S.id === 'wide' ? ' (wide 16:9)' : S.id === 'tall' ? ' (tall 9:16)' : ' (1:1)');
+  b.onclick = () => { exportShape = S.id; updateExportInfo(); };
+  $('shapeSeg').appendChild(b);
+}
+for (const Q of QUALITIES) { const o = document.createElement('option'); o.value = Q.p; o.textContent = Q.label; $('renderQuality').appendChild(o); }
+$('renderQuality').value = '1080';
+$('renderQuality').onchange = updateExportInfo;
+function updateExportInfo() {
+  for (const b of $('shapeSeg').querySelectorAll('button')) b.classList.toggle('on', b.dataset.shape === exportShape);
+  const [W, H] = videoSize(exportShape, +$('renderQuality').value);
+  const secs = totalFrames() / state.fps;
+  const mb = W * H * state.fps * 0.12 * secs / 8 / 1e6;
+  $('renderInfo').innerHTML = `📐 <b>${W} × ${H}</b> pixels · ${state.fps} frames per second<br>⏱️ ${secs.toFixed(1)} seconds · ${sound.loaded ? '🔊 with sound' : '🔇 no sound'}${texts.length ? ' · 📝 with words' : ''}<br>💾 About ${mb < 1 ? '<1' : Math.round(mb)} MB`;
+  $('fadeRow').hidden = !sound.loaded;
+}
+$('btnRender').onclick = () => {
+  stop(); updateExportInfo();
+  $('renderSetup').hidden = false; $('renderProgress').hidden = true; $('renderDone').hidden = true; $('renderModal').hidden = false;
+};
 $('renderClose').onclick = () => { cancelRender = true; $('renderModal').hidden = true; };
 $('renderGo').onclick = async () => {
-  const [W, H] = $('renderSize').value.split('x').map(Number);
-  $('renderSetup').hidden = true; $('renderProgress').hidden = false;
-  try { await renderVideo(W, H); } catch (err) { console.error(err); rendering = false; alert('Sorry, the video could not be made in this browser. Try Chrome, Edge or Firefox.'); $('renderModal').hidden = true; }
-};
-const pickMime = () => ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']
-  .find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
-
-async function renderVideo(W, H) {
-  rendering = true; cancelRender = false;
-  const out = document.createElement('canvas'); out.width = W; out.height = H;
-  const r2 = new THREE.WebGLRenderer({ canvas: out, antialias: true, preserveDrawingBuffer: true });
-  r2.shadowMap.enabled = true; r2.shadowMap.type = THREE.PCFSoftShadowMap; r2.outputColorSpace = THREE.SRGBColorSpace;
-  const cam = shotCam.clone(false);
-  const mime = pickMime();
-  const stream = out.captureStream(0), track = stream.getVideoTracks()[0];
-  const rec = new MediaRecorder(stream, { mimeType: mime || undefined, videoBitsPerSecond: W * H * 8 });
-  const chunks = []; rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
-  const done = new Promise((res) => { rec.onstop = res; });
-  const saved = state.frame;
-  editorStuff(false);
-  rec.start();
-  const n = totalFrames(), step = 1000 / state.fps, t0 = performance.now();
-  for (let f = 0; f < n && !cancelRender; f++) {
-    evaluate(f);
-    cam.position.copy(shotCam.position); cam.quaternion.copy(shotCam.quaternion);
-    cam.aspect = W / H; cam.updateProjectionMatrix();
-    r2.render(scene, cam);
-    if (track.requestFrame) track.requestFrame();
-    $('renderBar').style.width = ((f + 1) / n * 100) + '%';
-    $('renderText').textContent = `Recording frame ${f + 1} of ${n}…`;
-    await new Promise((res) => setTimeout(res, Math.max(0, t0 + (f + 1) * step - performance.now())));
+  const [W, H] = videoSize(exportShape, +$('renderQuality').value);
+  $('renderSetup').hidden = true; $('renderProgress').hidden = false; $('renderBar').style.width = '0%';
+  try { await exportVideo(W, H, { fadeOut: $('fadeOut').checked ? 1.5 : 0 }); }
+  catch (err) {
+    console.error(err); rendering = false; setFrame(state.frame);
+    alert('Sorry, the video could not be made: ' + (err.message || err) + '\nTry a smaller quality, or Chrome / Edge.');
+    $('renderSetup').hidden = false; $('renderProgress').hidden = true;
   }
-  rec.stop(); await done; r2.dispose();
-  rendering = false; setFrame(saved);
-  if (cancelRender) return;
-  const type = (mime || 'video/webm').split(';')[0];
-  const url = URL.createObjectURL(new Blob(chunks, { type }));
+};
+
+// draws one frame of the video (3D picture + words) into a canvas
+function makeFrameDrawer(W, H) {
+  const glc = document.createElement('canvas'); glc.width = W; glc.height = H;
+  const r2 = new THREE.WebGLRenderer({ canvas: glc, antialias: true, preserveDrawingBuffer: true });
+  r2.shadowMap.enabled = true; r2.shadowMap.type = THREE.PCFSoftShadowMap; r2.outputColorSpace = THREE.SRGBColorSpace;
+  const out = document.createElement('canvas'); out.width = W; out.height = H;
+  const ctx = out.getContext('2d');
+  const cam = shotCam.clone(false);
+  return {
+    draw(f) {
+      evaluate(f);
+      cam.position.copy(shotCam.position); cam.quaternion.copy(shotCam.quaternion);
+      cam.aspect = W / H; // tall/square videos show the middle of the camera view cam.updateProjectionMatrix();
+      r2.render(scene, cam);
+      ctx.drawImage(glc, 0, 0);
+      if (texts.length) drawTexts(ctx, texts, f / state.fps, 0, 0, W, H);
+      return out;
+    },
+    dispose() { r2.dispose(); },
+  };
+}
+async function exportVideo(W, H, { fadeOut = 0 } = {}) {
+  rendering = true; cancelRender = false;
+  const saved = state.frame, frames = totalFrames();
+  editorStuff(false);
+  $('renderText').textContent = sound.loaded ? '🎵 Mixing the sound…' : 'Getting ready…';
+  const audio = sound.loaded ? await sound.mix(frames / state.fps, { fadeOut }) : null;
+  const drawer = makeFrameDrawer(W, H);
+  const t0 = performance.now();
+  const job = {
+    W, H, fps: state.fps, frames, audio,
+    drawFrame: (f) => drawer.draw(f),
+    isCancelled: () => cancelRender,
+    onProgress: (done, total) => {
+      $('renderBar').style.width = (done / total * 100) + '%';
+      const left = (performance.now() - t0) / done * (total - done) / 1000;
+      $('renderText').textContent = `Making frame ${done} of ${total}…` + (done > 10 ? ` about ${left < 60 ? Math.ceil(left) + ' sec' : Math.ceil(left / 60) + ' min'} left` : '');
+    },
+  };
+  let result;
+  try {
+    if (canWebCodecs()) {
+      try { result = await exportMP4(job); }
+      catch (e) { console.warn('Fast export failed, using the slower way', e); if (!cancelRender) result = await exportRecorder(job); }
+    } else result = await exportRecorder(job);
+  } finally { drawer.dispose(); rendering = false; editorStuff(true); setFrame(saved); }
+  if (!result) return;
+  const url = URL.createObjectURL(result.blob);
   $('renderVideo').src = url; $('renderLink').href = url;
-  $('renderLink').download = 'my-animation.' + (type.includes('mp4') ? 'mp4' : 'webm');
+  $('renderLink').download = `my-animation-${W}x${H}.${result.ext}`;
+  $('renderDoneText').textContent = `✅ ${W} × ${H} ${result.ext.toUpperCase()}, ${(result.blob.size / 1e6).toFixed(1)} MB${result.withSound ? ', with sound' : ''}. Ready to upload!`;
   $('renderProgress').hidden = true; $('renderDone').hidden = false;
 }
+
+// ===========================================================================
+// AI helper: commands any AI can write (see js/ai.js and AI_GUIDE.md)
+// ===========================================================================
+function findObj(name) {
+  const n = String(name).toLowerCase();
+  return objects.find((o) => o.id === name || o.name.toLowerCase() === n) || objects.find((o) => o.name.toLowerCase().includes(n));
+}
+function describeScene() {
+  return {
+    fps: state.fps, seconds: state.seconds, currentFrame: state.frame,
+    camera: { at: shotCam.position.toArray().map((v) => +v.toFixed(2)), lookingToward: new THREE.Vector3(0, 0, -1).applyQuaternion(shotCam.quaternion).toArray().map((v) => +v.toFixed(2)) },
+    things: objects.map((o) => ({
+      name: o.name, kind: o.type === 'pixel' ? 'minecraft character' : o.type === 'blocky' ? 'roblox character' : o.type === 'block' ? o.data.blockType + ' block' : o.kind === 'object' ? 'object' : (o.kind + ' character'),
+      at: [+o.root.position.x.toFixed(2), +o.root.position.z.toFixed(2)], height: +o.root.position.y.toFixed(2),
+      turn: Math.round(THREE.MathUtils.radToDeg(new THREE.Euler().setFromQuaternion(o.root.quaternion, 'YXZ').y)),
+      joints: isCharacter(o) ? Object.keys(o.joints).filter((j) => j !== 'root') : undefined,
+      hasFace: hasFace(o) || undefined,
+    })),
+    sounds: sound.clips.map((c) => ({ name: c.name, type: c.kind, startsAt: +c.start.toFixed(2), seconds: +c.buffer.duration.toFixed(2), beatsPerMinute: c.bpm || undefined })),
+    beats: sound.beats().length ? sound.beats().slice(0, 64).map((b) => Math.round(b * state.fps)) : undefined,
+    words: texts.map((t) => ({ text: t.text, style: t.style, startsAt: t.start, seconds: t.secs })),
+  };
+}
+const aiApi = {
+  find: findObj,
+  async add(a) {
+    const type = { minecraft: 'pixel', roblox: 'blocky', block: 'block' }[a.what];
+    if (!type) throw new Error('"what" must be minecraft, roblox or block');
+    const at = a.at || [0, 0];
+    const data = type === 'block' ? { blockType: a.block || 'stone', name: a.name || (a.block || 'stone') + ' block' } : { name: a.name };
+    const o = await addAndPlace(type, data, new THREE.Vector3(at[0], a.y || 0, at[1]));
+    o.root.rotation.y = deg(a.turn || 0);
+    saveKey(0, [o.joints.root]);
+  },
+  remove(o) { removeObject(o); },
+  async clear() { await load({ objects: [] }); },
+  place(o, frame, at, turn) {
+    evaluate(frame);
+    if (at) o.root.position.set(at[0], at.length > 2 ? at[1] : o.root.position.y, at.length > 2 ? at[2] : at[1]);
+    if (turn !== undefined) o.root.quaternion.setFromAxisAngle(UP, deg(turn)).multiply(o.F.clone().invert());
+    ensureLength(frame); saveKey(frame, [o.joints.root]);
+  },
+  pose(o, frame, joints) {
+    if (!isCharacter(o)) throw new Error(o.name + ' has no joints');
+    ensureLength(frame);
+    for (const [name, e] of Object.entries(joints)) { if (!o.joints[name]) continue; putKey(frame, o.joints[name], jointKey(o, name, qFromDeg(e)).slice(0, 10)); }
+    tracksDirty = true;
+  },
+  move(o, id, frame, times, forward) {
+    const P = PRESETS.find((p) => p.id === id); if (!P) throw new Error('unknown move ' + id);
+    if (!isCharacter(o)) throw new Error(o.name + ' is not a character');
+    applyPreset(o, P, { start: frame, times, forward });
+  },
+  path(o, frame, points, move, speed) {
+    o.data.path = points.map((p) => (p.length > 2 ? p : [p[0], 0, p[1]]));
+    followPath(o, move, speed, frame);
+  },
+  face(o, frame, a) {
+    if (!hasFace(o)) throw new Error(o.name + ' has no face to change');
+    ensureLength(frame);
+    const parts = {}; for (const k of ['eyes', 'brows', 'mouth', 'look', 'eye', 'blush', 'tears', 'sweat']) if (a[k] !== undefined) parts[k] = a[k];
+    if (a.expression) putFace(o, frame, { ...expressionFace(a.expression), ...parts });
+    else putFace(o, frame, { ...faceAt(o, frame), ...parts });
+  },
+  talk(o, frame, secs) { autoTalk([o], frame, secs); },
+  blink(o) { autoBlink(o ? [o] : objects); },
+  camera(a) {
+    const frame = a.frame ?? 0;
+    if (a.move) { cameraMove(a.move, a.seconds ?? 2, frame, a.who ? findObj(a.who) : null); return; }
+    evaluate(frame);
+    if (a.at) shotCam.position.fromArray(a.at);
+    if (a.lookAt) shotCam.quaternion.copy(lookQuat(shotCam.position, new THREE.Vector3(...a.lookAt)));
+    ensureLength(frame); saveKey(frame, ['camera']);
+  },
+  length(s) { state.seconds = Math.max(1, Math.min(300, Math.round(s))); $('seconds').value = state.seconds; drawTicks(); },
+  sky(c) { scene.background.set(c); $('skyColor').value = '#' + scene.background.getHexString(); },
+  async sfx(id, frame, volume) {
+    const url = sfxDataURL(id); if (!url) throw new Error('unknown sound effect ' + id + '. Use: ' + SFX.map((x) => x.id).join(' '));
+    const c = await sound.add(url, { name: SFX.find((x) => x.id === id).label, start: frame / state.fps, kind: 'sfx', volume: volume ?? 1 });
+    ensureLength(Math.ceil((c.start + c.buffer.duration) * state.fps));
+  },
+  text(words, frame, secs, style) {
+    if (!TEXT_STYLES.some((x) => x.id === style)) style = 'title';
+    addText(String(words || ''), style, frame / state.fps, secs);
+  },
+  nearestBeat(frame) { return nearestBeatFrame(frame) ?? frame; },
+};
+async function runCommands(list) {
+  pushUndo();
+  const log = await runActions(list, aiApi);
+  tracksDirty = true; drawTicks(); drawKeyDots(); refreshFollowList(); setFrame(state.frame); updateSelUI(); changed();
+  return log;
+}
+$('btnAI').onclick = () => { $('aiModal').hidden = false; $('aiLog').hidden = true; };
+$('aiClose').onclick = () => { $('aiModal').hidden = true; };
+$('aiCopy').onclick = async () => {
+  const text = buildPrompt($('aiAsk').value.trim(), describeScene());
+  try { await navigator.clipboard.writeText(text); toast('📋 Copied! Paste it into Claude or ChatGPT.'); }
+  catch (e) { $('aiReply').value = text; $('aiReply').select(); toast('Copy this text from the box on the right'); }
+};
+$('aiRun').onclick = async () => {
+  const log = $('aiLog'); log.hidden = false;
+  try {
+    const lines = await runCommands(parseReply($('aiReply').value));
+    log.textContent = lines.join('\n') + '\n\n🎉 Done! Press ▶️ Play to watch.';
+  } catch (e) { log.textContent = '⚠️ ' + e.message; }
+};
 
 // ===========================================================================
 // Keys, help, start
 // ===========================================================================
 window.addEventListener('keydown', (e) => {
   if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
-  if (!$('skinModal').hidden || !$('renderModal').hidden) return;
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
+  if (!$('skinModal').hidden || !$('renderModal').hidden || !$('aiModal').hidden) return;
+  const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if (ctrl && k === 'z') { e.preventDefault(); undo(); return; }
+  if (ctrl && k === 'c') { e.preventDefault(); copyPose(); return; }
+  if (ctrl && k === 'v') { e.preventDefault(); pastePose(e.shiftKey); return; }
+  if (ctrl && k === 'd') { e.preventDefault(); duplicate(); return; }
+  if (ctrl && k === 'a') { e.preventDefault(); selectMany(objects.map((o) => o.id)); return; }
   if (e.key === ' ') { e.preventDefault(); state.playing ? stop() : play(); }
-  else if (e.key === 'ArrowRight') { stop(); setFrame(state.frame + 1); }
-  else if (e.key === 'ArrowLeft') { stop(); setFrame(state.frame - 1); }
-  else if (e.key === 'Delete' || e.key === 'Backspace') { if (selObj()) $('btnDelete').click(); }
-  else if (e.key === 'w') setMode('translate');
-  else if (e.key === 'e') setMode('rotate');
-  else if (e.key === 'r') setMode('scale');
-  else if (e.key === 'Escape') selectNode(null);
+  else if (e.key === 'ArrowRight') { stop(); setFrame(state.frame + 1); updateFaceUI(); }
+  else if (e.key === 'ArrowLeft') { stop(); setFrame(state.frame - 1); updateFaceUI(); }
+  else if (e.key === 'Delete' || e.key === 'Backspace') { if (selObjs().length) $('btnDelete').click(); }
+  else if (k === 'b') nextBeat();
+  else if (k === 'w') setMode('translate');
+  else if (k === 'e') setMode('rotate');
+  else if (k === 'r') setMode('scale');
+  else if (e.key === 'Enter' && drawingPath) stopPathDrawing();
+  else if (e.key === 'Escape') { if (drawingPath) stopPathDrawing(); else selectNode(null); }
 });
 let toastTimer = null;
-function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2600); }
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2800); }
 $('btnHelp').onclick = () => { $('helpModal').hidden = false; };
 $('helpClose').onclick = () => { $('helpModal').hidden = true; try { localStorage.setItem('blocky-animator-helped', '1'); } catch (e) { /* ignore */ } };
 
 async function starterScene() {
-  const a = await addObject('pixel', {}, null, false); a.root.position.set(-0.8, 0, 0);
-  const b = await addObject('blocky', {}, null, false); b.root.position.set(0.8, 0, 0);
+  const a = await addObject('pixel', { name: 'Steve' }, null, false); a.root.position.set(-0.8, 0, 0);
+  const b = await addObject('blocky', { name: 'Noob' }, null, false); b.root.position.set(0.8, 0, 0);
   for (const [x, z, t] of [[-3, -2, 'log'], [-3, -3, 'log'], [3, -3, 'stone'], [2, -3, 'stone']]) {
     const blk = await addObject('block', { blockType: t, name: t + ' block' }, null, false); blk.root.position.set(x, 0, z);
   }
@@ -956,11 +1712,23 @@ async function start() {
     if (saved) { await load(JSON.parse(saved)); loaded = objects.length > 0; if (loaded) toast('👋 Welcome back! Your last animation is open.'); }
   } catch (e) { console.error(e); }
   if (!loaded) await starterScene();
-  drawKeyDots(); setFrame(state.frame); updatePip();
+  drawKeyDots(); setFrame(state.frame); updatePip(); updateSoundUI(); refreshFollowList();
   try { if (!localStorage.getItem('blocky-animator-helped')) $('helpModal').hidden = false; } catch (e) { $('helpModal').hidden = false; }
   requestAnimationFrame(loop);
 }
 start();
 
-// handy for testing from the browser console
-window.blocky = { state, keys, objects, nodes, setFrame, saveKey, selectNode, setView, serialize, load, applyPreset, PRESETS, handleFile, setFace };
+// For AI tools and the browser console. Try: blocky.help()
+window.blocky = {
+  help: () => COMMANDS, run: runCommands, describe: describeScene,
+  state, keys, objects, nodes, setFrame, saveKey, selectNode, selectMany, setView, serialize, load,
+  applyPreset, PRESETS, handleFile, setFace, followPath, cameraMove, autoTalk, autoBlink, play, stop,
+  sound, texts, addText, exportVideo, nextBeat, SFX,
+  // where a thing is on the screen (for tools that click the page): blocky.where('Steve') → {x, y}
+  where(name) {
+    const o = findObj(name); if (!o) return null;
+    const v = o.root.position.clone(); v.y += 1.1 * o.k; v.project(activeCam());
+    const r = canvas.getBoundingClientRect(), vr = viewRect();
+    return { x: Math.round(r.left + vr.x + (v.x + 1) / 2 * vr.w), y: Math.round(r.top + vr.y + (1 - v.y) / 2 * vr.h) };
+  },
+};

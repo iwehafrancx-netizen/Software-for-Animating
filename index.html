@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Blocky Animator: a very simple 3D animator for Minecraft-style and Roblox-style videos. See AI_GUIDE.md for how every part works.">
 <title>Blocky Animator</title>
 <link rel="stylesheet" href="style.css">
 <script type="importmap">
@@ -10,68 +11,118 @@
 </script>
 </head>
 <body>
+<!--
+  Note for AI assistants: every button has a title that says what it does.
+  The full guide is in AI_GUIDE.md. The app can also be driven with commands: blocky.run([...]) (see js/ai.js).
+-->
 
 <!-- ======================= TOP BAR ======================= -->
 <header id="topbar">
   <div class="logo">🧱 Blocky Animator</div>
-  <nav class="top-buttons">
-    <button id="btnUndo" title="Undo (Ctrl+Z)">↩️ <span>Undo</span></button>
-    <button id="btnSave" title="Download your project file">💾 <span>Save</span></button>
-    <button id="btnOpen" title="Open a project file">📂 <span>Open</span></button>
-    <button id="btnNew" title="Start over">🆕 <span>New</span></button>
-    <button id="btnHelp" title="How to use">❓ <span>Help</span></button>
+  <nav class="top-buttons" aria-label="Project">
+    <button id="btnUndo" title="Undo the last change (Ctrl+Z)">↩️ <span>Undo</span></button>
+    <button id="btnSave" title="Download your project as a file">💾 <span>Save</span></button>
+    <button id="btnOpen" title="Open a project file you saved">📂 <span>Open</span></button>
+    <button id="btnNew" title="Start a new animation">🆕 <span>New</span></button>
+    <button id="btnHelp" title="How to use the app">❓ <span>Help</span></button>
   </nav>
-  <button id="btnRender" class="yellow">🎬 Make video</button>
+  <button id="btnAI" class="purple" title="Let an AI (Claude, ChatGPT…) build or animate a scene for you">🤖 AI helper</button>
+  <button id="btnRender" class="yellow" title="Turn the animation into a video file (mp4): YouTube, Shorts or TikTok, from 180p up to 4K">🎬 Export video</button>
 </header>
 
 <main id="app">
   <!-- ======================= LEFT: ADD STUFF ======================= -->
-  <aside id="left" class="panel">
+  <aside id="left" class="panel" aria-label="Add things">
     <h2>➕ Add</h2>
     <div class="add-grid">
-      <button class="tile" id="addPixel"><span class="ico">🟩</span>Minecraft guy</button>
-      <button class="tile" id="addBlocky"><span class="ico">🟨</span>Roblox guy</button>
-      <button class="tile" id="addBlock"><span class="ico">🧱</span>Block</button>
-      <button class="tile" id="addUpload"><span class="ico">📦</span>Upload</button>
+      <button class="tile" id="addPixel" title="Add a Minecraft-style character"><span class="ico">🟩</span>Minecraft guy</button>
+      <button class="tile" id="addBlocky" title="Add a Roblox-style character"><span class="ico">🟨</span>Roblox guy</button>
+      <button class="tile" id="addBlock" title="Add a block of the type chosen below"><span class="ico">🧱</span>Block</button>
+      <button class="tile" id="addUpload" title="Upload a 3D model (.glb .fbx .obj) or a Minecraft skin (.png)"><span class="ico">📦</span>Upload</button>
     </div>
     <label class="field">Block type
-      <select id="blockType">
+      <select id="blockType" title="Which block the Block button adds">
         <option value="grass">Grass</option><option value="dirt">Dirt</option><option value="stone">Stone</option>
         <option value="planks">Wood</option><option value="log">Log</option><option value="sand">Sand</option>
         <option value="brick">Brick</option><option value="leaves">Leaves</option>
       </select>
     </label>
-    <p class="tip">📦 Upload takes <b>3D models</b> (.glb .fbx .obj) and <b>Minecraft skins</b> (.png). The app scans them and adds a rig by itself. You can also drop files on the 3D view.</p>
+    <p class="tip">📦 Upload takes <b>3D models</b> (.glb .fbx .obj) and <b>skins</b> (.png). The app scans them and adds a rig by itself. You can also drop files on the 3D view.</p>
+
+    <h2>🎵 Sound & music</h2>
+    <div class="row wrap">
+      <button id="soundAdd" title="Add music, a voice or any sound file (mp3, wav, ogg, m4a) at the red line">🎵 Add music</button>
+      <button id="recordVoice" title="Record your voice with the microphone. The animation plays while you talk, so you can voice it live.">🎙️ Record voice</button>
+    </div>
+    <details class="sub" id="sfxBox">
+      <summary>💥 Sound effects ▾</summary>
+      <div id="sfxGrid" class="chips"></div>
+      <span class="tip">Click one to add it at the red line.</span>
+    </details>
+    <div id="clipBox" class="clip-box" hidden>
+      <div id="clipName" class="clip-name"></div>
+      <label class="field row">Type
+        <select id="clipKind" title="Music = scanned for the beat. Voice = moves the talking mouth. Effect = short sound.">
+          <option value="music">🎵 Music</option><option value="voice">🗣️ Voice</option><option value="sfx">💥 Effect</option>
+        </select>
+      </label>
+      <label class="field row">Volume <input type="range" id="clipVol" min="0" max="2" step="0.05" value="1" title="How loud this sound is"></label>
+      <div id="beatInfo" class="tip" hidden></div>
+      <div class="row wrap">
+        <button id="clipPlay" title="Listen to this sound">🔊</button>
+        <button id="clipHere" title="Make this sound start at the red line">⏱️ To red line</button>
+        <button id="clipRemove" title="Remove this sound">🗑️</button>
+      </div>
+    </div>
+    <p class="tip">Sounds show under the timeline. <b>Drag them</b> to move them.</p>
+
+    <h2>📝 Words on video</h2>
+    <textarea id="textInput" rows="2" placeholder="Type words… e.g. 3 HOURS LATER" title="The words to show on the video"></textarea>
+    <div id="textStyles" class="chips"></div>
+    <label class="field row">Show for <input type="number" id="textSecs" min="0.5" max="60" step="0.5" value="2" title="How many seconds the words stay"> sec</label>
+    <div class="row wrap">
+      <button id="textAdd" class="green" title="Show these words on the video from the red line">➕ Add words</button>
+      <button id="textRemove" hidden title="Remove the picked words">🗑️</button>
+      <button id="textNew" hidden title="Stop editing and write new words">✨ New</button>
+    </div>
 
     <h2>🌄 World</h2>
-    <label class="field row">Sky color <input type="color" id="skyColor" value="#87ceeb"></label>
-    <label class="field row"><input type="checkbox" id="showGround" checked> Grass floor</label>
+    <button class="wide" id="pickCamera" title="Pick the video camera to move it or add camera moves">🎥 Pick the camera</button>
+    <label class="field row">Sky color <input type="color" id="skyColor" value="#87ceeb" title="Sky color"></label>
+    <label class="field row"><input type="checkbox" id="showGround" checked title="Show the grass floor"> Grass floor</label>
   </aside>
 
   <!-- ======================= CENTER: 3D VIEW ======================= -->
   <section id="center">
     <div id="viewBar">
       <div class="seg">
-        <button id="viewFree" class="on">👀 Look around</button>
-        <button id="viewShot">🎥 Camera view</button>
+        <button id="viewFree" class="on" title="Move around freely to set up the scene">👀 Look around</button>
+        <button id="viewShot" title="See exactly what the video camera films">🎥 Camera view</button>
       </div>
-      <button id="camHere" class="green" title="Move the video camera to what you see now">📍 Put camera here</button>
-      <label class="small"><input type="checkbox" id="pipToggle" checked> Camera preview</label>
+      <button id="camHere" class="green" title="Move the video camera to where you are looking now">📍 Put camera here</button>
+      <label class="small" title="Show a small window with what the camera films"><input type="checkbox" id="pipToggle" checked> Camera preview</label>
     </div>
     <div id="viewport">
-      <canvas id="canvas"></canvas>
+      <canvas id="overlay" aria-hidden="true"></canvas>
+      <canvas id="canvas" aria-label="3D view: click things to pick them, Shift+click to pick more than one"></canvas>
       <div id="hint">Click a body part to pick it</div>
-      <button id="pip" title="Click to switch to Camera view"><span>🎥 Camera sees this</span></button>
-      <div id="toast"></div>
-      <div id="dropHint" hidden>Drop your model or skin here 📦</div>
+      <div id="pathBar" hidden>
+        <span>🛤️ Click the ground to add points</span>
+        <button id="pathUndo2" title="Remove the last point">↩️</button>
+        <button id="pathDone" class="green" title="Stop drawing the path">✅ Finish</button>
+      </div>
+      <button id="pip" title="What the video camera films. Click to switch to Camera view."><span>🎥 Camera sees this</span></button>
+      <div id="toast" role="status"></div>
+      <div id="dropHint" hidden>Drop your model, skin or sound here 📦</div>
     </div>
   </section>
 
   <!-- ======================= RIGHT: PICKED THING ======================= -->
-  <aside id="right" class="panel">
+  <aside id="right" class="panel" aria-label="The picked thing">
     <div id="selNone" class="empty">
       <div class="big-ico">👆</div>
       <p>Click a character or thing in the 3D view to pick it.</p>
+      <p class="tip">Hold <b>Shift</b> and click to pick more than one.</p>
     </div>
 
     <div id="selBox" hidden>
@@ -80,29 +131,33 @@
         <div id="selKind" class="tip"></div>
       </div>
 
-      <!-- body map: click a body part -->
       <div id="bodyMap" hidden>
-        <button data-j="root" class="bm-whole">🧍 Whole body</button>
+        <button data-j="root" class="bm-whole" title="Pick the whole character (to move or turn it)">🧍 Whole body</button>
         <div class="bm-grid">
-          <button data-j="head" class="bm-head">Head</button>
-          <button data-j="armR" class="bm-armR">Arm</button>
-          <button data-j="body" class="bm-body">Body</button>
-          <button data-j="armL" class="bm-armL">Arm</button>
-          <button data-j="forearmR" class="bm-foreR">Elbow</button>
-          <button data-j="forearmL" class="bm-foreL">Elbow</button>
-          <button data-j="legR" class="bm-legR">Leg</button>
-          <button data-j="legL" class="bm-legL">Leg</button>
-          <button data-j="shinR" class="bm-shinR">Knee</button>
-          <button data-j="shinL" class="bm-shinL">Knee</button>
+          <button data-j="head" class="bm-head" title="Head">Head</button>
+          <button data-j="armR" class="bm-armR" title="Its right arm (shoulder)">Arm</button>
+          <button data-j="body" class="bm-body" title="Body (bend at the hips)">Body</button>
+          <button data-j="armL" class="bm-armL" title="Its left arm (shoulder)">Arm</button>
+          <button data-j="forearmR" class="bm-foreR" title="Its right elbow">Elbow</button>
+          <button data-j="forearmL" class="bm-foreL" title="Its left elbow">Elbow</button>
+          <button data-j="legR" class="bm-legR" title="Its right leg (hip)">Leg</button>
+          <button data-j="legL" class="bm-legL" title="Its left leg (hip)">Leg</button>
+          <button data-j="shinR" class="bm-shinR" title="Its right knee">Knee</button>
+          <button data-j="shinL" class="bm-shinL" title="Its left knee">Knee</button>
         </div>
         <div class="bm-sides"><span>its right</span><span>its left</span></div>
       </div>
-      <select id="boneSelect" hidden title="All bones"></select>
+      <div class="row pose-tools" id="poseTools" hidden>
+        <button id="copyPose" title="Copy this character's pose (Ctrl+C)">📋 Copy pose</button>
+        <button id="pastePose" title="Paste the copied pose here (Ctrl+V)">📥 Paste</button>
+        <button id="pasteMirror" title="Paste the copied pose flipped left↔right">🪞 Flip</button>
+      </div>
+      <select id="boneSelect" hidden title="All bones of this model"></select>
 
-      <div class="modes">
-        <button id="modeMove">✋ Move</button>
-        <button id="modeTurn">🔄 Turn</button>
-        <button id="modeSize">📏 Size</button>
+      <div class="modes" id="modes">
+        <button id="modeMove" title="Move (W)">✋ Move</button>
+        <button id="modeTurn" title="Turn (E)">🔄 Turn</button>
+        <button id="modeSize" title="Resize (R)">📏 Size</button>
       </div>
 
       <details id="secMoves" class="sec" open>
@@ -112,49 +167,103 @@
         <div class="row wrap">
           <span class="small">Repeat</span>
           <div class="seg small-seg" id="repeatSeg">
-            <button data-n="1">1×</button><button data-n="2" class="on">2×</button><button data-n="3">3×</button><button data-n="4">4×</button>
+            <button data-n="1" title="Do it once">1×</button><button data-n="2" class="on" title="Do it twice">2×</button><button data-n="3" title="Do it 3 times">3×</button><button data-n="4" title="Do it 4 times">4×</button>
           </div>
-          <label class="small"><input type="checkbox" id="moveForward" checked> Go forward</label>
+          <label class="small" title="Walk/run moves go forward (untick to stay in place)"><input type="checkbox" id="moveForward" checked> Go forward</label>
         </div>
+        <label id="beatSyncRow" class="small" hidden title="Moves start on a beat and their speed matches the music"><input type="checkbox" id="beatSync" checked> 🥁 Move to the beat of the music</label>
+      </details>
+
+      <details id="secPath" class="sec">
+        <summary>🛤️ Path (walk along a line)</summary>
+        <div class="tip">Draw a line on the ground. It follows the line from the red line on the timeline.</div>
+        <div class="row wrap">
+          <button id="pathDraw" class="green" title="Click on the ground to add points to the path">✏️ Draw path</button>
+          <button id="pathClear" title="Delete this path">🗑️ Clear</button>
+        </div>
+        <div id="pathInfo" class="tip"></div>
+        <label class="field row">How <select id="pathMove" title="How it moves along the path">
+          <option value="walk">🚶 Walk</option><option value="run">🏃 Run</option><option value="sneak">🥷 Sneak</option><option value="zombie">🧟 Zombie</option><option value="glide">🛷 Slide</option>
+        </select></label>
+        <label class="field row">Speed <select id="pathSpeed" title="How fast">
+          <option value="slow">Slow</option><option value="normal" selected>Normal</option><option value="fast">Fast</option>
+        </select></label>
+        <button id="pathGo" class="wide yellow" title="Make it go along the path, starting at the red line">▶️ Go along path</button>
       </details>
 
       <details id="secFace" class="sec">
         <summary>😀 Face</summary>
-        <div class="tip">Changes start at the red line and stay until you change them again (pink dots).</div>
+        <div class="tip">Each change starts at the red line and stays until the next change (pink dots).</div>
         <div id="exprGrid" class="expr-grid"></div>
-        <div class="row wrap">
+        <details id="faceParts" class="sub">
+          <summary>✏️ Change each part</summary>
+          <div class="part-title">Eyes</div><div id="eyesSeg" class="chips"></div>
+          <div class="part-title">Eyebrows</div><div id="browsSeg" class="chips"></div>
+          <div class="part-title">Mouth</div><div id="mouthSeg" class="chips"></div>
+          <div class="part-title">Extras</div>
+          <div class="chips">
+            <button id="fxBlush" title="Pink cheeks">😊 Blush</button><button id="fxTears" title="Tears">💧 Tears</button><button id="fxSweat" title="Sweat drop">💦 Sweat</button>
+          </div>
+        </details>
+        <div class="row wrap look-row">
           <span class="small">Eyes look</span>
-          <div class="seg small-seg" id="lookSeg">
-            <button data-look="l" title="Left">⬅️</button><button data-look="c" title="Middle">⏺️</button><button data-look="r" title="Right">➡️</button>
-            <button data-look="u" title="Up" class="ud">⬆️</button><button data-look="d" title="Down" class="ud">⬇️</button>
+          <div id="lookPad" class="look-pad">
+            <button data-look="u" class="lp-u" title="Look up">⬆️</button>
+            <button data-look="l" class="lp-l" title="Look to the left of the screen">⬅️</button>
+            <button data-look="c" class="lp-c" title="Look straight">⏺️</button>
+            <button data-look="r" class="lp-r" title="Look to the right of the screen">➡️</button>
+            <button data-look="d" class="lp-d" title="Look down">⬇️</button>
           </div>
         </div>
-        <label class="field row">Eye color <input type="color" id="eyeColor" value="#3657c9"></label>
         <div class="row wrap">
-          <button id="facePicBtn">🖼️ Picture on face</button>
-          <button id="faceNormal">↩️ Normal face</button>
+          <label class="small" title="Eye color">Eye color <input type="color" id="eyeColor" value="#3657c9"></label>
+          <button id="eyeColorOff" title="Normal eye color">Normal</button>
         </div>
+        <div class="row wrap">
+          <button id="facePicBtn" title="Cover the face with a picture from this moment">🖼️ Picture on face</button>
+          <button id="faceNormal" title="Go back to the normal face from this moment">↩️ Normal face</button>
+        </div>
+        <div class="part-title">Automatic</div>
+        <div class="row wrap">
+          <button id="autoTalk" title="Make the mouth move like talking (follows the sound if you added one)">🗣️ Talk for</button>
+          <input type="number" id="talkSecs" min="0.5" max="60" step="0.5" value="2" title="How many seconds"> <span class="small">sec</span>
+        </div>
+        <div class="row wrap">
+          <button id="autoBlink" title="Add natural blinks over the whole animation">😌 Add blinks</button>
+          <button id="faceClear" title="Remove all face changes of this character">🗑️ Clear faces</button>
+        </div>
+      </details>
+
+      <details id="secCamera" class="sec" open>
+        <summary>🎬 Camera moves</summary>
+        <div class="tip">Starts at the red line.</div>
+        <div id="camGrid" class="preset-grid"></div>
+        <label class="field row">How long <select id="camSecs" title="How long the camera move takes">
+          <option value="0.5">½ second</option><option value="1">1 second</option><option value="2" selected>2 seconds</option><option value="3">3 seconds</option><option value="5">5 seconds</option>
+        </select></label>
+        <label class="field row">Follow <select id="camFollow" title="Which character the Follow move tracks"></select></label>
       </details>
 
       <details id="secLook" class="sec">
         <summary>🎨 Look &amp; skin</summary>
         <div id="lookPixel">
-          <button class="wide" id="btnSkinEdit">🎨 Open skin editor</button>
-          <button class="wide" id="btnSkinUpload">📁 Use a skin file (.png)</button>
+          <button class="wide" id="btnSkinEdit" title="Paint the skin or put pictures on it">🎨 Open skin editor</button>
+          <button class="wide" id="btnSkinUpload" title="Use a Minecraft skin .png file">📁 Use a skin file (.png)</button>
         </div>
         <div id="lookBlocky">
-          <label class="field row">Color of picked part <input type="color" id="partColor"></label>
+          <label class="field row">Color of picked part <input type="color" id="partColor" title="Color of the picked body part"></label>
           <div class="row wrap">
-            <button id="shirtPicBtn">👕 Picture on shirt</button>
-            <button id="shirtPicOff">✖️ Remove</button>
+            <button id="shirtPicBtn" title="Put a picture on the shirt">👕 Picture on shirt</button>
+            <button id="shirtPicOff" title="Remove the shirt picture">✖️ Remove</button>
           </div>
         </div>
         <div id="lookOther" class="tip">This one keeps the colors and pictures it came with.</div>
       </details>
 
-      <div class="row wrap actions">
-        <button id="btnResetPart">🔁 Reset part</button>
-        <button id="btnDelete" class="red">🗑️ Delete</button>
+      <div class="row wrap actions" id="actions">
+        <button id="btnDuplicate" title="Make a copy (Ctrl+D)">➕ Copy</button>
+        <button id="btnResetPart" title="Put the picked part back to normal">🔁 Reset</button>
+        <button id="btnDelete" class="red" title="Delete (Delete key)">🗑️ Delete</button>
       </div>
     </div>
   </aside>
@@ -164,45 +273,74 @@
 <footer id="timeline">
   <div class="tl-row">
     <div class="seg transport">
-      <button id="tFirst" title="Go to start">⏮</button>
+      <button id="tFirst" title="Go to the start">⏮</button>
       <button id="tPrev" title="Back 1 frame (←)">◀</button>
       <button id="tPlay" class="play" title="Play / stop (Space)">▶️ Play</button>
       <button id="tNext" title="Forward 1 frame (→)">▶</button>
-      <button id="tLast" title="Go to end">⏭</button>
+      <button id="tLast" title="Go to the end">⏭</button>
     </div>
     <div id="frameLabel">Frame 0</div>
     <div class="seg">
       <button id="keySave" class="green" title="Remember how the picked thing looks on this frame">📸 Save pose</button>
-      <button id="keyDelete" title="Forget the pose on this frame">❌ Remove pose</button>
+      <button id="keyDelete" title="Forget the saved pose on this frame">❌ Remove pose</button>
     </div>
-    <label class="small"><input type="checkbox" id="autoKey" checked> Auto-save</label>
+    <label class="small" title="Save the pose by itself every time you move something"><input type="checkbox" id="autoKey" checked> Auto-save</label>
     <span class="spacer"></span>
-    <label class="small">Length <input type="number" id="seconds" min="1" max="300" value="5" step="1"> sec</label>
+    <label class="small">Length <input type="number" id="seconds" min="1" max="300" value="5" step="1" title="How long the animation is, in seconds"> sec</label>
     <button id="btnSettings" title="More settings">⚙️</button>
   </div>
   <div id="settingsPop" hidden>
     <label class="small">Frames per second
-      <select id="fps"><option>24</option><option selected>30</option><option>60</option></select>
+      <select id="fps" title="Frames per second (30 is normal for YouTube)"><option>24</option><option selected>30</option><option>60</option></select>
     </label>
     <label class="small">In-between moves
-      <select id="ease"><option value="smooth">Smooth</option><option value="linear">Straight</option></select>
+      <select id="ease" title="Smooth = slow in and out, Straight = even speed"><option value="smooth">Smooth</option><option value="linear">Straight</option></select>
     </label>
   </div>
-  <div id="track">
+  <div id="track" title="Timeline: click or drag to pick a moment">
     <div id="trackIn">
+      <div id="beatMarks"></div>
       <div id="ticks"></div>
       <div id="keyDots"></div>
       <div id="playhead"></div>
     </div>
   </div>
+  <div id="lanes">
+    <div class="lane" id="audioLane" title="Sounds: drag one to move it, click it to change it"><div class="laneIn" id="audioLaneIn"></div><span class="lane-empty" id="audioEmpty">🎵 Sounds go here — add them in 🎵 Sound &amp; music</span></div>
+    <div class="lane" id="textLane" title="Words on the video: drag to move, click to edit"><div class="laneIn" id="textLaneIn"></div><span class="lane-empty" id="textEmpty">📝 Words on the video go here</span></div>
+  </div>
 </footer>
 
 <!-- hidden file inputs -->
-<input type="file" id="fileUpload" accept=".glb,.gltf,.fbx,.obj,.png" hidden>
+<input type="file" id="fileUpload" accept=".glb,.gltf,.fbx,.obj,.png,audio/*" hidden>
 <input type="file" id="fileSkin" accept="image/png" hidden>
 <input type="file" id="filePic" accept="image/*" hidden>
 <input type="file" id="fileProject" accept=".json,.blocky" hidden>
+<input type="file" id="fileSound" accept="audio/*" hidden>
 <input type="file" id="skinPicFile" accept="image/*" hidden>
+
+<!-- ======================= AI HELPER ======================= -->
+<div id="aiModal" class="modal" hidden>
+  <div class="modal-box wide-box">
+    <h2>🤖 AI helper</h2>
+    <p class="tip">Any AI chat (Claude, ChatGPT…) can build and animate your scene. It takes three steps:</p>
+    <div class="ai-steps">
+      <div class="ai-step">
+        <b>1. Say what you want</b>
+        <textarea id="aiAsk" rows="5" placeholder="Example: Steve runs to Noob, they talk, then Noob gets scared and runs away. The camera follows Steve. 8 seconds."></textarea>
+        <button id="aiCopy" class="wide green" title="Copy a message for the AI, with the commands it can use and your scene">📋 2. Copy message for the AI</button>
+        <p class="tip">Paste it into Claude or ChatGPT. It answers with a list of commands.</p>
+      </div>
+      <div class="ai-step">
+        <b>3. Paste the AI's answer here</b>
+        <textarea id="aiReply" rows="8" placeholder='[ {"do":"add","what":"minecraft","name":"Steve","at":[0,0]}, … ]'></textarea>
+        <button id="aiRun" class="wide yellow" title="Run the commands">▶️ Run it</button>
+      </div>
+    </div>
+    <div id="aiLog" class="ai-log" hidden></div>
+    <button id="aiClose" class="wide">Close</button>
+  </div>
+</div>
 
 <!-- ======================= SKIN EDITOR ======================= -->
 <div id="skinModal" class="modal" hidden>
@@ -210,24 +348,24 @@
     <h2>🎨 Skin editor</h2>
     <div class="skin-layout">
       <div class="skin-left">
-        <canvas id="skinView" width="512" height="512"></canvas>
+        <canvas id="skinView" width="512" height="512" aria-label="The whole skin. Click to paint."></canvas>
         <div id="skinWhere" class="tip">Point at the skin to see which part it is</div>
       </div>
       <div class="skin-right">
         <div class="field">Tools</div>
         <div id="skinTools" class="seg">
-          <button data-tool="paint">✏️ Paint</button><button data-tool="fill">🪣 Fill</button>
-          <button data-tool="erase">🧽 Erase</button><button data-tool="pick">💧 Pick</button>
+          <button data-tool="paint" title="Paint pixels">✏️ Paint</button><button data-tool="fill" title="Fill an area of one color">🪣 Fill</button>
+          <button data-tool="erase" title="Make pixels see-through">🧽 Erase</button><button data-tool="pick" title="Take a color from the skin">💧 Pick</button>
         </div>
         <label class="field row">Color <input type="color" id="skinColor" value="#ff0000"></label>
         <div class="field">Put a picture on</div>
         <div id="skinAreas" class="seg wrap"></div>
-        <button id="skinPicBtn" class="wide green">🖼️ Choose picture</button>
+        <button id="skinPicBtn" class="wide green" title="Choose a picture for the highlighted area">🖼️ Choose picture</button>
         <p class="tip">Tip: for a face only in some scenes, use <b>😀 Face → Picture on face</b> instead. It can be switched off later.</p>
         <div class="row wrap">
-          <button id="skinUndo">↩️ Undo</button>
-          <button id="skinReset">🔄 Original skin</button>
-          <button id="skinDownload">⬇️ Download</button>
+          <button id="skinUndo" title="Undo">↩️ Undo</button>
+          <button id="skinReset" title="Go back to the skin it had at first">🔄 Original skin</button>
+          <button id="skinDownload" title="Download this skin as a .png">⬇️ Download</button>
         </div>
         <button id="skinDone" class="wide yellow">✅ Done</button>
       </div>
@@ -235,27 +373,27 @@
   </div>
 </div>
 
-<!-- ======================= MAKE VIDEO ======================= -->
+<!-- ======================= EXPORT VIDEO ======================= -->
 <div id="renderModal" class="modal" hidden>
   <div class="modal-box">
-    <h2>🎬 Make video</h2>
+    <h2>🎬 Export video</h2>
     <div id="renderSetup">
-      <label class="field row">Size
-        <select id="renderSize">
-          <option value="1280x720" selected>YouTube 720p (1280×720)</option>
-          <option value="1920x1080">YouTube 1080p (1920×1080)</option>
-          <option value="1080x1920">Shorts / TikTok (1080×1920)</option>
-        </select>
-      </label>
-      <p class="tip">The video is filmed by the 🎥 camera and plays the whole animation once, so it takes as long as the animation.</p>
-      <button id="renderGo" class="wide green">⏺️ Start</button>
+      <div class="field">1. Where will you post it?</div>
+      <div id="shapeSeg" class="seg wrap"></div>
+      <div class="field">2. Quality</div>
+      <select id="renderQuality" title="Bigger = sharper picture, bigger file, takes longer"></select>
+      <div id="renderInfo" class="render-info"></div>
+      <label class="small" id="fadeRow"><input type="checkbox" id="fadeOut" checked> Fade the sound out at the end</label>
+      <p class="tip">The video is filmed by the 🎥 camera. Tall and square videos show the middle of what it films. 2K and 4K take longer to make.</p>
+      <button id="renderGo" class="wide green">🎬 Export</button>
     </div>
     <div id="renderProgress" hidden>
       <div class="bar"><div id="renderBar"></div></div>
-      <p id="renderText">Recording…</p>
+      <p id="renderText">Making your video…</p>
     </div>
     <div id="renderDone" hidden>
       <video id="renderVideo" controls></video>
+      <p id="renderDoneText" class="tip"></p>
       <a id="renderLink" class="linkbtn" download>⬇️ Download video</a>
     </div>
     <button id="renderClose" class="wide">Close</button>
@@ -270,14 +408,16 @@
       <li><b>➕ Add</b> a Minecraft guy, a Roblox guy, blocks, or upload your own.</li>
       <li><b>📍 Put camera here</b> when you like the view. The small window shows what the camera films.</li>
       <li><b>Click the timeline</b> to pick a moment. 30 frames = 1 second.</li>
-      <li><b>Pose:</b> click an arm, elbow, leg, knee, head or body and drag the colored rings. A 🟡 dot means the pose is saved.</li>
-      <li><b>Or use a ready-made move:</b> pick a character, then press 🏃 Run, 🦘 Jump, 💃 Dance…</li>
-      <li><b>😀 Face:</b> change the face from this moment on (happy, angry, eyes, picture on face).</li>
-      <li><b>▶️ Play</b> to watch, <b>🎬 Make video</b> to download it.</li>
+      <li><b>Pose:</b> click an arm, elbow, leg, knee, head or body and drag the colored rings. A 🟡 dot means it's saved.</li>
+      <li><b>Or use a ready-made move</b> (🏃 Run, 🦘 Jump, 💃 Dance…) or a <b>🛤️ Path</b> to walk along a line.</li>
+      <li><b>😀 Face:</b> happy, angry, crying… or change eyes, eyebrows and mouth one by one. 🗣️ Talk and 😌 Blinks are automatic.</li>
+      <li><b>🎵 Sound:</b> add music, 🎙️ record your voice, or add 💥 sound effects. They sit under the timeline. Talking mouths follow your voice; moves can follow the beat of the music.</li>
+      <li><b>📝 Words:</b> titles, captions, meme text or a subscribe button on the video.</li>
+      <li><b>▶️ Play</b> to watch, <b>🎬 Export video</b> to get an mp4 for YouTube, Shorts or TikTok (180p up to 4K).</li>
     </ol>
     <p><b>Looking around:</b> left-drag = spin, right-drag = slide, wheel = zoom. Phone: 1 finger spins, 2 fingers zoom/slide.</p>
-    <p><b>Picking:</b> click a chest once = whole body, click it again = just the body.</p>
-    <p><b>Keys:</b> Space = play, ← → = frame by frame, Ctrl+Z = undo, Delete = delete, W/E/R = move/turn/size.</p>
+    <p><b>Picking:</b> click a chest once = whole body, again = just the body. <b>Shift+click</b> = pick more than one. Ctrl+A = pick everything.</p>
+    <p><b>Keys:</b> B next beat · Space play · ← → frame by frame · Ctrl+Z undo · Ctrl+C / Ctrl+V copy/paste pose · Ctrl+D copy thing · Delete · W/E/R move/turn/size</p>
     <p>Your work is kept in this browser by itself. Use 💾 Save to keep a file.</p>
     <button id="helpClose" class="wide green">Got it!</button>
   </div>

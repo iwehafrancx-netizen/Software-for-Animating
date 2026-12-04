@@ -7,25 +7,40 @@ Not made by or connected to Mojang, Microsoft or Roblox.
 ## What it can do
 
 - **Characters with a full rig:** head, body, arms, **elbows**, legs, **knees**. There's a Minecraft guy (normal and slim skins) and a Roblox guy.
-- **Ready-made moves** for any character: Stand, Walk, Run, Jump, Dance, Wave, Cheer, Hit/Mine, Zombie, Sneak, Sit down, Fall over.
-- **Upload scanner:** upload a `.glb`, `.fbx` or `.obj` model and the app works out what it is:
-  - a model with a **skeleton** (Mixamo, Roblox R15, Unreal, Blender…): it reads the bones
-  - a model with **named parts** (Roblox R6/R15 parts, Blockbench groups): it adds joints in the right places
-  - a model made of **loose boxes in one piece**: it splits it into head, body, arms and legs and rigs it
-  - anything else counts as an **object** you can move, turn and resize
-- **Minecraft skins:** upload a `.png` skin to make a new Minecraft guy. Slim (Alex-type) arms are detected.
-- **Faces that change over time:** Happy, Sad, Angry, Shocked, Scared, Talking, Eyes shut and Wink, plus eye direction, eye color and **a picture on the face**. "Normal face" puts it back.
-- **Skin editor:** see the whole skin, paint, fill, put a picture on the face or shirt, go back to the original skin, or download it.
-- **Camera preview** window that shows what the video camera films while you animate.
-- **Make video:** 720p, 1080p, or vertical Shorts/TikTok size (.mp4 in Chrome/Edge, .webm in Firefox).
+- **Ready-made moves** for any character: Stand, Walk, Run, Jump, Dance, Wave, Cheer, Hit/Mine, Zombie, Sneak, Sit down, Fall over. Pick several characters with **Shift+click** and they all do it.
+- **🛤️ Paths:** draw a line on the ground. A character walks, runs, sneaks or zombie-walks along it, turning to follow the line, and stops at the end. Objects can glide along it.
+- **😀 Detailed faces** that change over time:
+  - 18 one-click expressions (happy, laughing, crying, furious, scared, in love, dizzy…)
+  - eyes, eyebrows and mouth changed one by one, plus blush, tears and sweat
+  - where the eyes look, and eye color
+  - a picture on the face
+  - 🗣️ Talk, which follows your voice, and 😌 automatic blinks
+- **🎵 Sound lane under the timeline:**
+  - music (the app finds the **beat**, and moves can follow it)
+  - 🎙️ voice recorded right in the app while the animation plays
+  - 14 built-in **sound effects** (boing, punch, coin, boom, footsteps…)
+  - drag sounds to move them
+- **📝 Words on the video:** a big title, a caption, meme text or a subscribe button.
+- **🎥 Camera:** a preview window, Camera view, and one-click camera moves (zoom, go around, pan, shake, follow).
+- **📦 Upload scanner:** upload a `.glb`, `.fbx` or `.obj` model and the app works out what it is (a skeleton, named parts, loose boxes, or just an object), then rigs it. A `.png` makes a Minecraft guy with that skin.
+- **🎨 Skin editor:** see the whole skin, paint it, put pictures on the face or shirt, and go back to the original.
+- **🎬 Export video:**
+  - YouTube (16:9), Shorts/TikTok (9:16) or Square
+  - 180p, 360p, 480p, 720p, 1080p, **2K or 4K**
+  - an MP4 with your sound and words, made frame by frame so it stays smooth
+- **🤖 AI helper:**
+  - describe a scene, copy the message into Claude or ChatGPT, then paste the answer back and it builds the animation
+  - every button and command is documented in [`AI_GUIDE.md`](AI_GUIDE.md), so AI tools can understand the app
+- Copy, paste and mirror poses, duplicate, undo, and auto-save in the browser.
 
 ## How to animate
 
 1. **➕ Add** a character (or upload one).
 2. **📍 Put camera here** when you like the view.
 3. **Click the timeline** to pick a moment (30 frames = 1 second).
-4. Click a body part (or use the little body map on the right) and **drag the colored rings**. Or press a **ready-made move**.
-5. **▶️ Play**, then **🎬 Make video**.
+4. Click a body part and **drag the colored rings**. Or press a **ready-made move**, or draw a **🛤️ path**.
+5. Add a **😀 face**, **🎵 sounds** and **📝 words**.
+6. **▶️ Play**, then **🎬 Export video**.
 
 ## Put it online for free (GitHub Pages)
 
@@ -47,11 +62,17 @@ Then open http://localhost:8000 (double-clicking `index.html` won't work, becaus
 |---|---|
 | `index.html` | The page: buttons, panels, timeline, pop-up windows |
 | `style.css` | Colors and layout (desktop, tablet and phone) |
-| `js/app.js` | The main program: scene, picking, timeline, saving, video |
+| `js/app.js` | The main program: scene, picking, timeline, paths, sound lane, saving, export |
 | `js/characters.js` | The Minecraft guy and Roblox guy rigs, skins, face pictures |
 | `js/presets.js` | The ready-made moves |
 | `js/scanner.js` | Reads uploaded models and rigs them |
-| `js/faces.js` | Face expressions |
+| `js/faces.js` | Face parts and expressions |
+| `js/sound.js` | Sound clips, mixing and the beat finder |
+| `js/sfx.js` | Built-in sound effects (made with math) |
+| `js/captions.js` | Words on the video |
+| `js/exporter.js` | MP4 export |
+| `js/ai.js` | Commands for the AI helper |
+| `AI_GUIDE.md`, `llms.txt` | How the app works, for AI tools |
 | `js/skineditor.js` | The skin editor |
 | `js/textures.js` | Block and grass textures |
-| `lib/` | [three.js](https://threejs.org) r170 (MIT license), the free 3D library |
+| `lib/` | [three.js](https://threejs.org) r170 and [mp4-muxer](https://github.com/Vanilagy/mp4-muxer) 5.2 (both MIT license) |

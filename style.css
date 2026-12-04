@@ -162,6 +162,57 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--yellow); }
 }
 #toast.show { opacity: 1; }
 
+
+/* ---------- version 3 additions ---------- */
+button.purple { background: #7b5cd6; }
+textarea { width: 100%; font: 14px/1.4 ui-monospace, Menlo, Consolas, monospace; border-radius: 10px; border: 0; padding: 10px; background: #fff; color: #222; resize: vertical; user-select: text; -webkit-user-select: text; }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.chips button { padding: 5px 8px; min-height: 32px; font-size: 12px; }
+.part-title { font-size: 12px; font-weight: 800; color: var(--soft); margin-top: 4px; }
+details.sub { background: var(--panel); border-radius: 10px; padding: 6px 8px; }
+details.sub summary { font-weight: 700; font-size: 13px; cursor: pointer; list-style: none; }
+details.sub summary::-webkit-details-marker { display: none; }
+details.sub[open] { display: flex; flex-direction: column; gap: 6px; }
+.look-pad { display: grid; grid-template-columns: repeat(3, 36px); grid-template-rows: repeat(3, 32px); gap: 3px;
+  grid-template-areas: ". u ." "l c r" ". d ."; }
+.look-pad button { padding: 0; min-height: 0; font-size: 14px; }
+.lp-u { grid-area: u; } .lp-l { grid-area: l; } .lp-c { grid-area: c; } .lp-r { grid-area: r; } .lp-d { grid-area: d; }
+.pose-tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+.pose-tools button { padding: 6px 2px; font-size: 12px; }
+#pathBar { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center;
+  background: rgba(20,20,40,.85); padding: 6px 10px; border-radius: 14px; border: 2px solid var(--yellow); max-width: calc(100% - 20px); z-index: 3; font-weight: 700; font-size: 14px; }
+
+.ai-steps { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.ai-step { display: flex; flex-direction: column; gap: 8px; }
+.ai-log { background: #1a1b2c; border-radius: 10px; padding: 10px; font: 13px/1.5 ui-monospace, Menlo, monospace; max-height: 30vh; overflow-y: auto; white-space: pre-wrap; user-select: text; }
+@media (max-width: 860px) { .ai-steps { grid-template-columns: 1fr; } }
+
+/* ---------- v3.1: sound lanes, words, export ---------- */
+#beatMarks { position: absolute; inset: 0; pointer-events: none; }
+.beat { position: absolute; bottom: 0; height: 9px; width: 2px; margin-left: -1px; background: #4fd1ff; opacity: .7; }
+.beat.bar { height: 14px; opacity: 1; }
+#lanes { display: flex; flex-direction: column; gap: 3px; margin-top: 4px; }
+.lane { position: relative; height: 24px; border-radius: 8px; background: #23253a; touch-action: none; }
+.laneIn { position: absolute; inset: 0 12px; }
+.lane-empty { position: absolute; left: 14px; top: 4px; font-size: 11px; color: #777a9c; pointer-events: none; white-space: nowrap; overflow: hidden; right: 8px; text-overflow: ellipsis; }
+.clip { position: absolute; top: 2px; height: 18px; line-height: 10px; min-width: 8px; border-radius: 6px; font-size: 11px; font-weight: 700; color: #111; padding: 2px 6px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: grab; border: 2px solid transparent; box-sizing: border-box; }
+.clip.music { background: #48c774; } .clip.voice { background: #5fb3ff; } .clip.sfx { background: #ffa94d; } .clip.text { background: #c08bff; }
+.clip.on { border-color: #fff; box-shadow: 0 0 0 2px #222 inset; }
+.clip:active { cursor: grabbing; }
+.lanehead { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; background: #ff4757; pointer-events: none; z-index: 2; }
+.clip-box { background: var(--panel); border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 6px; border: 2px solid #48c774; }
+.clip-name { font-weight: 800; font-size: 13px; word-break: break-word; }
+#clipVol { flex: 1; min-width: 0; }
+#textStyles button.on, #shapeSeg button.on { outline: 2px solid var(--yellow); }
+#recordVoice.rec { background: #e63946; color: #fff; animation: blink 1s infinite; }
+@keyframes blink { 50% { opacity: .6; } }
+#overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+#shapeSeg button { flex: 1; min-width: 90px; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px; }
+#shapeSeg button b { font-size: 22px; }
+#renderQuality { width: 100%; }
+.render-info { background: var(--panel); border-radius: 10px; padding: 8px 10px; font-size: 13px; line-height: 1.5; }
+
 /* ---------- medium screens ---------- */
 @media (max-width: 1180px) {
   #app { grid-template-columns: 180px minmax(0, 1fr) 260px; }

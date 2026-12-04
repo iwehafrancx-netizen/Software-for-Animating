@@ -1,0 +1,252 @@
+# Blocky Animator: guide for AI assistants
+
+This file explains the whole app to an AI assistant (Claude, ChatGPT and others) or to a developer. With it, an assistant can:
+
+- answer "how do I…?" questions about the app
+- write animation commands
+- drive the page in a browser
+
+A short version for crawlers is in [`llms.txt`](llms.txt).
+
+## 1. What the app is
+
+Blocky Animator is a 3D animator that runs in a web browser. It makes Minecraft-style and Roblox-style videos for YouTube, Shorts and TikTok.
+
+- Everything runs in the page. There is no server and no account.
+- Work is saved in the browser's `localStorage` (key `blocky-animator-project`). The user can also save it as a `.blocky.json` file.
+- The default is **30 frames per second**. Frame 0 is the start, and 30 frames make 1 second.
+
+The animation model:
+
+- Every thing in the scene (character, block, uploaded model, the video camera) has **parts** (joints).
+- A **key** (a "saved pose") stores the position, rotation and size of parts on one frame. The frames in between are filled in smoothly.
+- Faces, sounds and words on the video sit on the same timeline.
+
+## 2. Screen map: every button
+
+Each button also has a tooltip (`title`) in plain words, and the ids below are stable. You can click a button by its id, for example `document.getElementById('tPlay').click()`.
+
+### Top bar
+
+| id | Label | What it does |
+|---|---|---|
+| `btnUndo` | ↩️ Undo | Undo the last change (Ctrl+Z) |
+| `btnSave` | 💾 Save | Download the project as a `.blocky.json` file |
+| `btnOpen` | 📂 Open | Open a saved project file |
+| `btnNew` | 🆕 New | Start over (asks first) |
+| `btnHelp` | ❓ Help | Show the how-to window |
+| `btnAI` | 🤖 AI helper | Open the AI helper window (section 4) |
+| `btnRender` | 🎬 Export video | Open the export window (section 6) |
+
+### Left panel: adding things and the world
+
+| id | What it does |
+|---|---|
+| `addPixel` | Add a Minecraft-style character ("Minecraft guy") |
+| `addBlocky` | Add a Roblox-style character ("Roblox guy") |
+| `addBlock` | Add a block of the type chosen in `blockType` (grass, dirt, stone, planks, log, sand, brick, leaves) |
+| `addUpload` | Upload a file: a `.glb`, `.fbx` or `.obj` model (scanned and rigged automatically), a `.png` Minecraft skin (makes a new Minecraft guy), or a sound |
+| `soundAdd` | Add music, a voice or any sound file at the red line |
+| `recordVoice` | Record from the microphone while the animation plays. Click again to stop |
+| `sfxGrid` buttons | Built-in sound effects: pop, boing, whoosh, punch, ouch, coin, level up, ding, boom, block break, footsteps, click, drum, fail |
+| `clipBox` | Shown when a sound is picked: `clipKind` (music, voice or effect), `clipVol` (volume), `clipPlay` (listen), `clipHere` (move to the red line), `clipRemove` |
+| `textInput`, `textStyles`, `textSecs`, `textAdd` | Words on the video, from the red line. The styles are Big title, Caption, Meme and Subscribe button. When words are picked, `textAdd` updates them, `textRemove` deletes them and `textNew` starts new words |
+| `pickCamera` | Pick the video camera (for camera moves) |
+| `skyColor`, `showGround` | Sky color and the grass floor |
+
+### Center: the 3D view
+
+| id | What it does |
+|---|---|
+| `viewFree` | 👀 Look around. Free view for setting up the scene |
+| `viewShot` | 🎥 Camera view. Exactly what the video shows. A dashed box marks the Shorts/TikTok area |
+| `camHere` | 📍 Put camera here. Moves the video camera to the current view |
+| `pipToggle` | Show or hide the small camera-preview window (`pip`). Clicking `pip` switches to Camera view |
+| `pathBar` | Shown while drawing a path: `pathUndo2` removes the last point, `pathDone` finishes |
+
+Mouse controls:
+
+- Left-drag spins the view, right-drag slides it, and the wheel zooms.
+- **Click** a body part to pick it. Clicking a chest picks the whole body; click again for just the body.
+- **Shift+click** adds or removes things from a group. Ctrl+A picks everything.
+- Drag the colored gizmo arrows or rings to move or turn what is picked.
+
+### Right panel: the picked thing
+
+Sections appear only when they make sense.
+
+- `selNone` shows when nothing is picked. `selName` and `selKind` give the picked thing's name and type.
+- **Body map** (`bodyMap`, buttons with `data-j` = `root body head armL forearmL armR forearmR legL shinL legR shinR`). These pick one part. forearm = elbow and shin = knee.
+- **Pose tools:**
+  - `copyPose` (Ctrl+C) copies the pose.
+  - `pastePose` (Ctrl+V) pastes it.
+  - `pasteMirror` (Ctrl+Shift+V) pastes it flipped left↔right.
+  - `boneSelect` lists extra bones of uploaded models.
+- **Tool:** `modeMove` (W), `modeTurn` (E), `modeSize` (R).
+- **🕺 Ready-made moves** (`secMoves`):
+  - `presetGrid` holds idle, walk, run, jump, dance, wave, cheer, mine, zombie, sneak, sit and fall.
+  - `repeatSeg` sets how many times a move repeats (1–4).
+  - `moveForward` makes walk and run go forward.
+  - `beatSync` (shown when music has a beat) starts the move on a beat and matches its speed to the music.
+  - A move works on every picked character.
+- **🛤️ Path** (`secPath`):
+  - `pathDraw` turns on drawing: click the ground or blocks to add points.
+  - `pathClear` removes the path.
+  - `pathMove` sets how to move: walk, run, sneak, zombie, or glide (for objects).
+  - `pathSpeed` is slow, normal or fast.
+  - `pathGo` makes the thing follow the line from the red line, turning to face where it goes, and stop at the end.
+- **😀 Face** (`secFace`; Minecraft and Roblox guys only). A face change lasts until the next one:
+  - `exprGrid`: 18 one-click expressions.
+  - "Face parts": `eyesSeg`, `browsSeg`, `mouthSeg`, plus the extras `fxBlush`, `fxTears` and `fxSweat`.
+  - `lookPad`: where the eyes look.
+  - `eyeColor` and `eyeColorOff` set or reset the eye color.
+  - `facePicBtn` puts a picture on the face; `faceNormal` goes back to the normal face.
+  - `autoTalk` with `talkSecs` adds mouth movement that follows the voice sound if there is one.
+  - `autoBlink` adds natural blinks.
+  - `faceClear` removes all face changes.
+- **🎥 Camera moves** (`secCamera`, when the camera is picked): `camGrid` holds zoomIn, zoomOut, orbit, panLeft, panRight, shake and follow. `camSecs` sets how long it lasts; `camFollow` sets who to follow.
+- **🎨 Look and skin** (`secLook`):
+  - Minecraft guy: `btnSkinEdit` (skin editor) and `btnSkinUpload`.
+  - Roblox guy: `partColor`, `shirtPicBtn` and `shirtPicOff`.
+- **Actions:** `btnDuplicate` (Ctrl+D), `btnResetPart`, `btnDelete` (Delete key).
+
+### Bottom: the timeline
+
+| id | What it does |
+|---|---|
+| `tFirst` `tPrev` `tPlay` `tNext` `tLast` | Go to start, back 1 frame (←), play/stop (Space), forward 1 frame (→), go to end |
+| `frameLabel` | The current frame and time |
+| `keySave` / `keyDelete` | Save or remove the picked thing's pose on this frame |
+| `autoKey` | Auto-save: moving something saves its pose by itself (on by default) |
+| `seconds` | How long the animation is |
+| `btnSettings` | `fps` (24/30/60) and `ease` (smooth or straight in-betweens) |
+| `track` | Click or drag to pick a moment (the **red line**). Dots are saved poses: yellow = the picked thing, small = from a ready-made move, pink diamonds = face changes. Blue marks are music beats (tall = every 4th). The B key jumps to the next beat |
+| `audioLane` | Sound clips (green = music, blue = voice, orange = effect). Drag to move them; they snap to the red line and to beats. Click to pick |
+| `textLane` | Words on the video (purple). Drag to move them, click to edit |
+
+## 3. Commands (the AI command language)
+
+The AI helper and `blocky.run()` take a **JSON array** of commands. Each one has `"do"`. The full list, with every allowed value, is in [`js/ai.js`](js/ai.js) (`COMMANDS`), and `blocky.help()` returns it.
+
+The basics:
+
+- **Positions:**
+  - `"at": [x, z]` is a spot on the ground, in blocks.
+  - +x is right in the default view, and +z is toward the default camera.
+  - A character is about 2 blocks tall.
+- **Turning:** `"turn"` is in degrees. 0 faces the default camera, 90 faces +x, 180 faces away.
+- **Timing:** `"frame"` is the frame number (30 = 1 s at 30 fps). Add `"onBeat": true` to snap to the nearest music beat.
+- **Pose angles:** values are `[x, y, z]` degrees away from standing straight.
+  - Arms and legs: x minus = forward.
+  - Elbows: x minus = bend. Knees: x plus = bend.
+  - Left arm: z plus = out to the side. Right arm: z minus = out to the side.
+
+```json
+[
+  {"do":"length","seconds":8},
+  {"do":"add","what":"minecraft","name":"Steve","at":[-2,0],"turn":90},
+  {"do":"add","what":"roblox","name":"Noob","at":[2,0],"turn":-90},
+  {"do":"camera","frame":0,"at":[0,1.6,7],"lookAt":[0,1,0]},
+  {"do":"text","words":"NOOB vs PRO","frame":0,"seconds":2,"style":"title"},
+  {"do":"move","who":"Steve","move":"wave","frame":0,"times":1},
+  {"do":"face","who":"Noob","frame":0,"expression":"happy"},
+  {"do":"talk","who":"Noob","frame":30,"seconds":2},
+  {"do":"face","who":"Noob","frame":90,"expression":"scared"},
+  {"do":"sfx","effect":"boing","frame":90},
+  {"do":"path","who":"Noob","frame":95,"points":[[2,0],[4,3],[6,6]],"move":"run","speed":"fast"},
+  {"do":"camera","frame":95,"move":"follow","who":"Noob","seconds":3},
+  {"do":"pose","who":"Steve","frame":120,"joints":{"armR":[-150,0,0],"forearmR":[-30,0,0]}},
+  {"do":"text","words":"like and subscribe","frame":200,"seconds":2,"style":"subscribe"},
+  {"do":"blink"}
+]
+```
+
+All commands: `add`, `delete`, `clear`, `place`, `pose`, `move`, `path`, `face`, `talk`, `blink`, `camera`, `sfx`, `text`, `length`, `sky`.
+
+Some limits apply:
+
+- Music and voice files must be added by the user, through 🎵 Add music or 🎙️ Record voice. Commands can add only built-in effects.
+- Faces work only on the built-in Minecraft and Roblox guys.
+- `pose` sets a key on one frame; the frames in between are filled in. Use several `pose` commands for your own moves.
+
+## 4. The AI helper window (no API key needed)
+
+1. The user types what they want in `aiAsk`.
+2. `aiCopy` copies a ready-made message. It holds the command list and a description of the scene (`blocky.describe()`): things, positions, joints, sounds, beats, words and the camera.
+3. The user pastes it into any AI chat. The AI answers with a JSON array.
+4. The user pastes the answer into `aiReply` and presses `aiRun`. The app reports ✅ or ⚠️ for each command in `aiLog`, and one Undo removes them all.
+
+**For an assistant answering that message:** reply with only the JSON array, keep frames inside the length (or add a `length` command), and use names from the scene description.
+
+## 5. JavaScript access (for browser-automation tools)
+
+`window.blocky` is open in the page:
+
+| Call | Result |
+|---|---|
+| `blocky.help()` | The command reference text |
+| `blocky.describe()` | The scene as plain data |
+| `await blocky.run([...])` | Runs commands and returns the log lines |
+| `blocky.where('Steve')` | Screen `{x, y}` of a character, so a tool can click it |
+| `blocky.setFrame(n)`, `blocky.play()`, `blocky.stop()` | Move through time |
+| `blocky.selectNode(id)`, `blocky.selectMany([objIds])` | Pick things. Object ids are in `blocky.objects[i].id`; joint ids look like `o1/armR` |
+| `blocky.setView('free' \| 'shot')` | Switch views |
+| `blocky.serialize()` / `await blocky.load(data)` | Read or replace the whole project |
+| `await blocky.exportVideo(W, H)` | Export (normally done through the `btnRender` window) |
+| `blocky.sound.clips`, `blocky.texts` | Sounds and words |
+
+## 6. Export
+
+`btnRender` opens the export window:
+
+- **Shape** (`shapeSeg`): YouTube 16:9, Shorts/TikTok 9:16, or Square 1:1.
+- **Quality** (`renderQuality`): 180p, 360p, 480p, 720p, 1080p, 1440p (2K) or 2160p (4K). "1080p" means the short side is 1080 pixels.
+- `fadeOut` fades the sound out at the end.
+
+How the video is made:
+
+- In Chrome, Edge and other browsers with **WebCodecs**, the app draws every frame and encodes it into an **MP4** (H.264). This happens frame by frame, not in real time, so 4K stays smooth; it just takes longer.
+- The sound is AAC where the browser can encode it, otherwise Opus.
+- Other browsers record in real time (MediaRecorder) and give `.mp4` or `.webm`.
+- Tall and square videos show the middle of the camera view, which is the dashed box in Camera view.
+
+## 7. Project file format (version 4)
+
+```text
+{ app:"blocky-animator", version:4, fps, seconds, ease, autoKey, frame, sky, ground, nextId,
+  objects:[{id, type:"pixel"|"blocky"|"block"|"model", data:{name, skin?, colors?, faceKeys:[[frame, face]], path?:[[x,y,z]], model?, format?}}],
+  pose:{nodeId:[px,py,pz, qx,qy,qz,qw, sx,sy,sz]},
+  keys:[[frame, {nodeId: [..10 numbers.., linearFlag?]}]],
+  sounds:[{id, name, data(dataURL), start(seconds), kind:"music"|"voice"|"sfx", volume}],
+  texts:[{id, text, style, start, secs}],
+  editCam:{p, t} }
+```
+
+A face is `{eyes, brows, mouth, look, eye, blush, tears, sweat, pic}`. The allowed values are in `js/faces.js`.
+
+## 8. Code map
+
+| File | Role |
+|---|---|
+| `js/app.js` | Main program: scene, picking, timeline, keys, paths, camera moves, sound lane, export window, AI api |
+| `js/ai.js` | Command reference, prompt builder, reply parser, command runner |
+| `js/characters.js` | Minecraft and Roblox guy rigs, skins, face drawing hooks |
+| `js/faces.js` | Face parts, the 18 expressions, face painting |
+| `js/presets.js` | Ready-made moves as functions of time |
+| `js/scanner.js` | Recognises uploaded models (bones, named parts, loose boxes) and rigs them |
+| `js/sound.js` | Sound clips, playback, mixing and the beat finder |
+| `js/sfx.js` | Built-in sound effects, made with math |
+| `js/captions.js` | Words on the video |
+| `js/exporter.js` | MP4 export (WebCodecs + mp4-muxer) and the fallback recorder |
+| `js/skineditor.js` | Skin editor |
+| `js/textures.js` | Block textures |
+
+## 9. Ideas for a built-in AI later
+
+The command language is meant for a future "ask the AI right here" box. A small server (or a serverless function) would:
+
+1. take the user's request and `blocky.describe()`
+2. send it to the Claude API, with the `COMMANDS` text as the system prompt
+3. return the JSON array to `blocky.run()`
+
+The API key must stay on the server, never in the page.
