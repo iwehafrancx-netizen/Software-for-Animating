@@ -42,11 +42,25 @@ Not made by or connected to Mojang, Microsoft or Roblox.
 5. Add a **😀 face**, **🎵 sounds** and **📝 words**.
 6. **▶️ Play**, then **🎬 Export video**.
 
-## Put it online for free (GitHub Pages)
+## Put it online for free
+
+There's no build step. This folder already is the website.
+
+**Option A: GitHub Pages**
 
 1. On GitHub, open this repo → **Settings** → **Pages**.
 2. Pick **Deploy from a branch**, branch **main**, folder **/ (root)**, then **Save**.
-3. After about a minute it's at `https://<your-username>.github.io/blocky-animator/`.
+3. After about a minute it's at `https://iwehafrancx-netizen.github.io/software-for-animating/`.
+
+On a free GitHub account, Pages only works when the repo is **public** (Settings → General → Danger Zone → Change visibility).
+
+**Option B: Netlify Drop (no GitHub settings needed)**
+
+1. Unzip the build.
+2. Open https://app.netlify.com/drop.
+3. Drag the unzipped folder onto the page.
+
+You get a live link in seconds. Make a free account to keep it.
 
 ## Run it on your own computer
 
