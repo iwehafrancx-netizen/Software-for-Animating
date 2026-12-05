@@ -223,6 +223,18 @@ details.sub[open] { display: flex; flex-direction: column; gap: 6px; }
 .key-sel button { min-height: 32px; padding: 5px 9px; font-size: 13px; }
 button:disabled { opacity: .45; cursor: default; filter: none; }
 
+/* the app's own question box: always on top of everything */
+.ask-modal { z-index: 50; }
+.ask-box { max-width: 420px; }
+#askText { font-size: 16px; line-height: 1.45; white-space: pre-line; margin: 4px 0 14px; }
+.ask-buttons { display: flex; gap: 10px; }
+.ask-buttons button { flex: 1; }
+
+/* shown when the browser cannot draw 3D */
+.no3d { position: fixed; inset: 0; z-index: 100; background: rgba(20,21,35,.96); display: flex; align-items: center; justify-content: center; padding: 20px; }
+.no3d > div { background: var(--panel); border-radius: 16px; padding: 22px 26px; max-width: 460px; line-height: 1.5; font-size: 15px; }
+.no3d b:first-child { font-size: 19px; }
+
 /* ---------- medium screens ---------- */
 @media (max-width: 1180px) {
   #app { grid-template-columns: 180px minmax(0, 1fr) 260px; }

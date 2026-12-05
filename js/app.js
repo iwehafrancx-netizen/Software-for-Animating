@@ -18,6 +18,7 @@ import { SFX, sfxDataURL } from './sfx.js';
 import { drawTexts, TEXT_STYLES } from './captions.js';
 import { QUALITIES, SHAPES, videoSize, canWebCodecs, exportMP4, exportRecorder } from './exporter.js';
 import { buildPrompt, parseReply, runActions, COMMANDS } from './ai.js';
+import { ask, tell, saveFile, initDialog, dialogOpen } from './dialog.js';
 
 const $ = (id) => document.getElementById(id);
 const VIDEO_ASPECT = 16 / 9;
@@ -28,7 +29,18 @@ const UP = new THREE.Vector3(0, 1, 0);
 // 3D setup
 // ===========================================================================
 const canvas = $('canvas');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+let renderer;
+try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true }); }
+catch (err) {
+  // this computer or browser cannot draw 3D: say so plainly instead of leaving dead buttons
+  const box = document.createElement('div'); box.className = 'no3d';
+  box.innerHTML = '<div><b>😕 3D is switched off in this browser</b><p>Blocky Animator needs 3D graphics (WebGL) to work.</p>' +
+    '<p>Try this:</p><ol><li>Open the app in <b>Chrome</b> or <b>Edge</b>.</li>' +
+    '<li>In the browser settings, turn on <b>"Use graphics acceleration when available"</b>, then restart the browser.</li>' +
+    '<li>Update your browser and your computer\'s graphics driver.</li></ol></div>';
+  document.body.appendChild(box);
+  throw err;
+}
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -1323,11 +1335,13 @@ $('btnResetPart').onclick = () => {
   else if (rest) unpack(o, rest);
   if (state.autoKey) saveKey(); else changed();
 };
-$('btnDelete').onclick = () => {
+$('btnDelete').onclick = async () => {
   const list = selObjs(); if (!list.length) return;
+  const what = list.length > 1 ? list.length + ' things' : list[0].name;
+  if (!await ask(`Delete ${what}? This cannot be undone.`, { yes: '🗑️ Delete', danger: true })) return;
   for (const o of list) removeObject(o);
   forgetHistory(); selectNode(null);
-  toast('🗑️ Deleted ' + (list.length > 1 ? list.length + ' things' : list[0].name));
+  toast('🗑️ Deleted ' + what);
 };
 async function duplicate() {
   const list = selObjs(); if (!list.length) return;
@@ -1378,10 +1392,10 @@ async function handleFile(f) {
       toast(obj.kind === 'object' ? '📦 Added as an object (no body parts found). You can move, turn and resize it.' : '✅ Found: ' + obj.scanLabel + '. Ready-made moves work on it!');
     } else if (['mp3', 'wav', 'ogg', 'm4a', 'aac', 'webm'].includes(ext) || f.type.startsWith('audio')) {
       await addSound(f);
-    } else alert('Please use a .glb, .fbx, .obj model, a .png skin, or a sound file.');
+    } else tell('Please use a .glb, .fbx, .obj model, a .png skin, or a sound file.');
   } catch (err) {
     console.error(err);
-    alert('Sorry, this file could not be opened. Tip: .glb files work best (a .gltf that needs extra files will not work).');
+    tell('Sorry, this file could not be opened. Tip: .glb files work best (a .gltf that needs extra files will not work).');
   }
 }
 // ---- sounds under the timeline ----
@@ -1408,7 +1422,7 @@ function updateClipUI() {
 }
 function updateSoundUI() { drawLanes(); updateClipUI(); }
 $('soundAdd').onclick = () => $('fileSound').click();
-$('fileSound').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) { try { await addSound(f); } catch (err) { console.error(err); alert('Sorry, this sound could not be opened. Try an .mp3 or .wav file.'); } } };
+$('fileSound').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) { try { await addSound(f); } catch (err) { console.error(err); tell('Sorry, this sound could not be opened. Try an .mp3 or .wav file.'); } } };
 $('clipKind').onchange = (e) => { const c = sound.byId(selClip); if (!c) return; sound.setKind(c, e.target.value); updateSoundUI(); changed(); };
 $('clipVol').oninput = (e) => { const c = sound.byId(selClip); if (c) { c.volume = +e.target.value; changed(); } };
 $('clipPlay').onclick = () => { const c = sound.byId(selClip); if (c) sound.preview(c); };
@@ -1426,7 +1440,7 @@ $('recordVoice').onclick = async () => {
   if (recorder) { recorder.stop(); return; }
   let mic;
   try { mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
-  catch (e) { alert('The microphone could not be opened. Allow the microphone for this page in your browser and try again.'); return; }
+  catch (e) { tell('The microphone could not be opened. Allow the microphone for this page in your browser and try again.'); return; }
   const startSec = state.frame / state.fps;
   const chunks = []; recorder = new MediaRecorder(mic);
   recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
@@ -1438,7 +1452,7 @@ $('recordVoice').onclick = async () => {
       const n = sound.clips.filter((c) => c.kind === 'voice').length + 1;
       await addSoundURL(url, 'My voice ' + n, 'voice', startSec);
       toast('🎙️ Voice added! Tip: pick a character and press 🗣️ Talk to move its mouth with your voice.');
-    } catch (e) { console.error(e); alert('Sorry, the recording could not be used.'); }
+    } catch (e) { console.error(e); tell('Sorry, the recording could not be used.'); }
   };
   recorder.start();
   $('recordVoice').classList.add('rec'); $('recordVoice').textContent = '⏹️ Stop recording';
@@ -1577,20 +1591,17 @@ function changed() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => { try { localStorage.setItem('blocky-animator-project', JSON.stringify(serialize())); } catch (e) { /* too big: use 💾 Save */ } }, 700);
 }
-$('btnSave').onclick = () => {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(serialize())], { type: 'application/json' }));
-  a.download = 'my-animation.blocky.json'; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  toast('💾 Saved to your downloads');
+$('btnSave').onclick = async () => {
+  const ok = await saveFile('my-animation.blocky.json', new Blob([JSON.stringify(serialize())], { type: 'application/json' }));
+  if (ok) toast('💾 Saved to your downloads');
 };
 $('btnOpen').onclick = () => $('fileProject').click();
 $('fileProject').onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  try { await load(JSON.parse(await f.text())); toast('📂 Project opened'); } catch (err) { console.error(err); alert('Sorry, that file could not be opened.'); }
+  try { await load(JSON.parse(await f.text())); toast('📂 Project opened'); } catch (err) { console.error(err); tell('Sorry, that file could not be opened.'); }
 };
 $('btnNew').onclick = async () => {
-  if (!confirm('Start a new animation? (Save first if you want to keep this one.)')) return;
+  if (!await ask('Start a new animation? This one will be thrown away. (Press 💾 Save first if you want to keep it.)', { yes: '🆕 Yes, start new', danger: true, title: '🆕 New animation' })) return;
   await load({ objects: [] }); await starterScene(); toast('🆕 Fresh start!');
 };
 $('btnUndo').onclick = undo;
@@ -1599,7 +1610,8 @@ $('btnRedo').onclick = redo;
 // ===========================================================================
 // Make the video
 // ===========================================================================
-let rendering = false, cancelRender = false, exportShape = 'wide';
+let rendering = false, cancelRender = false, exportShape = 'wide', lastVideo = null;
+$('renderLink').onclick = async (e) => { e.preventDefault(); if (lastVideo && await saveFile($('renderLink').download, lastVideo)) toast('⬇️ Video saved to your downloads'); };
 for (const S of SHAPES) {
   const b = document.createElement('button'); b.dataset.shape = S.id; b.innerHTML = `<b>${S.emoji}</b>${S.label}`;
   b.title = S.label + (S.id === 'wide' ? ' (wide 16:9)' : S.id === 'tall' ? ' (tall 9:16)' : ' (1:1)');
@@ -1628,7 +1640,7 @@ $('renderGo').onclick = async () => {
   try { await exportVideo(W, H, { fadeOut: $('fadeOut').checked ? 1.5 : 0 }); }
   catch (err) {
     console.error(err); rendering = false; setFrame(state.frame);
-    alert('Sorry, the video could not be made: ' + (err.message || err) + '\nTry a smaller quality, or Chrome / Edge.');
+    tell('Sorry, the video could not be made: ' + (err.message || err) + '\nTry a smaller quality, or Chrome / Edge.');
     $('renderSetup').hidden = false; $('renderProgress').hidden = true;
   }
 };
@@ -1681,7 +1693,7 @@ async function exportVideo(W, H, { fadeOut = 0 } = {}) {
   } finally { drawer.dispose(); rendering = false; editorStuff(true); setFrame(saved); }
   if (!result) return;
   const url = URL.createObjectURL(result.blob);
-  $('renderVideo').src = url; $('renderLink').href = url;
+  $('renderVideo').src = url; $('renderLink').href = url; lastVideo = result.blob;
   $('renderLink').download = `my-animation-${W}x${H}.${result.ext}`;
   $('renderDoneText').textContent = `✅ ${W} × ${H} ${result.ext.toUpperCase()}, ${(result.blob.size / 1e6).toFixed(1)} MB${result.withSound ? ', with sound' : ''}. Ready to upload!`;
   $('renderProgress').hidden = true; $('renderDone').hidden = false;
@@ -1800,7 +1812,7 @@ $('aiRun').onclick = async () => {
 // ===========================================================================
 window.addEventListener('keydown', (e) => {
   if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
-  if (!$('skinModal').hidden || !$('renderModal').hidden || !$('aiModal').hidden) return;
+  if (dialogOpen() || !$('skinModal').hidden || !$('renderModal').hidden || !$('aiModal').hidden) return;
   const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
   if (ctrl && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); redo(); return; }
   if (ctrl && k === 'z') { e.preventDefault(); undo(); return; }
@@ -1839,7 +1851,7 @@ async function starterScene() {
 }
 
 async function start() {
-  initSkinEditor();
+  initSkinEditor(); initDialog(saveFile);
   window.addEventListener('resize', resize);
   drawTicks();
   let loaded = false;

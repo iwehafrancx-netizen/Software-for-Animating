@@ -1,3 +1,4 @@
+import { saveFile } from './dialog.js';
 // Skin editor: shows the whole skin picture big, lets you paint on it,
 // put a picture into a part (like the face), and go back to the original.
 const $ = (id) => document.getElementById(id);
@@ -153,7 +154,7 @@ export function initSkinEditor() {
     img.src = obj.data.skinOriginal;
   };
   $('skinDownload').onclick = () => {
-    const a = document.createElement('a'); a.href = obj.skinCanvas.toDataURL('image/png'); a.download = (obj.name || 'skin') + '.png'; a.click();
+    obj.skinCanvas.toBlob((b) => b && saveFile((obj.name || 'skin').replace(/[^\w -]/g, '') + '.png', b), 'image/png');
   };
   $('skinDone').onclick = () => { $('skinModal').hidden = true; onChange(true); };
 }
