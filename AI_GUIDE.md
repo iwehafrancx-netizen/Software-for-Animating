@@ -69,7 +69,8 @@ Mouse controls:
 
 - Left-drag spins the view, right-drag slides it, and the wheel zooms.
 - **Click** a body part to pick it. Clicking a chest picks the whole body; click again for just the body.
-- **Shift+click** adds or removes things from a group. Ctrl+A picks everything.
+- **Shift+click** adds or removes things from the picked set. Ctrl+A picks everything.
+- **Groups:** with 2+ things picked, `btnGroup` (🔗 Group, Ctrl+G) joins them into a named group (saved as `data.group` / `data.groupName` on each thing). Clicking any member then picks the whole group; clicking a member again picks only it (Alt+click always picks just the one). `btnUngroup` (✂️ Ungroup, Ctrl+Shift+G) splits it. ➕ Copy of a group makes a new group.
 - Drag the colored gizmo arrows or rings to move or turn what is picked.
 
 ### Right panel: the picked thing
@@ -109,7 +110,7 @@ Sections appear only when they make sense.
 - **🎨 Look and skin** (`secLook`):
   - Minecraft guy: `btnSkinEdit` (skin editor) and `btnSkinUpload`.
   - Roblox guy: `partColor`, `shirtPicBtn` and `shirtPicOff`.
-- **Actions:** `btnDuplicate` (Ctrl+D), `btnResetPart`, `btnDelete` (Delete key).
+- **Actions:** `btnGroup` / `btnUngroup` (shown when they apply), `btnDuplicate` (Ctrl+D), `btnResetPart`, `btnDelete` (Delete key).
 
 ### Bottom: the timeline
 
@@ -123,6 +124,9 @@ Sections appear only when they make sense.
 | `seconds` | How long the animation is |
 | `btnSettings` | `fps` (24/30/60) and `ease` (smooth or straight in-betweens) |
 | `track` | Click or drag to pick a moment (the **red line**). Dots are saved poses: yellow = the picked thing, small = from a ready-made move, pink diamonds = face changes. Blue marks are music beats (tall = every 4th). The B key jumps to the next beat. **Keyframes:** click a dot to pick it, Shift+click more dots to pick several, drag a picked dot to move them all, Delete removes them, Ctrl+C / Ctrl+V copies them to the red line, Esc unpicks. They act on the picked things' keys, or on everything when nothing is picked |
+| `ruler` | The time numbers at the top of `track`. Click or drag here to move the red line (never picks keyframes) |
+| box select | Press on an empty part of `track` below the ruler and drag: a dashed box (`boxSel`) picks every keyframe inside it (Shift keeps the earlier picks). Ctrl+A after clicking the timeline picks all keyframes |
+| `zoomIn` / `zoomOut` / `zoomFit` / `zoomLabel` | Timeline zoom (also Ctrl + mouse wheel, or the + / − keys). When zoomed, `tlScroll` scrolls sideways and follows the red line while playing |
 | `audioLane` | Sound clips (green = music, blue = voice, orange = effect). Drag to move them; they snap to the red line and to beats. Click to pick |
 | `textLane` | Words on the video (purple). Drag to move them, click to edit |
 

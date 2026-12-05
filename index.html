@@ -262,6 +262,8 @@
       </details>
 
       <div class="row wrap actions" id="actions">
+        <button id="btnGroup" hidden title="Join the picked things into a group that is picked and moved together (Ctrl+G)">🔗 Group</button>
+        <button id="btnUngroup" hidden title="Split the group up again (Ctrl+Shift+G)">✂️ Ungroup</button>
         <button id="btnDuplicate" title="Make a copy (Ctrl+D)">➕ Copy</button>
         <button id="btnResetPart" title="Put the picked part back to normal">🔁 Reset</button>
         <button id="btnDelete" class="red" title="Delete (Delete key)">🗑️ Delete</button>
@@ -293,6 +295,12 @@
       <button id="keySelNone" title="Unpick the keyframes (Esc)">✖</button>
     </div>
     <span class="spacer"></span>
+    <div class="seg zoom-seg" title="Zoom the timeline (or hold Ctrl and scroll on it)">
+      <button id="zoomOut" title="Zoom the timeline out (−)">🔍−</button>
+      <span id="zoomLabel">1×</span>
+      <button id="zoomIn" title="Zoom the timeline in to see frames up close (+)">🔍+</button>
+      <button id="zoomFit" title="Show the whole timeline again">↔️ Fit</button>
+    </div>
     <label class="small">Length <input type="number" id="seconds" min="1" max="300" value="5" step="1" title="How long the animation is, in seconds"> sec</label>
     <button id="btnSettings" title="More settings">⚙️</button>
   </div>
@@ -304,7 +312,11 @@
       <select id="ease" title="Smooth = slow in and out, Straight = even speed"><option value="smooth">Smooth</option><option value="linear">Straight</option></select>
     </label>
   </div>
-  <div id="track" title="Timeline: click or drag to pick a moment">
+  <div id="tlScroll" title="">
+  <div id="tlInner">
+  <div id="track">
+    <div id="ruler" title="Time ruler: click or drag here to move the red line"></div>
+    <div id="boxSel" hidden></div>
     <div id="trackIn">
       <div id="beatMarks"></div>
       <div id="ticks"></div>
@@ -315,6 +327,8 @@
   <div id="lanes">
     <div class="lane" id="audioLane" title="Sounds: drag one to move it, click it to change it"><div class="laneIn" id="audioLaneIn"></div><span class="lane-empty" id="audioEmpty">🎵 Sounds go here — add them in 🎵 Sound &amp; music</span></div>
     <div class="lane" id="textLane" title="Words on the video: drag to move, click to edit"><div class="laneIn" id="textLaneIn"></div><span class="lane-empty" id="textEmpty">📝 Words on the video go here</span></div>
+  </div>
+  </div>
   </div>
 </footer>
 
@@ -425,7 +439,9 @@
     <p><b>Looking around:</b> left-drag = spin, right-drag = slide, wheel = zoom. Phone: 1 finger spins, 2 fingers zoom/slide.</p>
     <p><b>Picking:</b> click a chest once = whole body, again = just the body. <b>Shift+click</b> = pick more than one. Ctrl+A = pick everything.</p>
     <p><b>Keyframes:</b> click a dot on the timeline to pick it, <b>Shift+click</b> more dots to pick several, drag to move them, Delete to remove, Ctrl+C / Ctrl+V to copy them.</p>
-    <p><b>Keys:</b> Ctrl+Y redo · B next beat · Space play · ← → frame by frame · Ctrl+Z undo · Ctrl+C / Ctrl+V copy/paste pose · Ctrl+D copy thing · Delete · W/E/R move/turn/size</p>
+    <p><b>Timeline:</b> drag on the empty part of the keyframe row to draw a box around many keyframes, then press Delete, drag them, or Ctrl+C / Ctrl+V. Drag in the time numbers at the top to move the red line. 🔍+ / 🔍− (or Ctrl + mouse wheel, or the + and − keys) zoom in and out; Fit shows the whole animation again.</p>
+    <p><b>Groups:</b> Shift+click several things, then press <b>Ctrl+G</b> (or 🔗 Group). Now one click picks the whole group; click again to pick just one of them. <b>Ctrl+Shift+G</b> splits the group.</p>
+    <p><b>Keys:</b> Space play · ← → frame by frame · Shift+← / Shift+→ jump to the keyframe before / after · Home / End start / end · Ctrl+Z undo · Ctrl+Y redo · Ctrl+S save · Ctrl+O open · Ctrl+A pick all (things, or keyframes after you click the timeline) · Ctrl+C / Ctrl+V copy/paste · Ctrl+D copy thing · Ctrl+G group · F look at the picked thing · B next beat · Esc unpick · Delete · W/E/R move/turn/size</p>
     <p>Your work is kept in this browser by itself. Use 💾 Save to keep a file.</p>
     <button id="helpClose" class="wide green">Got it!</button>
   </div>

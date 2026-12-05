@@ -547,7 +547,7 @@ const undoStack = [], redoStack = [];
 function snapshot() {
   return { keys: JSON.stringify([...keys]), pose: Object.fromEntries([...nodes].map(([id, o]) => [id, pack(o)])),
     faces: objects.map((o) => [o.id, JSON.stringify(o.data.faceKeys || [])]), paths: objects.map((o) => [o.id, JSON.stringify(o.data.path || null)]),
-    seconds: state.seconds, texts: JSON.stringify(texts), clips: sound.clips.map((c) => [c.id, c.start, c.volume, c.kind]), picked: [...selKeys] };
+    seconds: state.seconds, texts: JSON.stringify(texts), clips: sound.clips.map((c) => [c.id, c.start, c.volume, c.kind]), picked: [...selKeys], groups: objects.map((o) => [o.id, o.data.group || null, o.data.groupName || null]) };
 }
 function restore(u) {
   keys.clear(); for (const [f, k] of JSON.parse(u.keys)) keys.set(f, k);
@@ -555,11 +555,12 @@ function restore(u) {
   for (const [id, f] of u.faces) { const o = objectById(id); if (o && o.data.faceKeys) o.data.faceKeys = JSON.parse(f); }
   for (const [id, p] of u.paths) { const o = objectById(id); if (o) o.data.path = JSON.parse(p) || undefined; }
   if (u.texts) { texts.length = 0; texts.push(...JSON.parse(u.texts)); }
+  if (u.groups) for (const [id, g, gn] of u.groups) { const o = objectById(id); if (!o) continue; if (g) { o.data.group = g; o.data.groupName = gn; } else { delete o.data.group; delete o.data.groupName; } }
   if (u.clips) for (const [id, start, volume, kind] of u.clips) { const c = sound.byId(id); if (c) { c.start = start; c.volume = volume; c.kind = kind; } }
   state.seconds = u.seconds; $('seconds').value = u.seconds; drawTicks();
   tracksDirty = true;
   selKeys.clear(); const still = keyFramesShown(); for (const f of u.picked || []) if (still.has(f)) selKeys.add(f); // picks come back too
-  tracksDirty = true; drawKeyDots(); evaluate(state.frame); updateFaceUI(); updateClipUI(); updateTextUI(); drawPath(); changed();
+  tracksDirty = true; drawKeyDots(); evaluate(state.frame); updateSelUI(); updateFaceUI(); updateClipUI(); updateTextUI(); drawPath(); changed();
 }
 // call this BEFORE changing something, so it can be undone
 function pushUndo() {
@@ -668,11 +669,19 @@ canvas.addEventListener('pointerup', (e) => {
   let { objId, nodeId } = hit.object.userData.pick;
   const obj = objectById(objId);
   if (e.shiftKey && obj) {
-    // Shift+click: add or remove whole things from the picked group
+    // Shift+click: add or remove whole things (a grouped thing brings its whole group)
     const now = multi.length ? [...multi] : (selected && selected.objId !== 'camera' ? [selected.objId] : []);
-    selectMany(now.includes(objId) ? now.filter((id) => id !== objId) : [...now, objId]);
+    const them = groupMembers(obj).map((o) => o.id);
+    selectMany(now.includes(objId) ? now.filter((id) => !them.includes(id)) : [...now, ...them]);
     toast(multi.length ? `👥 ${multi.length} things picked` : 'Picked 1 thing');
     return;
+  }
+  // a thing in a group: the first click picks the whole group, the next click goes inside it
+  if (obj && obj.data.group && !e.altKey) {
+    const them = groupMembers(obj).map((o) => o.id);
+    const wholeGroupPicked = multi.length === them.length && them.every((id) => multi.includes(id));
+    const insideAlready = selected && !multi.length && them.includes(selected.objId);
+    if (!wholeGroupPicked && !insideAlready && them.length > 1) { selectMany(them); return; }
   }
   if (nodeId === '@near') { const j = nearestJoint(obj, hit.point); nodeId = (!j || j === 'body') ? obj.joints.root : obj.joints[j]; }
   if (obj && selected && !multi.length && selected.nodeId === nodeId && nodeId === obj.joints.root && obj.joints.body) nodeId = obj.joints.body;
@@ -882,14 +891,25 @@ function updateTimelineUI() {
   $('playhead').style.left = pct(state.frame) + '%';
   for (const h of document.querySelectorAll('.lanehead')) h.style.left = pct(state.frame) + '%';
   $('frameLabel').textContent = `Frame ${state.frame} · ${(state.frame / state.fps).toFixed(1)}s`;
+  if (state.playing) followPlayhead();
 }
 function drawTicks() {
   const el = $('ticks'); el.innerHTML = '';
-  const every = state.seconds > 40 ? 10 : state.seconds > 15 ? 5 : 1;
-  for (let s = 0; s <= state.seconds; s += every) {
-    const t = document.createElement('div'); t.className = 'tick';
-    t.style.left = pct(Math.min(totalFrames() - 1, s * state.fps)) + '%'; t.textContent = s + 's';
-    el.appendChild(t);
+  const total = Math.max(1, totalFrames() - 1), fps = state.fps;
+  const width = Math.max(100, $('trackIn').getBoundingClientRect().width);
+  const ppf = width / total; // pixels per frame
+  // the smallest step (in frames) that leaves room for a label
+  const steps = [1, 2, 5, 10, 15, fps, fps * 2, fps * 5, fps * 10, fps * 30, fps * 60];
+  const step = steps.find((s) => s * ppf >= 56) || steps[steps.length - 1];
+  const minor = [1, 2, 5, 10, 15, fps].find((s) => s * ppf >= 9 && step % s === 0 && s < step);
+  const label = (f) => (f % fps === 0 ? (f / fps) + 's' : step < fps && ppf > 6 ? String(f) : (f / fps).toFixed(1) + 's');
+  for (let f = 0; f <= total; f += step) {
+    const t = document.createElement('div'); t.className = 'tick' + (f % fps ? ' frame' : '');
+    t.style.left = pct(f) + '%'; t.textContent = label(f); el.appendChild(t);
+  }
+  if (minor) for (let f = 0; f <= total; f += minor) {
+    if ((f % step) * ppf < 26) continue; // leave room for the label
+    const t = document.createElement('div'); t.className = 'tick minor'; t.style.left = pct(f) + '%'; el.appendChild(t);
   }
   drawLanes();
 }
@@ -1042,20 +1062,25 @@ function pasteKeys() {
 }
 function unpickKeys() { if (selKeys.size) { selKeys.clear(); drawKeyDots(); } }
 
-let scrubbing = false;
+// ---- the timeline: ruler on top (move the red line), keyframes below (pick, box-pick, drag) ----
+let scrubbing = false, boxPick = null, lastArea = 'scene';
+const RULER_H = 18;
 $('track').addEventListener('pointerdown', (e) => {
-  stop(); $('track').setPointerCapture(e.pointerId);
-  const f = keyAt(e);
+  stop(); lastArea = 'timeline'; $('track').setPointerCapture(e.pointerId);
+  const inRuler = e.clientY - $('track').getBoundingClientRect().top < RULER_H;
+  const f = inRuler ? null : keyAt(e);
   if (f !== null) {
     // a keyframe: pick it (Shift = pick more / unpick), then drag to move
-    if (e.shiftKey) { if (selKeys.has(f)) selKeys.delete(f); else selKeys.add(f); }
-    else if (!selKeys.has(f)) { selKeys.clear(); selKeys.add(f); }
-    if (selKeys.has(f)) { keyDrag = { x: e.clientX, base: snapshot(), frames: [...selKeys], delta: 0 }; }
+    const wasPicked = selKeys.has(f);
+    if (e.shiftKey) { if (wasPicked) selKeys.delete(f); else selKeys.add(f); }
+    else if (!wasPicked) { selKeys.clear(); selKeys.add(f); }
+    if (selKeys.has(f)) keyDrag = { x: e.clientX, base: snapshot(), frames: [...selKeys], delta: 0, f, shift: e.shiftKey, wasPicked };
     setFrame(f); drawKeyDots(); updateFaceUI();
     return;
   }
-  if (!e.shiftKey) unpickKeys();
-  scrubbing = true; setFrame(trackFrame(e)); updateFaceUI();
+  if (inRuler) { scrubbing = true; setFrame(trackFrame(e)); updateFaceUI(); return; }
+  // empty key area: a click moves the red line, a drag draws a box that picks keyframes
+  boxPick = { x: e.clientX, y: e.clientY, shift: e.shiftKey, before: new Set(selKeys), moved: false };
 });
 $('track').addEventListener('pointermove', (e) => {
   if (keyDrag) {
@@ -1065,23 +1090,76 @@ $('track').addEventListener('pointermove', (e) => {
     delta = Math.min(delta, totalFrames() - 1 - Math.max(...keyDrag.frames)); // not past the end
     if (delta !== keyDrag.delta) {
       keyDrag.delta = delta; shiftKeys(keyDrag.base, keyDrag.frames, delta);
-      setFrame(keyDrag.frames[0] + delta); drawKeyDots();
+      setFrame(keyDrag.f + delta); drawKeyDots();
     }
+    return;
+  }
+  if (boxPick) {
+    if (!boxPick.moved && Math.abs(e.clientX - boxPick.x) < 5) return;
+    boxPick.moved = true;
+    const tr = $('track').getBoundingClientRect(), ir = $('trackIn').getBoundingClientRect();
+    const x1 = Math.min(e.clientX, boxPick.x), x2 = Math.max(e.clientX, boxPick.x);
+    const b = $('boxSel'); b.hidden = false; b.style.left = (x1 - tr.left) + 'px'; b.style.width = (x2 - x1) + 'px';
+    // every keyframe whose dot is inside the box
+    const total = Math.max(1, totalFrames() - 1);
+    selKeys.clear(); if (boxPick.shift) for (const f of boxPick.before) selKeys.add(f);
+    for (const f of keyFramesShown()) { const x = ir.left + f / total * ir.width; if (x >= x1 - 4 && x <= x2 + 4) selKeys.add(f); }
+    drawKeyDots();
     return;
   }
   if (scrubbing) setFrame(trackFrame(e));
 });
-$('track').addEventListener('pointerup', () => {
+$('track').addEventListener('pointerup', (e) => {
   if (keyDrag) {
     if (keyDrag.delta) {
       undoStack.push(keyDrag.base); redoStack.length = 0; updateUndoButtons();
       const d = keyDrag.delta; selKeys.clear(); for (const f of keyDrag.frames) selKeys.add(f + d);
       toast(`↔️ Moved ${keyDrag.frames.length} keyframe${keyDrag.frames.length > 1 ? 's' : ''} by ${d > 0 ? '+' : ''}${d} frames`); changed();
-    }
+    } else if (!keyDrag.shift && keyDrag.wasPicked && selKeys.size > 1) { selKeys.clear(); selKeys.add(keyDrag.f); } // plain click inside a group of picks = just this one
     keyDrag = null; drawKeyDots(); evaluate(state.frame); updateFaceUI();
   }
-  scrubbing = false; updateFaceUI();
+  if (boxPick) {
+    $('boxSel').hidden = true;
+    if (!boxPick.moved) { if (!boxPick.shift) unpickKeys(); setFrame(trackFrame(e)); }
+    else if (selKeys.size) toast(`🟡 ${selKeys.size} keyframe${selKeys.size > 1 ? 's' : ''} picked — drag one to move them all, Delete to remove`);
+    boxPick = null; updateFaceUI();
+  }
+  scrubbing = false;
 });
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#timeline')) lastArea = 'scene'; }, true);
+function pickAllKeys() { selKeys.clear(); for (const f of keyFramesShown()) selKeys.add(f); drawKeyDots(); toast(`🟡 All ${selKeys.size} keyframes picked`); }
+
+// ---- timeline zoom ----
+let tlZoom = 1;
+function setZoom(z, anchorX = null) {
+  const sc = $('tlScroll'), inner = $('tlInner'), ir = $('trackIn').getBoundingClientRect(), sr = sc.getBoundingClientRect();
+  if (anchorX === null) { // keep the red line in view
+    const px = ir.left + state.frame / Math.max(1, totalFrames() - 1) * ir.width;
+    anchorX = px >= sr.left && px <= sr.right ? px : sr.left + sr.width / 2;
+  }
+  const frac = (anchorX - ir.left) / Math.max(1, ir.width); // where the anchor sits on the timeline (0..1)
+  tlZoom = Math.max(1, Math.min(60, z));
+  inner.style.width = (tlZoom * 100) + '%';
+  const ir2 = $('trackIn').getBoundingClientRect();
+  sc.scrollLeft += (ir2.left + frac * ir2.width) - anchorX;
+  $('zoomLabel').textContent = (tlZoom < 10 ? tlZoom.toFixed(tlZoom % 1 ? 1 : 0) : Math.round(tlZoom)) + '×';
+  drawTicks();
+}
+$('zoomIn').onclick = () => setZoom(tlZoom * 1.6);
+$('zoomOut').onclick = () => setZoom(tlZoom / 1.6);
+$('zoomFit').onclick = () => setZoom(1);
+$('tlScroll').addEventListener('wheel', (e) => {
+  if (e.ctrlKey || e.metaKey) { e.preventDefault(); setZoom(tlZoom * Math.exp(Math.max(-0.5, Math.min(0.5, -e.deltaY * 0.003))), e.clientX); }
+  else if (tlZoom > 1 && Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); $('tlScroll').scrollLeft += e.deltaY; }
+}, { passive: false });
+window.addEventListener('resize', () => drawTicks());
+// while playing zoomed in, keep the red line on screen
+function followPlayhead() {
+  if (tlZoom <= 1) return;
+  const sc = $('tlScroll'), sr = sc.getBoundingClientRect(), ir = $('trackIn').getBoundingClientRect();
+  const px = ir.left + state.frame / Math.max(1, totalFrames() - 1) * ir.width;
+  if (px < sr.left + 20 || px > sr.right - 20) sc.scrollLeft += px - (sr.left + sr.width * 0.3);
+}
 $('keySelDelete').onclick = deletePickedKeys;
 $('keySelCopy').onclick = copyPickedKeys;
 $('keySelNone').onclick = unpickKeys;
@@ -1135,7 +1213,14 @@ function updateSelUI() {
   const cam = !many && selected.objId === 'camera';
   const obj = many ? null : selObj();
   const chars = list.filter(isCharacter);
-  if (many) {
+  const gid = many && list[0].data.group;
+  const oneGroup = gid && list.every((o) => o.data.group === gid) && objects.filter((o) => o.data.group === gid).length === list.length;
+  $('btnGroup').hidden = !many || oneGroup;
+  $('btnUngroup').hidden = !list.some((o) => o.data.group);
+  if (oneGroup) {
+    $('selName').textContent = `🔗 ${groupName(gid)} (${list.length} things)`;
+    $('selKind').textContent = list.map((o) => o.name).join(', ') + ' — click one again to pick just it';
+  } else if (many) {
     $('selName').textContent = `👥 ${list.length} things picked`;
     $('selKind').textContent = list.map((o) => o.name).join(', ');
   } else {
@@ -1343,11 +1428,54 @@ $('btnDelete').onclick = async () => {
   forgetHistory(); selectNode(null);
   toast('🗑️ Deleted ' + what);
 };
+// ---- groups (Ctrl+G): things that are picked and moved together ----
+function groupMembers(o) { return o && o.data.group ? objects.filter((x) => x.data.group === o.data.group) : (o ? [o] : []); }
+function groupName(gid) { const o = objects.find((x) => x.data.group === gid); return (o && o.data.groupName) || 'Group'; }
+function groupPicked() {
+  const list = selObjs();
+  if (list.length < 2) { toast('🔗 Pick 2 or more things first (Shift+click them), then press Ctrl+G'); return; }
+  pushUndo();
+  const used = new Set(objects.map((o) => o.data.groupName).filter(Boolean));
+  let n = 1; while (used.has('Group ' + n)) n++;
+  const gid = 'g' + Date.now().toString(36);
+  for (const o of list) { o.data.group = gid; o.data.groupName = 'Group ' + n; }
+  selectMany(list.map((o) => o.id)); changed();
+  toast(`🔗 Grouped ${list.length} things as "Group ${n}". Click one to pick the group, click again to pick just that one.`);
+}
+function ungroupPicked() {
+  const list = selObjs().filter((o) => o.data.group);
+  if (!list.length) { toast('Nothing picked is in a group'); return; }
+  pushUndo();
+  const gids = new Set(list.map((o) => o.data.group));
+  for (const o of objects) if (gids.has(o.data.group)) { delete o.data.group; delete o.data.groupName; }
+  updateSelUI(); changed(); toast('✂️ Ungrouped');
+}
+$('btnGroup').onclick = groupPicked;
+$('btnUngroup').onclick = ungroupPicked;
+
+// ---- F: look at the picked thing ----
+function focusPicked() {
+  const list = selObjs(); if (!list.length) { toast('Pick something first, then press F'); return; }
+  if (state.view !== 'free') setView('free');
+  const box = new THREE.Box3(); for (const o of list) box.expandByObject(o.root);
+  const c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3()).length();
+  const dir = editCam.position.clone().sub(orbit.target).normalize();
+  orbit.target.copy(c); editCam.position.copy(c).addScaledVector(dir, Math.max(3, size * 1.6)); orbit.update();
+}
+// jump to the keyframe before / after the red line
+function jumpKey(dir) {
+  const fr = [...keyFramesShown()].sort((a, b) => a - b);
+  const f = dir > 0 ? fr.find((x) => x > state.frame) : fr.reverse().find((x) => x < state.frame);
+  if (f === undefined) { toast(dir > 0 ? 'No keyframe after this one' : 'No keyframe before this one'); return; }
+  stop(); setFrame(f); updateFaceUI();
+}
+
 async function duplicate() {
   const list = selObjs(); if (!list.length) return;
-  const made = [];
+  const made = [], newGroup = {};
   for (const o of list) {
     const data = JSON.parse(JSON.stringify(o.data)); data.name = o.name + ' copy'; delete data.path;
+    if (data.group) { newGroup[data.group] = newGroup[data.group] || ('g' + Date.now().toString(36) + made.length); data.group = newGroup[data.group]; data.groupName = (data.groupName || 'Group') + ' copy'; }
     const c = await addObject(o.type, data, null, false);
     o.parts.forEach((p, i) => { const src = nodes.get(p.nodeId), dst = c.parts[i] && nodes.get(c.parts[i].nodeId); if (dst) unpack(dst, pack(src)); });
     c.root.position.x += 1.2;
@@ -1821,7 +1949,18 @@ window.addEventListener('keydown', (e) => {
   if (ctrl && k === 'c') { e.preventDefault(); copyPose(); return; }
   if (ctrl && k === 'v') { e.preventDefault(); pastePose(e.shiftKey); return; }
   if (ctrl && k === 'd') { e.preventDefault(); duplicate(); return; }
-  if (ctrl && k === 'a') { e.preventDefault(); selectMany(objects.map((o) => o.id)); return; }
+  if (ctrl && k === 'a') { e.preventDefault(); if (lastArea === 'timeline') pickAllKeys(); else selectMany(objects.map((o) => o.id)); return; }
+  if (ctrl && k === 'g') { e.preventDefault(); if (e.shiftKey) ungroupPicked(); else groupPicked(); return; }
+  if (ctrl && k === 's') { e.preventDefault(); $('btnSave').click(); return; }
+  if (ctrl && k === 'o') { e.preventDefault(); $('btnOpen').click(); return; }
+  if (ctrl) return; // leave other Ctrl shortcuts to the browser
+  if (e.shiftKey && e.key === 'ArrowRight') { e.preventDefault(); jumpKey(1); return; }
+  if (e.shiftKey && e.key === 'ArrowLeft') { e.preventDefault(); jumpKey(-1); return; }
+  if (e.key === 'Home') { stop(); setFrame(0); return; }
+  if (e.key === 'End') { stop(); setFrame(totalFrames() - 1); return; }
+  if (k === 'f') { focusPicked(); return; }
+  if (e.key === '+' || e.key === '=') { setZoom(tlZoom * 1.6); return; }
+  if (e.key === '-' || e.key === '_') { setZoom(tlZoom / 1.6); return; }
   if (e.key === ' ') { e.preventDefault(); state.playing ? stop() : play(); }
   else if (e.key === 'ArrowRight') { stop(); setFrame(state.frame + 1); updateFaceUI(); }
   else if (e.key === 'ArrowLeft') { stop(); setFrame(state.frame - 1); updateFaceUI(); }
@@ -1875,7 +2014,7 @@ window.blocky = {
   // where a thing is on the screen (for tools that click the page): blocky.where('Steve') → {x, y}
   where(name) {
     const o = findObj(name); if (!o) return null;
-    const v = o.root.position.clone(); v.y += 1.1 * o.k; v.project(activeCam());
+    const v = new THREE.Box3().setFromObject(o.root).getCenter(new THREE.Vector3()); v.project(activeCam());
     const r = canvas.getBoundingClientRect(), vr = viewRect();
     return { x: Math.round(r.left + vr.x + (v.x + 1) / 2 * vr.w), y: Math.round(r.top + vr.y + (1 - v.y) / 2 * vr.h) };
   },

@@ -13,6 +13,7 @@ Main features:
 - Camera moves
 - Music with beat detection, recorded voice and built-in sound effects on a timeline lane
 - Words on the video
+- Timeline zoom, box-select of keyframes, groups (Ctrl+G), undo and redo
 - MP4 export from 180p to 4K, in 16:9, 9:16 or 1:1
 
 ## Docs

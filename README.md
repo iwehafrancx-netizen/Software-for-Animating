@@ -32,7 +32,10 @@ Not made by or connected to Mojang, Microsoft or Roblox.
   - describe a scene, copy the message into Claude or ChatGPT, then paste the answer back and it builds the animation
   - every button and command is documented in [`AI_GUIDE.md`](AI_GUIDE.md), so AI tools can understand the app
 - **Keyframes like a real animation program:** click a dot on the timeline to pick it, **Shift+click** to pick several, drag to move them, Delete to remove, Ctrl+C / Ctrl+V to copy them.
+- **Zoom the timeline** (🔍+ / 🔍−, Ctrl + mouse wheel) and **drag a box** around many keyframes to pick them all at once.
+- **Groups:** pick several things and press **Ctrl+G**; one click then picks the whole group.
 - **Undo and Redo** (Ctrl+Z / Ctrl+Y), copy, paste and mirror poses, duplicate, and auto-save in the browser.
+- **Shortcuts:** Ctrl+S save, Ctrl+O open, Ctrl+A pick all, F look at the picked thing, Shift+← / → jump between keyframes, Home / End.
 
 ## How to animate
 

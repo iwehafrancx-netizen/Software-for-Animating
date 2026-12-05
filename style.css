@@ -119,6 +119,7 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--yellow); }
 .expr-grid button b { font-size: 22px; font-weight: 400; }
 .actions { justify-content: space-between; }
 .actions button { flex: 1; }
+#btnGroup, #btnUngroup { flex-basis: 100%; }
 
 /* ---------- timeline ---------- */
 #timeline { background: #1a1b2c; padding: 8px 12px 10px; position: relative; }
@@ -130,14 +131,23 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--yellow); }
   position: absolute; right: 12px; bottom: calc(100% - 4px); background: var(--panel2); padding: 12px; border-radius: 12px;
   display: flex; flex-direction: column; gap: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.5); z-index: 5;
 }
-#track { position: relative; height: 48px; margin-top: 8px; border-radius: 10px; background: var(--panel); cursor: pointer; touch-action: none; overflow: hidden; }
+#tlScroll { margin-top: 8px; overflow-x: auto; overflow-y: hidden; border-radius: 10px; scrollbar-width: thin; scrollbar-color: #6a6d99 transparent; }
+#tlInner { position: relative; width: 100%; }
+#track { position: relative; height: 58px; border-radius: 10px; background: var(--panel); cursor: crosshair; touch-action: none; overflow: hidden; }
+#ruler { position: absolute; left: 0; right: 0; top: 0; height: 18px; background: #24263d; cursor: ew-resize; }
+#boxSel { position: absolute; top: 18px; bottom: 0; background: rgba(79,209,255,.18); border: 1px solid #4fd1ff; pointer-events: none; z-index: 4; }
+.zoom-seg { align-items: center; }
+.zoom-seg button { min-height: 32px; padding: 5px 9px; font-size: 13px; }
+#zoomLabel { font-size: 13px; font-weight: 700; min-width: 34px; text-align: center; }
 #trackIn { position: absolute; inset: 0 12px; pointer-events: none; }
 #ticks, #keyDots { position: absolute; inset: 0; pointer-events: none; }
-.tick { position: absolute; top: 0; bottom: 0; border-left: 2px solid #55588a; font-size: 11px; color: #aab; padding-left: 3px; }
-.keydot { position: absolute; top: 20px; width: 10px; height: 10px; margin-left: -5px; background: #6a6d99; border-radius: 50%; }
-.keydot.mine { background: #ffd23f; border: 2px solid #222; width: 14px; height: 14px; margin-left: -7px; top: 18px; z-index: 1; }
-.keydot.move { background: #ffd23f; width: 6px; height: 6px; margin-left: -3px; top: 22px; opacity: .8; }
-.facedot { position: absolute; top: 36px; width: 8px; height: 8px; margin-left: -4px; background: var(--pink); transform: rotate(45deg); }
+.tick { position: absolute; top: 0; bottom: 0; border-left: 2px solid #55588a; font-size: 11px; color: #aab; padding-left: 3px; line-height: 17px; white-space: nowrap; }
+.tick.minor { top: 10px; bottom: auto; height: 8px; border-left: 1px solid #55588a; }
+.tick.frame { border-left-color: #474a75; color: #8a8db0; }
+.keydot { position: absolute; top: 28px; width: 10px; height: 10px; margin-left: -5px; background: #6a6d99; border-radius: 50%; }
+.keydot.mine { background: #ffd23f; border: 2px solid #222; width: 14px; height: 14px; margin-left: -7px; top: 26px; z-index: 1; }
+.keydot.move { background: #ffd23f; width: 6px; height: 6px; margin-left: -3px; top: 30px; opacity: .8; }
+.facedot { position: absolute; top: 45px; width: 8px; height: 8px; margin-left: -4px; background: var(--pink); transform: rotate(45deg); }
 #playhead { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1px; background: #ff4d4d; pointer-events: none; }
 #playhead::before { content: ""; position: absolute; top: 0; left: -6px; border: 7px solid transparent; border-top: 9px solid #ff4d4d; }
 
@@ -216,8 +226,8 @@ details.sub[open] { display: flex; flex-direction: column; gap: 6px; }
 .render-info { background: var(--panel); border-radius: 10px; padding: 8px 10px; font-size: 13px; line-height: 1.5; }
 
 /* picked keyframes */
-.keydot.sel, .facedot.sel { background: #fff !important; border: 3px solid #ff4757; width: 16px; height: 16px; margin-left: -8px; top: 16px; z-index: 3; opacity: 1; }
-.facedot.sel { top: 33px; width: 12px; height: 12px; margin-left: -6px; }
+.keydot.sel, .facedot.sel { background: #fff !important; border: 3px solid #ff4757; width: 16px; height: 16px; margin-left: -8px; top: 25px; z-index: 3; opacity: 1; }
+.facedot.sel { top: 43px; width: 12px; height: 12px; margin-left: -6px; }
 .key-sel { align-items: center; background: var(--panel); border-radius: 10px; padding: 3px 4px 3px 10px; gap: 6px; }
 .key-sel span { font-size: 13px; font-weight: 700; white-space: nowrap; }
 .key-sel button { min-height: 32px; padding: 5px 9px; font-size: 13px; }
