@@ -54,16 +54,103 @@ const DRAW = {
     const r = rng(23);
     for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) { g.fillStyle = r() < 0.15 ? '#1f4d14' : shade('#3c7a26', (r() - 0.5) * 0.2); g.fillRect(x, y, 1, 1); }
   },
+  cobble: (g, s) => {
+    g.fillStyle = '#5c5c5c'; g.fillRect(0, 0, s, s); const r = rng(29);
+    for (const [x, y, w, h] of [[0, 0, 6, 4], [7, 0, 9, 5], [0, 5, 5, 6], [6, 6, 6, 5], [13, 6, 3, 6], [0, 12, 8, 4], [9, 12, 7, 4]]) {
+      const c = shade('#8c8c8c', (r() - 0.5) * 0.2); g.fillStyle = c; g.fillRect(x, y, w - 1, h - 1);
+      g.fillStyle = shade(c, 0.08); g.fillRect(x, y, w - 1, 1);
+    }
+  },
+  glass: (g, s) => {
+    g.clearRect(0, 0, s, s); g.fillStyle = 'rgba(200,235,255,0.25)'; g.fillRect(0, 0, s, s);
+    g.fillStyle = '#e8f6ff'; g.fillRect(0, 0, s, 1); g.fillRect(0, s - 1, s, 1); g.fillRect(0, 0, 1, s); g.fillRect(s - 1, 0, 1, s);
+    g.fillStyle = 'rgba(255,255,255,0.8)'; g.fillRect(3, 3, 1, 3); g.fillRect(4, 2, 2, 1); g.fillRect(10, 9, 1, 2);
+  },
+  water: (g, s) => { noisy('#2f6fd6', 0.06, 31)(g, s); g.fillStyle = 'rgba(255,255,255,0.35)'; for (let y = 2; y < s; y += 5) g.fillRect((y * 3) % s, y, 5, 1); },
+  lava: (g, s) => {
+    const r = rng(37);
+    for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) { const v = Math.sin(x * 0.8 + y * 0.5) + Math.sin(y * 0.9 - x * 0.3) + r() * 0.6; g.fillStyle = v > 1.2 ? '#ffe36b' : v > 0.2 ? '#ff9a1f' : '#d9430f'; g.fillRect(x, y, 1, 1); }
+  },
+  gold: (g, s) => { noisy('#f2c230', 0.08, 41)(g, s); g.fillStyle = '#fff3a6'; g.fillRect(1, 1, s - 2, 1); g.fillRect(1, 1, 1, s - 2); g.fillStyle = '#b8860b'; g.fillRect(1, s - 2, s - 2, 1); g.fillRect(s - 2, 1, 1, s - 2); },
+  iron: (g, s) => { noisy('#d8d8d8', 0.06, 43)(g, s); g.fillStyle = '#ffffff'; g.fillRect(1, 1, s - 2, 1); g.fillRect(1, 1, 1, s - 2); g.fillStyle = '#9a9a9a'; g.fillRect(1, s - 2, s - 2, 1); g.fillRect(s - 2, 1, 1, s - 2); },
+  diamond: (g, s) => { noisy('#5fe0d6', 0.1, 47)(g, s); g.fillStyle = '#d9fffb'; g.fillRect(1, 1, s - 2, 1); g.fillRect(1, 1, 1, s - 2); g.fillStyle = '#2a9d95'; g.fillRect(1, s - 2, s - 2, 1); g.fillRect(s - 2, 1, 1, s - 2); },
+  obsidian: (g, s) => { noisy('#1d1530', 0.08, 53)(g, s); const r = rng(59); g.fillStyle = '#5b3c8f'; for (let i = 0; i < 10; i++) g.fillRect(Math.floor(r() * s), Math.floor(r() * s), 2, 1); },
+  snow: noisy('#f4f8ff', 0.04, 61),
+  ice: (g, s) => { noisy('#9cc8ff', 0.06, 67)(g, s); g.fillStyle = 'rgba(255,255,255,0.6)'; g.fillRect(2, 3, 6, 1); g.fillRect(8, 9, 5, 1); g.fillRect(4, 12, 3, 1); },
+  woolWhite: noisy('#eeeeee', 0.06, 71), woolRed: noisy('#c33a33', 0.08, 73), woolBlue: noisy('#3a4fc3', 0.08, 79),
+  woolGreen: noisy('#4f9a2c', 0.08, 83), woolYellow: noisy('#f2d23a', 0.08, 89), woolPink: noisy('#f29ac0', 0.08, 97), woolBlack: noisy('#222226', 0.08, 101),
+  bookshelf: (g, s) => {
+    DRAW.planks(g, s); const r = rng(103); const cols = ['#a33', '#36a', '#3a5', '#c93', '#639'];
+    for (const y of [2, 9]) for (let x = 1; x < s - 1; x += 2) { g.fillStyle = cols[Math.floor(r() * cols.length)]; g.fillRect(x, y, 1, 5); }
+  },
+  studs: (g, s) => {
+    g.fillStyle = '#cfcfcf'; g.fillRect(0, 0, s, s);
+    for (const [x, y] of [[2, 2], [10, 2], [2, 10], [10, 10]]) { g.fillStyle = '#e9e9e9'; g.fillRect(x, y, 4, 4); g.fillStyle = '#a9a9a9'; g.fillRect(x, y + 4, 4, 1); g.fillRect(x + 4, y, 1, 5); }
+  },
+  smooth: (g, s) => { g.fillStyle = '#d6d6d6'; g.fillRect(0, 0, s, s); g.fillStyle = '#e4e4e4'; g.fillRect(0, 0, s, 1); },
+  concrete: noisy('#9d9d9d', 0.03, 107),
+  metal: (g, s) => { for (let y = 0; y < s; y++) { g.fillStyle = shade('#9aa4ad', Math.sin(y * 0.7) * 0.04); g.fillRect(0, y, s, 1); } g.fillStyle = '#6e7780'; for (const [x, y] of [[1, 1], [s - 2, 1], [1, s - 2], [s - 2, s - 2]]) g.fillRect(x, y, 1, 1); },
+  neon: (g, s) => { g.fillStyle = '#ffffff'; g.fillRect(0, 0, s, s); },
+  neonRed: (g, s) => { g.fillStyle = '#ff2a3a'; g.fillRect(0, 0, s, s); g.fillStyle = '#ff7a85'; g.fillRect(1, 1, s - 2, 1); },
+  lantern: (g, s) => {
+    g.fillStyle = '#3a2a1a'; g.fillRect(0, 0, s, s); const r = rng(109);
+    for (let y = 3; y < s - 3; y++) for (let x = 3; x < s - 3; x++) { g.fillStyle = shade('#ffcf5a', (r() - 0.5) * 0.15); g.fillRect(x, y, 1, 1); }
+    g.fillStyle = '#3a2a1a'; g.fillRect(7, 3, 2, s - 6); g.fillRect(3, 7, s - 6, 2);
+  },
+  path: (g, s) => { noisy('#9a7b4f', 0.1, 113)(g, s); const r = rng(127); g.fillStyle = '#7d6240'; for (let i = 0; i < 12; i++) g.fillRect(Math.floor(r() * s), Math.floor(r() * s), 1, 1); },
+  farmland: (g, s) => { noisy('#5a3c20', 0.1, 131)(g, s); g.fillStyle = '#3e2914'; for (let y = 1; y < s; y += 4) g.fillRect(0, y, s, 1); },
+  crops: (g, s) => {
+    g.clearRect(0, 0, s, s); const r = rng(137);
+    for (let x = 1; x < s; x += 3) { const h = 6 + Math.floor(r() * 7); for (let y = s - h; y < s; y++) { g.fillStyle = y < s - h + 3 ? '#d9b84a' : shade('#5aa83a', (r() - 0.5) * 0.2); g.fillRect(x, y, 1, 1); } }
+  },
 };
+// colorful plastic with studs, like classic building-game bricks
+function plastic(base) {
+  return (g, s) => {
+    g.fillStyle = base; g.fillRect(0, 0, s, s);
+    for (const [x, y] of [[2, 2], [10, 2], [2, 10], [10, 10]]) {
+      g.fillStyle = shade(base, 0.08); g.fillRect(x, y, 4, 4);
+      g.fillStyle = shade(base, -0.12); g.fillRect(x, y + 4, 4, 1); g.fillRect(x + 4, y, 1, 5);
+    }
+  };
+}
+Object.assign(DRAW, {
+  plasticRed: plastic('#d93b3b'), plasticBlue: plastic('#2f6fe0'), plasticGreen: plastic('#3fae4a'), plasticYellow: plastic('#f5cd2f'),
+  plasticWhite: plastic('#eeeeee'), plasticBlack: plastic('#2b2b30'), plasticBrown: plastic('#8a5a35'), plasticPink: plastic('#f07ab8'),
+  plasticOrange: plastic('#f08c2f'), plasticPurple: plastic('#8a4fd6'),
+});
+// these blocks give off their own light
+export const SELF_LIT = new Set(['lava', 'neon', 'neonRed', 'lantern']);
+
+// the textures you can put on the faces of things (in the order the picker shows them)
+export const TEXTURES = [
+  ['grassTop', 'Grass'], ['grassSide', 'Grass side'], ['dirt', 'Dirt'], ['stone', 'Stone'], ['cobble', 'Cobblestone'],
+  ['planks', 'Wood'], ['logSide', 'Log'], ['logTop', 'Log top'], ['leaves', 'Leaves'], ['sand', 'Sand'], ['brick', 'Brick'],
+  ['glass', 'Glass'], ['water', 'Water'], ['lava', 'Lava'], ['snow', 'Snow'], ['ice', 'Ice'], ['obsidian', 'Obsidian'],
+  ['gold', 'Gold'], ['iron', 'Iron'], ['diamond', 'Diamond'], ['bookshelf', 'Bookshelf'],
+  ['woolWhite', 'White wool'], ['woolRed', 'Red wool'], ['woolBlue', 'Blue wool'], ['woolGreen', 'Green wool'],
+  ['woolYellow', 'Yellow wool'], ['woolPink', 'Pink wool'], ['woolBlack', 'Black wool'],
+  ['studs', 'Studs (plastic)'], ['plasticRed', 'Red plastic'], ['plasticBlue', 'Blue plastic'], ['plasticGreen', 'Green plastic'],
+  ['plasticYellow', 'Yellow plastic'], ['plasticOrange', 'Orange plastic'], ['plasticPurple', 'Purple plastic'], ['plasticPink', 'Pink plastic'],
+  ['plasticWhite', 'White plastic'], ['plasticBlack', 'Black plastic'], ['plasticBrown', 'Brown plastic'],
+  ['smooth', 'Smooth plastic'], ['concrete', 'Concrete'], ['metal', 'Metal'], ['neon', 'Neon'], ['neonRed', 'Red neon'],
+  ['lantern', 'Lantern'], ['path', 'Dirt path'], ['farmland', 'Farmland'], ['crops', 'Crops'],
+].map(([id, label]) => ({ id, label }));
+export const SEE_THROUGH = new Set(['glass', 'water', 'ice', 'crops']);
+export function textureThumb(id) { return tex(id).image.toDataURL(); }
 
 const cache = {};
 export function tex(name) { return cache[name] || (cache[name] = pixelTex(DRAW[name])); }
 
 export function blockMaterials(type) {
-  const m = (t) => new THREE.MeshStandardMaterial({ map: tex(t), roughness: 1, alphaTest: 0.1 });
+  const m = (t) => {
+    const mat = new THREE.MeshStandardMaterial({ map: tex(t), roughness: 1, alphaTest: 0.1 });
+    if (SELF_LIT.has(t)) { mat.emissive.set('#ffffff'); mat.emissiveMap = mat.map; mat.emissiveIntensity = 0.9; mat.userData.selfLit = true; }
+    return mat;
+  };
   switch (type) {
     case 'grass': { const s = m('grassSide'); return [s, s, m('grassTop'), m('dirt'), s, s]; }
     case 'log': { const s = m('logSide'), t = m('logTop'); return [s, s, t, t, s, s]; }
-    default: return m(DRAW[type] ? type : 'stone');
+    default: { const one = m(DRAW[type] ? type : 'stone'); return [one, one, one, one, one, one]; }
   }
 }

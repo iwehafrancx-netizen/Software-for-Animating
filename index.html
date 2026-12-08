@@ -18,7 +18,7 @@
 
 <!-- ======================= TOP BAR ======================= -->
 <header id="topbar">
-  <div class="logo">🧱 Blocky Animator</div>
+  <div class="logo">🧱 <span>Blocky Animator</span></div>
   <nav class="top-buttons" aria-label="Project">
     <button id="btnUndo" title="Undo the last change (Ctrl+Z)">↩️ <span>Undo</span></button>
     <button id="btnRedo" title="Redo what you undid (Ctrl+Y or Ctrl+Shift+Z)">↪️ <span>Redo</span></button>
@@ -27,8 +27,8 @@
     <button id="btnNew" title="Start a new animation">🆕 <span>New</span></button>
     <button id="btnHelp" title="How to use the app">❓ <span>Help</span></button>
   </nav>
-  <button id="btnAI" class="purple" title="Let an AI (Claude, ChatGPT…) build or animate a scene for you">🤖 AI helper</button>
-  <button id="btnRender" class="yellow" title="Turn the animation into a video file (mp4): YouTube, Shorts or TikTok, from 180p up to 4K">🎬 Export video</button>
+  <button id="btnAI" class="purple" title="Let an AI (Claude, ChatGPT…) build or animate a scene for you">🤖 <span class="lbl">AI helper</span></button>
+  <button id="btnRender" class="yellow" title="Turn the animation into a video file (mp4): YouTube, Shorts or TikTok, from 180p up to 4K">🎬 <span class="lbl">Export video</span></button>
 </header>
 
 <main id="app">
@@ -40,12 +40,20 @@
       <button class="tile" id="addBlocky" title="Add a Roblox-style character"><span class="ico">🟨</span>Roblox guy</button>
       <button class="tile" id="addBlock" title="Add a block of the type chosen below"><span class="ico">🧱</span>Block</button>
       <button class="tile" id="addUpload" title="Upload a 3D model (.glb .fbx .obj) or a Minecraft skin (.png)"><span class="ico">📦</span>Upload</button>
+      <button class="tile" id="addLamp" title="Add a lamp light: it lights up everything around it (it is invisible in the video, only its light shows)"><span class="ico">💡</span>Lamp light</button>
+      <button class="tile" id="addSpot" title="Add a spotlight: a beam of light you can aim with 🔄 Turn (invisible in the video, only its light shows)"><span class="ico">🔦</span>Spotlight</button>
     </div>
     <label class="field">Block type
       <select id="blockType" title="Which block the Block button adds">
         <option value="grass">Grass</option><option value="dirt">Dirt</option><option value="stone">Stone</option>
         <option value="planks">Wood</option><option value="log">Log</option><option value="sand">Sand</option>
-        <option value="brick">Brick</option><option value="leaves">Leaves</option>
+        <option value="brick">Brick</option><option value="leaves">Leaves</option><option value="cobble">Cobblestone</option>
+        <option value="glass">Glass</option><option value="water">Water</option><option value="lava">Lava</option>
+        <option value="snow">Snow</option><option value="ice">Ice</option><option value="obsidian">Obsidian</option>
+        <option value="gold">Gold</option><option value="iron">Iron</option><option value="diamond">Diamond</option>
+        <option value="bookshelf">Bookshelf</option><option value="woolWhite">White wool</option><option value="woolRed">Red wool</option>
+        <option value="woolBlue">Blue wool</option><option value="woolGreen">Green wool</option><option value="woolYellow">Yellow wool</option>
+        <option value="studs">Studs (plastic)</option><option value="smooth">Smooth plastic</option><option value="neon">Neon</option>
       </select>
     </label>
     <p class="tip">📦 Upload takes <b>3D models</b> (.glb .fbx .obj) and <b>skins</b> (.png). The app scans them and adds a rig by itself. You can also drop files on the 3D view.</p>
@@ -89,19 +97,41 @@
 
     <h2>🌄 World</h2>
     <button class="wide" id="pickCamera" title="Pick the video camera to move it or add camera moves">🎥 Pick the camera</button>
-    <label class="field row">Sky color <input type="color" id="skyColor" value="#87ceeb" title="Sky color"></label>
-    <label class="field row"><input type="checkbox" id="showGround" checked title="Show the grass floor"> Grass floor</label>
+    <div class="daynight">
+      <div id="dayDial" class="dial" role="slider" tabindex="0" aria-label="Time of day" title="Day and night: drag the sun around the circle. Top = midday, bottom = midnight">
+        <div class="dial-ground"></div>
+        <div id="dayKnob" class="knob">☀️</div>
+      </div>
+      <div id="dayLabel" class="day-label">12:00 · Midday ☀️</div>
+      <div class="day-quick small-seg seg">
+        <button data-time="6.4" title="Sunrise">🌅</button><button data-time="12" title="Midday">☀️</button>
+        <button data-time="17.6" title="Sunset">🌇</button><button data-time="0" title="Night">🌙</button>
+      </div>
+    </div>
+    <label class="field row" title="On: each time you turn the dial, it is saved at the red line, so the sky changes during the video (day → night). Off: the same sky for the whole video."><span>🎞️ Sky changes in the video</span> <input type="checkbox" id="dayAnim"></label>
+    <label class="field">🌫️ Fog <input type="range" id="fogAmt" min="0" max="1" step="0.05" value="0" title="Fog / haze: far things fade into the sky"></label>
+    <label class="field row"><span>☁️ Clouds</span> <input type="checkbox" id="showClouds" checked title="Show the clouds"></label>
+    <label class="field row"><span>🌗 Shadows</span> <input type="checkbox" id="showShadows" checked title="Things cast shadows"></label>
+    <label class="field row"><span>🟩 Grass floor</span> <input type="checkbox" id="showGround" checked title="Show the grass floor"></label>
+    <h2>🏘️ Ready-made worlds</h2>
+    <p class="tip">One click builds a whole place. Everything in it can be picked, moved, textured or deleted.</p>
+    <div class="world-grid">
+      <button class="tile" id="worldVillage" title="A blocky village: houses, trees, a well, a farm, lamps and paths"><span class="ico">🏡</span>Block village</button>
+      <button class="tile" id="worldTown" title="A bright plastic town: an obby course, spawn pad, shop and colorful buildings"><span class="ico">🏙️</span>Obby town</button>
+    </div>
   </aside>
 
   <!-- ======================= CENTER: 3D VIEW ======================= -->
   <section id="center">
     <div id="viewBar">
       <div class="seg">
-        <button id="viewFree" class="on" title="Move around freely to set up the scene">👀 Look around</button>
-        <button id="viewShot" title="See exactly what the video camera films">🎥 Camera view</button>
+        <button id="viewFree" class="on" title="Move around freely to set up the scene">👀 <span class="lbl">Look around</span></button>
+        <button id="viewShot" title="See exactly what the video camera films">🎥 <span class="lbl">Camera view</span></button>
       </div>
-      <button id="camHere" class="green" title="Move the video camera to where you are looking now">📍 Put camera here</button>
-      <label class="small" title="Show a small window with what the camera films"><input type="checkbox" id="pipToggle" checked> Camera preview</label>
+      <button id="camHere" class="green" title="Move the video camera to where you are looking now">📍 <span class="lbl">Put camera here</span></button>
+      <label class="small" title="Show a small window with what the camera films"><input type="checkbox" id="pipToggle" checked> <span class="lbl">Camera preview</span></label>
+      <span class="spacer"></span>
+      <button id="btnBig" title="Big view: hide the side panels to make the 3D view bigger (Tab)">⛶ <span class="lbl">Big view</span></button>
     </div>
     <div id="viewport">
       <canvas id="overlay" aria-hidden="true"></canvas>
@@ -112,7 +142,7 @@
         <button id="pathUndo2" title="Remove the last point">↩️</button>
         <button id="pathDone" class="green" title="Stop drawing the path">✅ Finish</button>
       </div>
-      <button id="pip" title="What the video camera films. Click to switch to Camera view."><span>🎥 Camera sees this</span></button>
+      <button id="pip" title="What the video camera films. Click to switch to Camera view."><span>🎥 <span class="lbl">Camera sees this</span></span></button>
       <div id="toast" role="status"></div>
       <div id="dropHint" hidden>Drop your model, skin or sound here 📦</div>
     </div>
@@ -245,6 +275,44 @@
         <label class="field row">Follow <select id="camFollow" title="Which character the Follow move tracks"></select></label>
       </details>
 
+      <details id="secLight" class="sec" open>
+        <summary>💡 Light</summary>
+        <label class="field">Brightness <input type="range" id="lightPower" min="0" max="10" step="0.1" value="3" title="How bright the light is (saved on the timeline like a move, so it can flicker or fade)"></label>
+        <label class="field row">Color <input type="color" id="lightColor" value="#ffd9a0" title="Color of the light"></label>
+        <label class="field">How far it reaches <input type="range" id="lightRange" min="2" max="40" step="1" value="14" title="How far the light reaches"></label>
+        <p class="tip">The light itself is invisible in the video: only its light shows. Move it with ✋ Move. A spotlight shines where the cone points: aim it with 🔄 Turn. Darker skies make lights look stronger.</p>
+      </details>
+
+      <details id="secTex" class="sec" open>
+        <summary>🖼️ Texture</summary>
+        <p class="tip" id="texTip">1. Pick a face (or <b>All faces</b>). You can also click a face of the block in the 3D view. 2. Click a texture.</p>
+        <div id="faceCross" class="face-cross" aria-label="Faces of the block">
+          <button data-face="2" style="grid-area: t" title="Top face">Top</button>
+          <button data-face="1" style="grid-area: l" title="Left face">Left</button>
+          <button data-face="4" style="grid-area: f" title="Front face">Front</button>
+          <button data-face="0" style="grid-area: r" title="Right face">Right</button>
+          <button data-face="5" style="grid-area: b" title="Back face">Back</button>
+          <button data-face="3" style="grid-area: d" title="Bottom face">Bottom</button>
+        </div>
+        <button id="faceAll" class="wide on" title="Put the texture on all 6 faces">⬛ All faces</button>
+        <div id="texGrid" class="tex-grid" aria-label="Textures"></div>
+        <div class="row wrap">
+          <button id="texUpload" title="Use your own picture as a texture (png or jpg)">📁 My picture</button>
+          <label class="small" title="A plain color instead of a texture">Color <input type="color" id="texColor" value="#e04848"></label>
+          <button id="texReset" title="Put the normal look back on the picked faces">🔁 Normal</button>
+        </div>
+      </details>
+
+      <details id="secGlow" class="sec">
+        <summary>✨ Glow</summary>
+        <label class="field row"><span>Make it glow</span> <input type="checkbox" id="glowOn" title="The thing shines, like a lamp, lava or a neon sign"></label>
+        <div id="glowMore">
+          <label class="field row">Glow color <input type="color" id="glowColor" value="#ffd27a"></label>
+          <label class="field">Brightness <input type="range" id="glowPower" min="0" max="5" step="0.1" value="1.5" title="How strong the glow is"></label>
+          <label class="field row"><span>Light up things around it</span> <input type="checkbox" id="glowLight" checked title="A real light inside it, so the ground and things nearby light up too"></label>
+        </div>
+      </details>
+
       <details id="secLook" class="sec">
         <summary>🎨 Look &amp; skin</summary>
         <div id="lookPixel">
@@ -273,7 +341,12 @@
 </main>
 
 <!-- ======================= BOTTOM: TIMELINE ======================= -->
+<nav id="tabs" aria-label="Panels">
+  <button id="tabAdd" class="on" title="Add characters, blocks, sounds, words and the world">➕ Add &amp; world</button>
+  <button id="tabEdit" title="Change the thing you picked: pose, moves, face, look">✋ Picked thing</button>
+</nav>
 <footer id="timeline">
+  <div id="tlGrip" title="Drag up or down to make the timeline bigger or smaller (double-click to hide or show it)"><span></span></div>
   <div class="tl-row">
     <div class="seg transport">
       <button id="tFirst" title="Go to the start">⏮</button>
@@ -284,14 +357,14 @@
     </div>
     <div id="frameLabel">Frame 0</div>
     <div class="seg">
-      <button id="keySave" class="green" title="Remember how the picked thing looks on this frame">📸 Save pose</button>
-      <button id="keyDelete" title="Forget the saved pose on this frame">❌ Remove pose</button>
+      <button id="keySave" class="green" title="Remember how the picked thing looks on this frame">📸 <span class="lbl">Save pose</span></button>
+      <button id="keyDelete" title="Forget the saved pose on this frame">❌ <span class="lbl">Remove pose</span></button>
     </div>
-    <label class="small" title="Save the pose by itself every time you move something"><input type="checkbox" id="autoKey" checked> Auto-save</label>
+    <label class="small" title="Save the pose by itself every time you move something"><input type="checkbox" id="autoKey" checked> <span class="lbl">Auto-save</span></label>
     <div id="keySelBar" class="seg key-sel" hidden>
       <span id="keySelInfo"></span>
-      <button id="keySelCopy" title="Copy the picked keyframes (Ctrl+C). Then move the red line and press Ctrl+V.">📋 Copy</button>
-      <button id="keySelDelete" class="red" title="Delete the picked keyframes (Delete key)">🗑️ Delete</button>
+      <button id="keySelCopy" title="Copy the picked keyframes (Ctrl+C). Then move the red line and press Ctrl+V.">📋 <span class="lbl">Copy</span></button>
+      <button id="keySelDelete" class="red" title="Delete the picked keyframes (Delete key)">🗑️ <span class="lbl">Delete</span></button>
       <button id="keySelNone" title="Unpick the keyframes (Esc)">✖</button>
     </div>
     <span class="spacer"></span>
@@ -299,12 +372,13 @@
       <button id="zoomOut" title="Zoom the timeline out (−)">🔍−</button>
       <span id="zoomLabel">1×</span>
       <button id="zoomIn" title="Zoom the timeline in to see frames up close (+)">🔍+</button>
-      <button id="zoomFit" title="Show the whole timeline again">↔️ Fit</button>
+      <button id="zoomFit" title="Show the whole timeline again">↔️ <span class="lbl">Fit</span></button>
     </div>
-    <label class="small">Length <input type="number" id="seconds" min="1" max="300" value="5" step="1" title="How long the animation is, in seconds"> sec</label>
-    <button id="btnSettings" title="More settings">⚙️</button>
+    <button id="btnSettings" title="Settings: how long the animation is, frames per second, smooth moves">⚙️</button>
+    <button id="tlToggle" title="Hide or show the timeline to see the 3D view bigger">▾</button>
   </div>
   <div id="settingsPop" hidden>
+    <label class="small">Length of the animation <span><input type="number" id="seconds" min="1" max="300" value="5" step="1" title="How long the animation is, in seconds"> seconds</span></label>
     <label class="small">Frames per second
       <select id="fps" title="Frames per second (30 is normal for YouTube)"><option>24</option><option selected>30</option><option>60</option></select>
     </label>
@@ -338,6 +412,7 @@
 <input type="file" id="filePic" accept="image/*" hidden>
 <input type="file" id="fileProject" accept=".json,.blocky" hidden>
 <input type="file" id="fileSound" accept="audio/*" hidden>
+<input type="file" id="fileTex" accept="image/*" hidden>
 <input type="file" id="skinPicFile" accept="image/*" hidden>
 
 <!-- ======================= AI HELPER ======================= -->
@@ -434,6 +509,9 @@
       <li><b>😀 Face:</b> happy, angry, crying… or change eyes, eyebrows and mouth one by one. 🗣️ Talk and 😌 Blinks are automatic.</li>
       <li><b>🎵 Sound:</b> add music, 🎙️ record your voice, or add 💥 sound effects. They sit under the timeline. Talking mouths follow your voice; moves can follow the beat of the music.</li>
       <li><b>📝 Words:</b> titles, captions, meme text or a subscribe button on the video.</li>
+      <li><b>🌄 World:</b> drag the sun around the circle for day, sunset or night. 🏘️ Ready-made worlds build a whole village or town in one click.</li>
+      <li><b>💡 Lights and ✨ Glow:</b> add a lamp or spotlight, or make any thing glow. They look best at sunset or night.</li>
+      <li><b>🖼️ Textures:</b> pick a block, pick a face (or All faces), then click a texture, a color or 📁 your own picture.</li>
       <li><b>▶️ Play</b> to watch, <b>🎬 Export video</b> to get an mp4 for YouTube, Shorts or TikTok (180p up to 4K).</li>
     </ol>
     <p><b>Looking around:</b> left-drag = spin, right-drag = slide, wheel = zoom. Phone: 1 finger spins, 2 fingers zoom/slide.</p>
@@ -442,7 +520,8 @@
     <p><b>Timeline:</b> drag on the empty part of the keyframe row to draw a box around many keyframes, then press Delete, drag them, or Ctrl+C / Ctrl+V. Drag in the time numbers at the top to move the red line. 🔍+ / 🔍− (or Ctrl + mouse wheel, or the + and − keys) zoom in and out; Fit shows the whole animation again.</p>
     <p><b>Groups:</b> Shift+click several things, then press <b>Ctrl+G</b> (or 🔗 Group). Now one click picks the whole group; click again to pick just one of them. <b>Ctrl+Shift+G</b> splits the group.</p>
     <p><b>Keys:</b> Space play · ← → frame by frame · Shift+← / Shift+→ jump to the keyframe before / after · Home / End start / end · Ctrl+Z undo · Ctrl+Y redo · Ctrl+S save · Ctrl+O open · Ctrl+A pick all (things, or keyframes after you click the timeline) · Ctrl+C / Ctrl+V copy/paste · Ctrl+D copy thing · Ctrl+G group · F look at the picked thing · B next beat · Esc unpick · Delete · W/E/R move/turn/size</p>
-    <p>Your work is kept in this browser by itself. Use 💾 Save to keep a file.</p>
+    <p><b>More room:</b> drag the little bar on top of the timeline down (or click ▾) to make the 3D view bigger. ⛶ Big view hides the side panels. The length of the animation is in ⚙️.</p>
+    <p>Your work is kept in this browser by itself. Use 💾 Save to keep a file. Adding, copying and deleting can all be undone with Ctrl+Z.</p>
     <button id="helpClose" class="wide green">Got it!</button>
   </div>
 </div>

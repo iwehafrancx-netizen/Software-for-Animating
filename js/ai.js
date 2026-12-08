@@ -57,7 +57,17 @@ Add "onBeat":true to a move, path, face, sfx or camera command to move its frame
 
 SCENE
 {"do":"length","seconds":10}
-{"do":"sky","color":"#ff9966"}
+{"do":"sky","time":"sunset"}                 time of day: sunrise morning day afternoon sunset night (or hours, 0–24)
+{"do":"sky","time":"night","frame":150}     with a frame: the sky changes during the video (add one at frame 0 too)
+{"do":"world","name":"village"}             builds a whole ready-made place: village (blocky houses, trees, farm) or town (bright plastic town with an obby)
+
+LIGHTS AND LOOKS
+{"do":"light","kind":"lamp","at":[2,3,0],"brightness":4,"color":"#ffcc88"}   kind: lamp or spot (spot shines down). Invisible in the video, only the light shows
+{"do":"glow","who":"Lava block","color":"#ff6600","power":2}                  makes a thing shine (power 0–5). "on":false turns it off
+{"do":"texture","who":"My block","texture":"gold","faces":["top"]}          faces: top bottom front back left right (leave out = all)
+   textures: grassTop grassSide dirt stone cobble planks logSide logTop leaves sand brick glass water lava snow ice obsidian gold iron diamond bookshelf
+             woolWhite woolRed woolBlue woolGreen woolYellow woolPink woolBlack studs plasticRed plasticBlue plasticGreen plasticYellow plasticOrange
+             plasticPurple plasticPink plasticWhite plasticBlack plasticBrown smooth concrete metal neon neonRed lantern path farmland crops
 `;
 
 export function buildPrompt(request, scene) {
@@ -108,7 +118,11 @@ export async function runActions(actions, api) {
         case 'blink': api.blink(who); break;
         case 'camera': api.camera(a); break;
         case 'length': api.length(a.seconds); break;
-        case 'sky': api.sky(a.color); break;
+        case 'sky': api.sky(a.time ?? a.hours ?? 'day', a.frame); break;
+        case 'world': await api.world(a.name || 'village'); break;
+        case 'light': await api.light(a.kind, a.at, a.brightness, a.color); break;
+        case 'glow': api.glow(who, a.on !== false, a.color, a.power); break;
+        case 'texture': api.texture(who, a.texture, a.faces && a.faces.map((f) => ['right', 'left', 'top', 'bottom', 'front', 'back'].indexOf(String(f).toLowerCase())).filter((i) => i >= 0)); break;
         case 'sfx': await api.sfx(a.effect, a.frame ?? 0, a.volume); break;
         case 'text': api.text(a.words ?? a.text, a.frame ?? 0, a.seconds ?? 2, a.style || 'title'); break;
         default: throw new Error(`unknown command "${a.do}"`);

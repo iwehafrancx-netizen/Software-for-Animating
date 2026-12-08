@@ -32,6 +32,11 @@ Not made by or connected to Mojang, Microsoft or Roblox.
   - describe a scene, copy the message into Claude or ChatGPT, then paste the answer back and it builds the animation
   - every button and command is documented in [`AI_GUIDE.md`](AI_GUIDE.md), so AI tools can understand the app
 - **Keyframes like a real animation program:** click a dot on the timeline to pick it, **Shift+click** to pick several, drag to move them, Delete to remove, Ctrl+C / Ctrl+V to copy them.
+- **Day and night:** drag the sun around a circle; the sky, sun, moon, stars, clouds and shadows follow. The sky can change during the video.
+- **Lights and glow:** lamp lights and spotlights (invisible in the video, only their light shows), and a glow switch for any thing.
+- **Textures on every face:** pick one face of a block or all of them, then a texture (40+ built in), a color or your own picture.
+- **Ready-made worlds:** a blocky village and a bright obby town, built in one click, every piece movable.
+- **Phone, iPad and desktop layouts**, a timeline you can shrink or hide, and a Big view for more room.
 - **Zoom the timeline** (🔍+ / 🔍−, Ctrl + mouse wheel) and **drag a box** around many keyframes to pick them all at once.
 - **Groups:** pick several things and press **Ctrl+G**; one click then picks the whole group.
 - **Undo and Redo** (Ctrl+Z / Ctrl+Y), copy, paste and mirror poses, duplicate, and auto-save in the browser.

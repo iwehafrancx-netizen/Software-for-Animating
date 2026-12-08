@@ -7,7 +7,10 @@ import { TransformControls } from '../lib/addons/controls/TransformControls.js';
 import { GLTFLoader } from '../lib/addons/loaders/GLTFLoader.js';
 import { FBXLoader } from '../lib/addons/loaders/FBXLoader.js';
 import { OBJLoader } from '../lib/addons/loaders/OBJLoader.js';
-import { tex, blockMaterials } from './textures.js';
+import { tex, blockMaterials, TEXTURES, textureThumb } from './textures.js';
+import { applyLook, applyGlow, FACE_NAMES, faceThumb, shrinkPicture as shrinkTexPicture } from './look.js';
+import { createSky } from './world.js';
+import { village, town } from './worlds.js';
 import { buildPixelGuy, buildBlockyGuy, setPixelSkin, setBlockyColor, setShirtPicture, applyFace, composeSkin, colorKey } from './characters.js';
 import { EXPRESSIONS, EYES, BROWS, MOUTHS, DEFAULT_FACE, normalizeFace, expressionFace, matchExpression } from './faces.js';
 import { PRESETS } from './presets.js';
@@ -48,11 +51,13 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#87ceeb');
-scene.add(new THREE.HemisphereLight(0xffffff, 0x556644, 1.4));
+const hemi = new THREE.HemisphereLight(0xffffff, 0x556644, 1.4); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 1.8);
-sun.position.set(8, 14, 6); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, { left: -20, right: 20, top: 20, bottom: -20, near: 1, far: 50 });
-scene.add(sun);
+sun.position.set(8, 14, 6); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0005;
+Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 30, bottom: -30, near: 1, far: 70 });
+scene.add(sun); scene.add(sun.target);
+// the sky: day and night, sun, moon, stars, clouds (see world.js)
+const world = createSky(scene, { sun, hemi, renderer });
 
 const editCam = new THREE.PerspectiveCamera(50, 1, 0.05, 500);
 editCam.position.set(5, 4, 7);
@@ -76,8 +81,8 @@ const pathGroup = new THREE.Group(); editorOnly.add(pathGroup);
 const selBoxes = new THREE.Group(); editorOnly.add(selBoxes);
 
 const groundTex = tex('grassTop').clone();
-groundTex.wrapS = groundTex.wrapT = THREE.RepeatWrapping; groundTex.repeat.set(60, 60); groundTex.needsUpdate = true;
-const ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1 }));
+groundTex.wrapS = groundTex.wrapT = THREE.RepeatWrapping; groundTex.repeat.set(160, 160); groundTex.needsUpdate = true;
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1 }));
 ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
 scene.add(ground);
 
@@ -110,10 +115,13 @@ const nodes = new Map();     // nodeId → 3D piece that can be animated
 const restPose = new Map();  // nodeId → its normal pose
 let nextId = 1;
 nodes.set('camera', shotCam);
+// the time of day is stored like a thing's position (x = hours), so it can be saved on the timeline
+const skyNode = new THREE.Object3D(); skyNode.position.x = 12;
 
 const pack = (o) => [...o.position.toArray(), ...o.quaternion.toArray(), ...o.scale.toArray()];
 const unpack = (o, a) => { o.position.fromArray(a, 0); o.quaternion.fromArray(a, 3); o.scale.fromArray(a, 7); };
 function registerNode(id, o) { nodes.set(id, o); restPose.set(id, pack(o)); }
+registerNode('sky', skyNode);
 function markPick(root, objId, nodeId) {
   root.traverse((m) => { if (m.isMesh) { m.userData.pick = { objId, nodeId }; m.castShadow = true; m.receiveShadow = true; } });
 }
@@ -179,6 +187,68 @@ function buildBlock(obj) {
   markPick(obj.root, obj.id, obj.id + '/root');
 }
 
+// ---- builds: many blocks that are picked and moved as one thing (a house, a tree, a well…) ----
+const unitBox = new THREE.BoxGeometry(1, 1, 1);
+function buildBuild(obj) {
+  obj.root = new THREE.Group(); obj.kind = 'object';
+  const byTex = new Map(); const add = (x, y, z, t, sx = 1, sy = 1, sz = 1) => { if (!byTex.has(t)) byTex.set(t, []); byTex.get(t).push([x, y + sy / 2, z, sx, sy, sz]); };
+  for (const e of obj.data.blocks || []) {
+    if (e[0] === 'fill') {
+      const [, x0, y0, z0, x1, y1, z1, t, h] = e;
+      for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x++) for (let y = Math.min(y0, y1); y <= Math.max(y0, y1); y++) for (let z = Math.min(z0, z1); z <= Math.max(z0, z1); z++) add(x, y, z, t, 1, h || 1, 1);
+    } else add(...e);
+  }
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), sc = new THREE.Vector3();
+  for (const [t, list] of byTex) {
+    const mats = blockMaterials(t), same = mats.every((m) => m === mats[0]);
+    const mesh = new THREE.InstancedMesh(unitBox, same ? mats[0] : mats, list.length); // one material = one draw, much faster
+    list.forEach(([x, y, z, sx, sy, sz], i) => mesh.setMatrixAt(i, m4.compose(v.set(x, y, z), q, sc.set(sx, sy, sz))));
+    mesh.instanceMatrix.needsUpdate = true; mesh.computeBoundingSphere(); mesh.computeBoundingBox();
+    mesh.userData.flat = list.every(([, y, , , sy]) => y + sy / 2 < 0.25); // paths and floors: no shadow to cast
+    obj.root.add(mesh);
+  }
+  for (const [x, y, z, color, power, reach] of obj.data.lights || []) {
+    const l = new THREE.PointLight(color, 6 * power * power, reach, 2); l.position.set(x, y, z); obj.root.add(l);
+  }
+  registerNode(obj.id + '/root', obj.root);
+  obj.joints = { root: obj.id + '/root' };
+  obj.parts = [{ nodeId: obj.id + '/root', label: obj.name }];
+  markPick(obj.root, obj.id, obj.id + '/root');
+  for (const m of obj.root.children) if (m.userData.flat) m.castShadow = false;
+}
+
+// ---- lights: invisible in the video, only their light shows ----
+// brightness is the light's size (so it can be animated with keyframes like moving things)
+const bulbs = new Set();
+function buildLight(obj) {
+  const d = obj.data; d.kind = d.kind || 'lamp'; d.color = d.color || '#ffd9a0'; d.range = d.range || 14;
+  obj.root = new THREE.Group(); obj.kind = 'object';
+  const bulb = new THREE.Mesh(d.kind === 'spot' ? new THREE.ConeGeometry(0.14, 0.3, 16) : new THREE.SphereGeometry(0.14, 16, 12), new THREE.MeshBasicMaterial({ color: d.color }));
+  bulb.userData.bulb = true; bulbs.add(bulb); obj.root.add(bulb);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.025, 8, 24), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+  ring.userData.bulb = true; bulbs.add(ring); obj.root.add(ring);
+  if (d.kind === 'spot') {
+    obj.light = new THREE.SpotLight(d.color, 10, d.range, 0.55, 0.45, 2);
+    obj.light.castShadow = true; obj.light.shadow.mapSize.set(1024, 1024); obj.light.shadow.bias = -0.001;
+    obj.light.target.position.set(0, -1, 0); obj.root.add(obj.light.target);
+    bulb.rotation.x = Math.PI; // the cone points the way the light shines
+  } else obj.light = new THREE.PointLight(d.color, 10, d.range, 2);
+  obj.root.add(obj.light);
+  registerNode(obj.id + '/root', obj.root);
+  obj.joints = { root: obj.id + '/root' };
+  obj.parts = [{ nodeId: obj.id + '/root', label: 'Light' }];
+  markPick(obj.root, obj.id, obj.id + '/root');
+  bulb.castShadow = ring.castShadow = false; bulb.receiveShadow = ring.receiveShadow = false;
+  obj.light.intensity = lightIntensity(obj);
+}
+const lightBrightness = (o) => Math.max(0, o.root.scale.x * 3); // 0 – 10 on the slider
+function lightIntensity(o) { const b = lightBrightness(o); return (o.data.kind === 'spot' ? 12 : 5) * b * b; }
+function updateLightLook(o) {
+  o.light.color.set(o.data.color); o.light.distance = o.data.range;
+  for (const m of o.root.children) if (m.userData.bulb && m.geometry.type !== 'TorusGeometry') m.material.color.set(o.data.color);
+  o.light.intensity = lightIntensity(o);
+}
+
 function dataURLToBuffer(url) {
   const bin = atob(url.split(',')[1]); const buf = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
@@ -234,7 +304,10 @@ async function addObject(type, data = {}, id = null, select = true) {
   if (type === 'blocky') { obj.name = data.name || 'Roblox guy ' + n; await buildCharacter(obj); }
   if (type === 'block') { obj.name = data.name || 'Block'; buildBlock(obj); }
   if (type === 'model') { obj.name = data.name || 'Model'; await buildModel(obj); }
+  if (type === 'build') { obj.name = data.name || 'Build'; buildBuild(obj); }
+  if (type === 'light') { obj.name = data.name || (obj.data.kind === 'spot' ? 'Spotlight' : 'Lamp light'); buildLight(obj); }
   obj.data.name = obj.name;
+  if (obj.data.faces || obj.data.glow) applyLook(obj);
   scene.add(obj.root);
   objects.push(obj);
   if (select) selectNode(obj.joints.root);
@@ -245,7 +318,7 @@ async function addObject(type, data = {}, id = null, select = true) {
 function removeObject(obj) {
   if (selected && selected.objId === obj.id) selectNode(null);
   multi = multi.filter((id) => id !== obj.id);
-  scene.remove(obj.root);
+  scene.remove(obj.root); obj.root.traverse((m) => bulbs.delete(m));
   for (const p of obj.parts) { nodes.delete(p.nodeId); restPose.delete(p.nodeId); }
   for (const k of keys.values()) for (const n of Object.keys(k)) if (n.startsWith(obj.id + '/')) delete k[n];
   for (const [f, k] of [...keys]) if (!Object.keys(k).length) keys.delete(f);
@@ -323,6 +396,14 @@ function evaluate(frame) {
     const f = faceAt(obj, frame), s = JSON.stringify(f);
     if (obj._faceShown !== s) { obj._faceShown = s; applyFace(obj, f); }
   }
+  updateWorld(frame);
+}
+// sky, clouds and lights follow the animation
+let shownTime = null;
+function updateWorld(frame) {
+  if (shownTime !== skyNode.position.x) { shownTime = skyNode.position.x; world.setTime(shownTime); updateDial(); }
+  world.drift(frame / state.fps);
+  for (const o of objects) if (o.type === 'light') o.light.intensity = lightIntensity(o);
 }
 function setFrame(f) {
   state.frame = Math.max(0, Math.min(totalFrames() - 1, Math.round(f)));
@@ -547,7 +628,33 @@ const undoStack = [], redoStack = [];
 function snapshot() {
   return { keys: JSON.stringify([...keys]), pose: Object.fromEntries([...nodes].map(([id, o]) => [id, pack(o)])),
     faces: objects.map((o) => [o.id, JSON.stringify(o.data.faceKeys || [])]), paths: objects.map((o) => [o.id, JSON.stringify(o.data.path || null)]),
-    seconds: state.seconds, texts: JSON.stringify(texts), clips: sound.clips.map((c) => [c.id, c.start, c.volume, c.kind]), picked: [...selKeys], groups: objects.map((o) => [o.id, o.data.group || null, o.data.groupName || null]) };
+    seconds: state.seconds, texts: JSON.stringify(texts), clips: sound.clips.map((c) => [c.id, c.start, c.volume, c.kind]), picked: [...selKeys], groups: objects.map((o) => [o.id, o.data.group || null, o.data.groupName || null]),
+    // the things themselves, so adding, copying and deleting can be undone too.
+    // (big pictures and models inside data are shared, not copied, so this stays small)
+    objs: objects.map((o) => ({ id: o.id, type: o.type, data: { ...o.data, faceKeys: o.data.faceKeys && JSON.parse(JSON.stringify(o.data.faceKeys)), path: o.data.path && JSON.parse(JSON.stringify(o.data.path)) } })),
+    rest: Object.fromEntries(restPose) };
+}
+// make the list of things match a snapshot: remove new ones, bring back deleted ones
+async function restoreObjects(u) {
+  if (!u.objs) return;
+  const want = new Set(u.objs.map((r) => r.id));
+  for (const o of [...objects]) if (!want.has(o.id)) {
+    scene.remove(o.root); o.root.traverse((m) => bulbs.delete(m)); for (const p of o.parts) { nodes.delete(p.nodeId); restPose.delete(p.nodeId); }
+    objects.splice(objects.indexOf(o), 1);
+  }
+  if (multi.some((id) => !want.has(id))) { const keep = multi.filter((id) => want.has(id)); if (keep.length > 1) selectMany(keep); else selectNode(null); }
+  else if (selected && selected.objId !== 'camera' && !want.has(selected.objId)) selectNode(null);
+  for (const r of u.objs) {
+    const o = objectById(r.id);
+    if (!o) { try { await addObject(r.type, { ...r.data }, r.id, false); } catch (e) { console.error('Could not bring back', r.type, e); } continue; }
+    // textures, glow and light settings come back too
+    let look = false;
+    for (const k of ['faces', 'glow', 'color', 'range']) if (o.data[k] !== r.data[k]) { o.data[k] = r.data[k]; look = true; }
+    if (look) { if (o.type === 'light') updateLightLook(o); else applyLook(o); }
+  }
+  const order = u.objs.map((r) => r.id); objects.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  for (const [id, t] of Object.entries(u.rest || {})) if (nodes.has(id)) restPose.set(id, t);
+  refreshFollowList();
 }
 function restore(u) {
   keys.clear(); for (const [f, k] of JSON.parse(u.keys)) keys.set(f, k);
@@ -568,13 +675,18 @@ function pushUndo() {
   if (undoStack.length > 80) undoStack.shift();
   updateUndoButtons();
 }
-function undo() {
-  const u = undoStack.pop(); if (!u) { toast('Nothing to undo'); return; }
-  redoStack.push(snapshot()); restore(u); updateUndoButtons(); toast('↩️ Undone');
+let undoBusy = false;
+async function undo() {
+  if (undoBusy) return; const u = undoStack.pop(); if (!u) { toast('Nothing to undo'); return; }
+  undoBusy = true; redoStack.push(snapshot());
+  try { await restoreObjects(u); restore(u); updateSelUI(); } finally { undoBusy = false; }
+  updateUndoButtons(); toast('↩️ Undone');
 }
-function redo() {
-  const u = redoStack.pop(); if (!u) { toast('Nothing to redo'); return; }
-  undoStack.push(snapshot()); restore(u); updateUndoButtons(); toast('↪️ Redone');
+async function redo() {
+  if (undoBusy) return; const u = redoStack.pop(); if (!u) { toast('Nothing to redo'); return; }
+  undoBusy = true; undoStack.push(snapshot());
+  try { await restoreObjects(u); restore(u); updateSelUI(); } finally { undoBusy = false; }
+  updateUndoButtons(); toast('↪️ Redone');
 }
 function forgetHistory() { undoStack.length = 0; redoStack.length = 0; updateUndoButtons(); }
 function updateUndoButtons() { $('btnUndo').disabled = !undoStack.length; $('btnRedo').disabled = !redoStack.length; }
@@ -613,6 +725,7 @@ function placePivot() {
 function afterSelect() {
   if (drawingPath && (!selected || selected.objId !== drawingPath)) stopPathDrawing();
   updateSelUI(); drawKeyDots(); drawPath(); updateSelBoxes();
+  if (selected || multi.length) showTab('edit'); // on phones, show what you picked
 }
 function updateSelBoxes() {
   for (const c of [...selBoxes.children]) { selBoxes.remove(c); c.geometry.dispose(); }
@@ -676,6 +789,11 @@ canvas.addEventListener('pointerup', (e) => {
     toast(multi.length ? `👥 ${multi.length} things picked` : 'Picked 1 thing');
     return;
   }
+  // a block that is already picked: clicking it picks the face you clicked (for textures)
+  if (obj && obj.type === 'block' && selected && !multi.length && selected.objId === obj.id && !$('secTex').hidden && hit.face) {
+    pickFace(hit.face.materialIndex, e.ctrlKey || e.metaKey); $('secTex').open = true;
+    toast('🖼️ ' + FACE_NAMES[hit.face.materialIndex] + ' face picked — now click a texture'); return;
+  }
   // a thing in a group: the first click picks the whole group, the next click goes inside it
   if (obj && obj.data.group && !e.altKey) {
     const them = groupMembers(obj).map((o) => o.id);
@@ -731,7 +849,7 @@ function stopPathDrawing() {
 }
 function addPathPoint() {
   const o = objectById(drawingPath); if (!o) return;
-  const targets = [ground, ...objects.filter((b) => b.type === 'block').map((b) => b.root.children[0])];
+  const targets = [ground, ...objects.filter((b) => b.type === 'block' || b.type === 'build').flatMap((b) => b.root.children.filter((m) => m.isMesh))];
   const hit = raycaster.intersectObjects(targets, false)[0];
   if (!hit) return;
   o.data.path.push([+hit.point.x.toFixed(3), +Math.max(0, hit.point.y).toFixed(3), +hit.point.z.toFixed(3)]);
@@ -810,7 +928,7 @@ function resize() {
   if (canvas.width !== Math.floor(w * pr) || canvas.height !== Math.floor(h * pr)) renderer.setSize(w, h, false);
   editCam.aspect = w / Math.max(1, h); editCam.updateProjectionMatrix();
 }
-function editorStuff(on) { editorOnly.visible = on; camGizmo.visible = on; gizmoHelper.visible = on; }
+function editorStuff(on) { editorOnly.visible = on; camGizmo.visible = on; gizmoHelper.visible = on; for (const b of bulbs) b.visible = on; }
 function renderShot(x, y, w, h) {
   const H = canvas.clientHeight;
   renderer.setScissorTest(true);
@@ -890,7 +1008,7 @@ const pct = (f) => (totalFrames() <= 1 ? 0 : f / (totalFrames() - 1)) * 100;
 function updateTimelineUI() {
   $('playhead').style.left = pct(state.frame) + '%';
   for (const h of document.querySelectorAll('.lanehead')) h.style.left = pct(state.frame) + '%';
-  $('frameLabel').textContent = `Frame ${state.frame} · ${(state.frame / state.fps).toFixed(1)}s`;
+  $('frameLabel').innerHTML = `<span class="lbl">Frame </span>${state.frame} · ${(state.frame / state.fps).toFixed(1)}s<span class="tot"> / ${state.seconds}s</span>`;
   if (state.playing) followPlayhead();
 }
 function drawTicks() {
@@ -938,7 +1056,7 @@ function drawLanes() {
     d.title = c.name + ' — drag to move, click to change';
     d.dataset.clip = c.id; place(d, c.start, c.buffer.duration); d.style.top = (2 + crow.get(c.id) * 20) + 'px'; al.appendChild(d);
   }
-  $('audioEmpty').hidden = sound.clips.length > 0;
+  $('audioEmpty').hidden = sound.clips.length > 0; $('timeline').classList.toggle('has-audio', sound.clips.length > 0);
   const trow = stack(texts, (t) => t.secs, $('textLane'));
   const tl = $('textLaneIn'); tl.innerHTML = '<div class="lanehead"></div>';
   for (const t of texts) {
@@ -948,7 +1066,7 @@ function drawLanes() {
     d.title = 'Words: drag to move, click to edit';
     d.dataset.text = t.id; place(d, t.start, t.secs); d.style.top = (2 + trow.get(t.id) * 20) + 'px'; tl.appendChild(d);
   }
-  $('textEmpty').hidden = texts.length > 0;
+  $('textEmpty').hidden = texts.length > 0; $('timeline').classList.toggle('has-text', texts.length > 0);
   // beat marks on the timeline
   const bm = $('beatMarks'); bm.innerHTML = '';
   const beats = sound.beats();
@@ -1196,6 +1314,47 @@ $('seconds').onchange = (e) => {
   drawTicks(); drawKeyDots(); setFrame(state.frame); changed();
 };
 $('btnSettings').onclick = () => { $('settingsPop').hidden = !$('settingsPop').hidden; };
+// ---- layout helpers: Big view, phone tabs, closing the settings box ----
+function showTab(which) {
+  document.body.classList.toggle('tab-edit', which === 'edit'); document.body.classList.remove('panel-closed');
+  $('tabAdd').classList.toggle('on', which !== 'edit'); $('tabEdit').classList.toggle('on', which === 'edit');
+}
+// tapping the tab that is already open folds the panel away (more room for the 3D view)
+const tabClick = (which) => () => {
+  const open = !document.body.classList.contains('panel-closed') && document.body.classList.contains('tab-edit') === (which === 'edit');
+  document.body.classList.toggle('panel-closed', open); if (!open) showTab(which);
+};
+$('tabAdd').onclick = tabClick('add');
+$('tabEdit').onclick = tabClick('edit');
+function toggleBig() {
+  const on = document.body.classList.toggle('big'); $('btnBig').classList.toggle('on', on);
+  $('btnBig').title = on ? 'Show the side panels again (Tab)' : 'Big view: hide the side panels to make the 3D view bigger (Tab)';
+  requestAnimationFrame(() => drawTicks());
+}
+$('btnBig').onclick = toggleBig;
+document.addEventListener('pointerdown', (e) => {
+  if (!$('settingsPop').hidden && !e.target.closest('#settingsPop, #btnSettings')) $('settingsPop').hidden = true;
+});
+// ---- timeline size: big (keyframes + sound + words), small (keyframes only) or hidden ----
+// Drag the grip on top of the timeline, or click ▾, so the 3D view gets more room.
+const TL_SIZES = ['closed', 'nolanes', 'full'];
+function setTimelineSize(size) {
+  const tl = $('timeline'); tl.classList.toggle('closed', size === 'closed'); tl.classList.toggle('nolanes', size === 'nolanes');
+  $('tlToggle').title = size === 'closed' ? 'Show the timeline' : 'Hide the timeline to see the 3D view bigger';
+  try { localStorage.setItem('blocky-animator-timeline', size); } catch (e) { /* private mode */ }
+  if (size !== 'closed') requestAnimationFrame(() => drawTicks());
+}
+const timelineSize = () => ($('timeline').classList.contains('closed') ? 'closed' : $('timeline').classList.contains('nolanes') ? 'nolanes' : 'full');
+$('tlToggle').onclick = () => setTimelineSize(timelineSize() === 'closed' ? 'full' : 'closed');
+$('tlGrip').ondblclick = () => $('tlToggle').click();
+$('tlGrip').addEventListener('pointerdown', (e) => {
+  e.preventDefault(); const grip = $('tlGrip'); grip.setPointerCapture(e.pointerId); grip.classList.add('on');
+  const y0 = e.clientY, start = TL_SIZES.indexOf(timelineSize());
+  const move = (ev) => { const step = Math.round((y0 - ev.clientY) / 45); setTimelineSize(TL_SIZES[Math.max(0, Math.min(2, start + step))]); };
+  const up = () => { grip.classList.remove('on'); grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up); };
+  grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', up); grip.addEventListener('pointercancel', up);
+});
+try { const s = localStorage.getItem('blocky-animator-timeline'); if (TL_SIZES.includes(s)) setTimelineSize(s); } catch (e) { /* private mode */ }
 
 let keyHint = false;
 function firstKeyHint() { if (!keyHint) { keyHint = true; toast('🟡 Pose saved! Now click further along the timeline and pose again.'); } }
@@ -1225,7 +1384,7 @@ function updateSelUI() {
     $('selKind').textContent = list.map((o) => o.name).join(', ');
   } else {
     $('selName').textContent = cam ? '🎥 Video camera' : obj.name;
-    $('selKind').textContent = cam ? 'Move it, or use a camera move below' : (obj.scanLabel || { pixel: '🟩 Minecraft-style character', blocky: '🟨 Roblox-style character', block: '🧱 Block' }[obj.type] || '');
+    $('selKind').textContent = cam ? 'Move it, or use a camera move below' : (obj.scanLabel || { pixel: '🟩 Minecraft-style character', blocky: '🟨 Roblox-style character', block: '🧱 Block', light: obj.data.kind === 'spot' ? '🔦 Spotlight (invisible in the video)' : '💡 Lamp light (invisible in the video)', build: '🏠 Build (many blocks that move together)' }[obj.type] || '');
   }
   const oneChar = !many && isCharacter(obj);
   $('bodyMap').hidden = !oneChar;
@@ -1248,7 +1407,13 @@ function updateSelUI() {
   if (!many && !cam) { updatePathInfo(); $('pathMove').querySelectorAll('option').forEach((o) => { o.hidden = !isCharacter(obj) && o.value !== 'glide'; }); if (!isCharacter(obj)) $('pathMove').value = 'glide'; }
   $('secFace').hidden = !list.some(hasFace);
   $('secCamera').hidden = !cam;
-  $('secLook').hidden = cam || many;
+  $('secLook').hidden = cam || many || (obj && ['light', 'block', 'build'].includes(obj.type));
+  const lightOnly = !many && obj && obj.type === 'light';
+  $('secLight').hidden = !lightOnly; if (lightOnly) updateLightUI();
+  $('secTex').hidden = cam || !texTargets().length || list.some((o) => o.type !== 'block' && o.type !== 'model');
+  if (!$('secTex').hidden) updateTexUI();
+  $('secGlow').hidden = cam || !list.some((o) => o.type !== 'light');
+  if (!$('secGlow').hidden) updateGlowUI();
   $('lookPixel').hidden = !(obj && obj.type === 'pixel');
   $('lookBlocky').hidden = !(obj && obj.type === 'blocky');
   $('lookOther').hidden = !obj || hasFace(obj);
@@ -1423,10 +1588,10 @@ $('btnResetPart').onclick = () => {
 $('btnDelete').onclick = async () => {
   const list = selObjs(); if (!list.length) return;
   const what = list.length > 1 ? list.length + ' things' : list[0].name;
-  if (!await ask(`Delete ${what}? This cannot be undone.`, { yes: '🗑️ Delete', danger: true })) return;
+  pushUndo();
   for (const o of list) removeObject(o);
-  forgetHistory(); selectNode(null);
-  toast('🗑️ Deleted ' + what);
+  selectNode(null);
+  toast('🗑️ Deleted ' + what + ' — press Ctrl+Z (↩️ Undo) to bring it back');
 };
 // ---- groups (Ctrl+G): things that are picked and moved together ----
 function groupMembers(o) { return o && o.data.group ? objects.filter((x) => x.data.group === o.data.group) : (o ? [o] : []); }
@@ -1472,6 +1637,7 @@ function jumpKey(dir) {
 
 async function duplicate() {
   const list = selObjs(); if (!list.length) return;
+  pushUndo();
   const made = [], newGroup = {};
   for (const o of list) {
     const data = JSON.parse(JSON.stringify(o.data)); data.name = o.name + ' copy'; delete data.path;
@@ -1492,6 +1658,7 @@ $('btnDuplicate').onclick = duplicate;
 // ===========================================================================
 async function addAndPlace(type, data, pos = null) {
   const spot = pos || spawnSpot();
+  pushUndo();
   const obj = await addObject(type, data);
   obj.root.position.copy(spot);
   for (const p of obj.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
@@ -1673,8 +1840,182 @@ function shrinkPicture(file, max) {
   });
 }
 
-$('skyColor').oninput = (e) => { scene.background.set(e.target.value); changed(); };
 $('showGround').onchange = (e) => { ground.visible = e.target.checked; changed(); };
+$('showClouds').onchange = (e) => { world.clouds.visible = e.target.checked; changed(); };
+$('showShadows').onchange = (e) => { renderer.shadowMap.enabled = e.target.checked; sun.castShadow = e.target.checked; scene.traverse((m) => { if (m.material) [].concat(m.material).forEach((x) => { x.needsUpdate = true; }); }); changed(); };
+$('fogAmt').oninput = (e) => { world.setFog(+e.target.value); };
+$('fogAmt').onchange = () => changed();
+
+// ---- day and night dial: drag the sun around the circle ----
+function updateDial() {
+  const h = skyNode.position.x, a = (h - 12) / 24 * Math.PI * 2; // midday at the top, midnight at the bottom
+  const r = 57, k = $('dayKnob');
+  k.style.left = (75 + Math.sin(a) * r) + 'px'; k.style.top = (75 - Math.cos(a) * r) + 'px';
+  k.textContent = world.isNight(h) ? '🌙' : '☀️';
+  $('dayLabel').textContent = world.label(h);
+  $('dayDial').setAttribute('aria-valuetext', world.label(h));
+}
+const skyKeyed = () => [...keys.values()].some((k) => k.sky);
+function setSkyTime(h, { save = false } = {}) {
+  skyNode.position.x = h; shownTime = null; updateWorld(state.frame);
+  if (!save) return;
+  if ($('dayAnim').checked) { saveKey(state.frame, ['sky']); toast('🎞️ Sky saved at the red line — set another time somewhere else on the timeline to make it change'); }
+  else { for (const [f, k] of [...keys]) { if (k.sky) { delete k.sky; if (!Object.keys(k).length) keys.delete(f); } } tracksDirty = true; drawKeyDots(); changed(); }
+}
+{
+  const dial = $('dayDial'); let dragging = false;
+  const timeAt = (e) => {
+    const r = dial.getBoundingClientRect();
+    const a = Math.atan2(e.clientX - (r.left + r.width / 2), -(e.clientY - (r.top + r.height / 2)));
+    let h = 12 + a / (Math.PI * 2) * 24;
+    const cur = skyNode.position.x; h += 24 * Math.round((cur - h) / 24); // keep turning the same way past midnight
+    return h;
+  };
+  dial.addEventListener('pointerdown', (e) => { e.preventDefault(); dial.setPointerCapture(e.pointerId); dragging = true; pushUndo(); setSkyTime(timeAt(e)); });
+  dial.addEventListener('pointermove', (e) => { if (dragging) setSkyTime(timeAt(e)); });
+  const end = (e) => { if (!dragging) return; dragging = false; setSkyTime(timeAt(e), { save: true }); };
+  dial.addEventListener('pointerup', end); dial.addEventListener('pointercancel', () => { dragging = false; });
+  dial.addEventListener('keydown', (e) => {
+    const step = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 0.5 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -0.5 : 0;
+    if (!step) return; e.preventDefault(); e.stopPropagation(); pushUndo(); setSkyTime(skyNode.position.x + step, { save: true });
+  });
+  for (const b of document.querySelectorAll('.day-quick button')) b.onclick = () => {
+    pushUndo(); const want = +b.dataset.time, cur = skyNode.position.x;
+    setSkyTime(want + 24 * Math.round((cur - want) / 24), { save: true });
+  };
+  $('dayAnim').onchange = async (e) => {
+    if (!e.target.checked && skyKeyed()) {
+      if (!await ask('Use the same sky for the whole video? The sky changes you saved on the timeline will be removed.', { yes: 'Yes, same sky' })) { e.target.checked = true; return; }
+      pushUndo(); setSkyTime(skyNode.position.x, { save: true });
+    }
+    if (e.target.checked) { pushUndo(); saveKey(state.frame, ['sky']); toast('🎞️ Now move the red line, turn the dial, and the sky will change between those moments'); }
+  };
+}
+
+// ---- textures on the faces of blocks (and on uploaded models) ----
+const texFaces = new Set([0, 1, 2, 3, 4, 5]);
+const texTargets = () => selObjs().filter((o) => o.type === 'block' || (o.type === 'model' && o.kind === 'object') || o.type === 'model');
+function defaultFaceTex(o, i) {
+  const t = o.data.blockType;
+  if (t === 'grass') return [ 'grassSide', 'grassSide', 'grassTop', 'dirt', 'grassSide', 'grassSide' ][i];
+  if (t === 'log') return i === 2 || i === 3 ? 'logTop' : 'logSide';
+  return t;
+}
+function updateTexUI() {
+  const list = texTargets(); const o = list[0]; if (!o) return;
+  const block = o.type === 'block';
+  $('faceCross').hidden = !block; $('faceAll').hidden = !block;
+  $('texTip').innerHTML = block ? '1. Pick a face (or <b>All faces</b>). You can also click a face of the block in the 3D view. 2. Click a texture.' : 'Click a texture to cover the whole model with it. 🔁 Normal puts its own colors back.';
+  for (const b of $('faceCross').querySelectorAll('button')) {
+    const i = +b.dataset.face; b.classList.toggle('on', texFaces.has(i) && texFaces.size < 6);
+    const spec = o.data.faces && o.data.faces[i];
+    b.style.backgroundImage = block ? `url(${faceThumb(spec, defaultFaceTex(o, i))})` : '';
+  }
+  $('faceAll').classList.toggle('on', texFaces.size === 6);
+}
+function pickFace(i, add) {
+  if (add) { if (texFaces.size === 6) texFaces.clear(); texFaces.has(i) ? texFaces.delete(i) : texFaces.add(i); if (!texFaces.size) texFaces.add(i); }
+  else { texFaces.clear(); texFaces.add(i); }
+  updateTexUI();
+}
+for (const b of document.querySelectorAll('#faceCross button')) b.onclick = (e) => pickFace(+b.dataset.face, e.shiftKey);
+$('faceAll').onclick = () => { for (let i = 0; i < 6; i++) texFaces.add(i); updateTexUI(); };
+function setTexture(spec) {
+  const list = texTargets(); if (!list.length) return;
+  pushUndo();
+  for (const o of list) {
+    const faces = (o.data.faces || [null, null, null, null, null, null]).slice(); // a new list, so Undo keeps the old one
+    if (o.type === 'block') { for (const i of texFaces) faces[i] = spec; } else faces.fill(spec);
+    o.data.faces = faces.some(Boolean) ? faces : undefined;
+    applyLook(o);
+  }
+  updateTexUI(); changed();
+}
+{
+  const grid = $('texGrid');
+  for (const t of TEXTURES) {
+    const b = document.createElement('button'); b.title = t.label; b.setAttribute('aria-label', t.label);
+    b.style.backgroundImage = `url(${textureThumb(t.id)})`; b.onclick = () => setTexture({ t: t.id });
+    grid.appendChild(b);
+  }
+}
+$('texColor').onchange = (e) => setTexture({ c: e.target.value });
+$('texReset').onclick = () => setTexture(null);
+$('texUpload').onclick = () => $('fileTex').click();
+$('fileTex').onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  setTexture({ img: await shrinkTexPicture(await fileToDataURL(f)) }); toast('🖼️ Your picture is on!');
+};
+
+// ---- glow ----
+function updateGlowUI() {
+  const o = selObjs().find((x) => x.type !== 'light'); if (!o) return;
+  const g = o.data.glow || {};
+  $('glowOn').checked = !!g.on; $('glowMore').hidden = !g.on;
+  $('glowColor').value = g.color || '#ffd27a'; $('glowPower').value = g.power ?? 1.5; $('glowLight').checked = g.light !== false;
+}
+function setGlow(change, undo = true) {
+  const list = selObjs().filter((x) => x.type !== 'light'); if (!list.length) return;
+  if (undo) pushUndo();
+  for (const o of list) { o.data.glow = { on: false, color: '#ffd27a', power: 1.5, light: true, ...o.data.glow, ...change }; applyGlow(o); }
+  updateGlowUI(); changed();
+}
+$('glowOn').onchange = (e) => { setGlow({ on: e.target.checked }); if (e.target.checked) toast('✨ It glows! Turn the sky to night (🌄 World) to see it shine.'); };
+$('glowColor').onchange = (e) => setGlow({ color: e.target.value });
+$('glowPower').onpointerdown = () => pushUndo();
+$('glowPower').oninput = (e) => setGlow({ power: +e.target.value }, false);
+$('glowLight').onchange = (e) => setGlow({ light: e.target.checked });
+
+// ---- lights ----
+function updateLightUI() {
+  const o = selObj(); if (!o || o.type !== 'light') return;
+  $('lightPower').value = lightBrightness(o).toFixed(1); $('lightColor').value = o.data.color; $('lightRange').value = o.data.range;
+}
+$('lightPower').onpointerdown = () => pushUndo();
+$('lightPower').oninput = (e) => {
+  const o = selObj(); if (!o || o.type !== 'light') return;
+  o.root.scale.setScalar(Math.max(0.005, +e.target.value / 3)); o.light.intensity = lightIntensity(o);
+};
+$('lightPower').onchange = () => { const o = selObj(); if (!o || o.type !== 'light') return; if (state.autoKey) saveKey(); else changed(); };
+$('lightColor').onchange = (e) => { const o = selObj(); if (!o || o.type !== 'light') return; pushUndo(); o.data.color = e.target.value; updateLightLook(o); changed(); };
+$('lightRange').onpointerdown = () => pushUndo();
+$('lightRange').oninput = (e) => { const o = selObj(); if (!o || o.type !== 'light') return; o.data.range = +e.target.value; updateLightLook(o); };
+$('lightRange').onchange = () => changed();
+async function addLight(kind) {
+  const spot = spawnSpot(); spot.y = kind === 'spot' ? 4 : 2.5;
+  const o = await addAndPlace('light', { kind, name: kind === 'spot' ? 'Spotlight' : 'Lamp light' }, spot);
+  if (world.isNight(skyNode.position.x)) toast(kind === 'spot' ? '🔦 Spotlight added. Aim it with 🔄 Turn.' : '💡 Lamp light added. Move it with the arrows.');
+  else toast((kind === 'spot' ? '🔦 Spotlight' : '💡 Lamp') + ' added. Tip: lights look best at sunset or night — drag the sun in 🌄 World.');
+  return o;
+}
+async function buildWorld(make, label, noQuestion = false) {
+  if (!noQuestion && !await ask(`Build the ${label}? Your characters stay. The blocks you placed are swapped for the world. (Ctrl+Z puts everything back.)`, { yes: '🏗️ Build it', title: label })) return;
+  const w = make();
+  stop(); pushUndo(); selectNode(null);
+  for (const o of [...objects]) if (o.type === 'block' || o.type === 'build') removeObject(o);
+  toast('🏗️ Building…');
+  for (const t of w.things) {
+    const o = await addObject(t.type, { name: t.name, blocks: t.blocks, lights: t.lights }, null, false);
+    o.root.position.fromArray(t.at); if (t.rot) o.root.rotation.y = t.rot;
+    for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
+    for (const k of keys.values()) k[o.joints.root] = pack(o.root);
+  }
+  // move the characters onto the middle of the world, side by side
+  objects.filter(isCharacter).forEach((o, i, all) => {
+    o.root.position.set((i - (all.length - 1) / 2) * 1.6, 0, 0);
+    for (const k of keys.values()) if (k[o.joints.root]) k[o.joints.root] = pack(o.root);
+  });
+  setSkyTime(w.time, { save: true });
+  editCam.position.fromArray(w.camera.edit); orbit.target.fromArray(w.camera.target); orbit.update();
+  shotCam.position.fromArray(w.camera.shot); shotCam.lookAt(new THREE.Vector3(...w.camera.look));
+  for (const k of keys.values()) if (k.camera) k.camera = pack(shotCam);
+  tracksDirty = true; evaluate(state.frame); drawKeyDots(); refreshFollowList(); changed();
+  toast(`🏗️ ${label} built! Click any house, tree or lamp to move it. Ctrl+Z takes it away.`);
+}
+$('worldVillage').onclick = () => buildWorld(village, 'Block village');
+$('worldTown').onclick = () => buildWorld(town, 'Obby town');
+$('addLamp').onclick = () => addLight('lamp');
+$('addSpot').onclick = () => addLight('spot');
 $('viewFree').onclick = () => setView('free');
 $('viewShot').onclick = () => setView('shot');
 $('camHere').onclick = putCameraHere;
@@ -1688,7 +2029,8 @@ function serialize() {
   return {
     app: 'blocky-animator', version: 4,
     fps: state.fps, seconds: state.seconds, ease: state.ease, autoKey: state.autoKey, frame: state.frame,
-    sky: '#' + scene.background.getHexString(), ground: ground.visible, nextId,
+    ground: ground.visible, nextId,
+    world: { fog: world.fog, clouds: world.clouds.visible, shadows: sun.castShadow, skyChanges: $('dayAnim').checked },
     objects: objects.map((o) => ({ id: o.id, type: o.type, data: o.data })),
     pose: Object.fromEntries([...nodes].map(([id, o]) => [id, pack(o)])),
     keys: [...keys],
@@ -1708,7 +2050,12 @@ async function load(p) {
   if (p.sound) p.sounds = [{ data: p.sound.data, name: p.sound.name, start: p.sound.start }]; // version 2 projects
   for (const c of p.sounds || []) { try { await sound.add(c.data, c); } catch (e) { console.error('Could not load sound', e); } }
   for (const t of p.texts || []) texts.push({ ...t });
-  scene.background.set(p.sky || '#87ceeb'); $('skyColor').value = p.sky || '#87ceeb';
+  const w = p.world || {};
+  world.setFog(w.fog || 0); $('fogAmt').value = w.fog || 0;
+  world.clouds.visible = w.clouds !== false; $('showClouds').checked = world.clouds.visible;
+  if ($('showShadows').checked !== (w.shadows !== false)) { $('showShadows').checked = w.shadows !== false; $('showShadows').onchange({ target: $('showShadows') }); }
+  $('dayAnim').checked = !!w.skyChanges;
+  if (!(p.pose && p.pose.sky)) skyNode.position.x = 12; shownTime = null;
   ground.visible = p.ground !== false; $('showGround').checked = ground.visible;
   if (p.editCam) { editCam.position.fromArray(p.editCam.p); orbit.target.fromArray(p.editCam.t); orbit.update(); }
   $('fps').value = state.fps; $('seconds').value = state.seconds; $('ease').value = state.ease; $('autoKey').checked = state.autoKey;
@@ -1836,10 +2183,10 @@ function findObj(name) {
 }
 function describeScene() {
   return {
-    fps: state.fps, seconds: state.seconds, currentFrame: state.frame,
+    fps: state.fps, seconds: state.seconds, currentFrame: state.frame, timeOfDay: world.label(skyNode.position.x),
     camera: { at: shotCam.position.toArray().map((v) => +v.toFixed(2)), lookingToward: new THREE.Vector3(0, 0, -1).applyQuaternion(shotCam.quaternion).toArray().map((v) => +v.toFixed(2)) },
     things: objects.map((o) => ({
-      name: o.name, kind: o.type === 'pixel' ? 'minecraft character' : o.type === 'blocky' ? 'roblox character' : o.type === 'block' ? o.data.blockType + ' block' : o.kind === 'object' ? 'object' : (o.kind + ' character'),
+      name: o.name, kind: o.type === 'pixel' ? 'minecraft character' : o.type === 'blocky' ? 'roblox character' : o.type === 'block' ? o.data.blockType + ' block' : o.type === 'light' ? o.data.kind + ' light' : o.type === 'build' ? 'scenery (many blocks)' : o.kind === 'object' ? 'object' : (o.kind + ' character'),
       at: [+o.root.position.x.toFixed(2), +o.root.position.z.toFixed(2)], height: +o.root.position.y.toFixed(2),
       turn: Math.round(THREE.MathUtils.radToDeg(new THREE.Euler().setFromQuaternion(o.root.quaternion, 'YXZ').y)),
       joints: isCharacter(o) ? Object.keys(o.joints).filter((j) => j !== 'root') : undefined,
@@ -1902,7 +2249,17 @@ const aiApi = {
     ensureLength(frame); saveKey(frame, ['camera']);
   },
   length(s) { state.seconds = Math.max(1, Math.min(300, Math.round(s))); $('seconds').value = state.seconds; drawTicks(); },
-  sky(c) { scene.background.set(c); $('skyColor').value = '#' + scene.background.getHexString(); },
+  // the time of day: a number of hours (12 = midday, 0 = midnight) or 'sunrise' | 'day' | 'sunset' | 'night'
+  sky(t, frame) {
+    const want = typeof t === 'number' ? t : { sunrise: 6.4, morning: 9, day: 12, midday: 12, afternoon: 15.5, sunset: 17.6, evening: 19, night: 0, midnight: 0 }[String(t).toLowerCase()] ?? 12;
+    const h = want + 24 * Math.round((skyNode.position.x - want) / 24);
+    if (frame === undefined) { setSkyTime(h, { save: true }); return; }
+    $('dayAnim').checked = true; skyNode.position.x = h; saveKey(frame, ['sky']); shownTime = null; evaluate(state.frame);
+  },
+  world(name) { return buildWorld(String(name).toLowerCase().startsWith('t') ? town : village, String(name).toLowerCase().startsWith('t') ? 'Obby town' : 'Block village', true); },
+  light(kind, at, brightness, color) { return addLight(kind === 'spot' ? 'spot' : 'lamp').then((o) => { if (at) o.root.position.set(at[0], at[1] ?? 2.5, at[2] ?? 0); if (brightness != null) o.root.scale.setScalar(Math.max(0.005, brightness / 3)); if (color) { o.data.color = color; updateLightLook(o); } for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId))); for (const k of keys.values()) k[o.joints.root] = pack(o.root); tracksDirty = true; return o; }); },
+  glow(o, on = true, color, power) { o.data.glow = { on, color: color || '#ffd27a', power: power ?? 1.5, light: true }; applyGlow(o); changed(); },
+  texture(o, t, faces) { const f = (o.data.faces || [null, null, null, null, null, null]).slice(); for (const i of faces || [0, 1, 2, 3, 4, 5]) f[i] = t ? { t } : null; o.data.faces = f; applyLook(o); changed(); },
   async sfx(id, frame, volume) {
     const url = sfxDataURL(id); if (!url) throw new Error('unknown sound effect ' + id + '. Use: ' + SFX.map((x) => x.id).join(' '));
     const c = await sound.add(url, { name: SFX.find((x) => x.id === id).label, start: frame / state.fps, kind: 'sfx', volume: volume ?? 1 });
@@ -1956,6 +2313,7 @@ window.addEventListener('keydown', (e) => {
   if (ctrl) return; // leave other Ctrl shortcuts to the browser
   if (e.shiftKey && e.key === 'ArrowRight') { e.preventDefault(); jumpKey(1); return; }
   if (e.shiftKey && e.key === 'ArrowLeft') { e.preventDefault(); jumpKey(-1); return; }
+  if (e.key === 'Tab' && [document.body, canvas].includes(document.activeElement)) { e.preventDefault(); toggleBig(); return; }
   if (e.key === 'Home') { stop(); setFrame(0); return; }
   if (e.key === 'End') { stop(); setFrame(totalFrames() - 1); return; }
   if (k === 'f') { focusPicked(); return; }

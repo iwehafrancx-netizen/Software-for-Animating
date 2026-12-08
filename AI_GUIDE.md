@@ -53,7 +53,11 @@ Each button also has a tooltip (`title`) in plain words, and the ids below are s
 | `clipBox` | Shown when a sound is picked: `clipKind` (music, voice or effect), `clipVol` (volume), `clipPlay` (listen), `clipHere` (move to the red line), `clipRemove` |
 | `textInput`, `textStyles`, `textSecs`, `textAdd` | Words on the video, from the red line. The styles are Big title, Caption, Meme and Subscribe button. When words are picked, `textAdd` updates them, `textRemove` deletes them and `textNew` starts new words |
 | `pickCamera` | Pick the video camera (for camera moves) |
-| `skyColor`, `showGround` | Sky color and the grass floor |
+| `dayDial` / `dayKnob` / `dayLabel` | The day-and-night circle: drag the sun around (top = midday, bottom = midnight). Arrow keys work when it is focused. Quick buttons in `.day-quick` (sunrise, midday, sunset, night) |
+| `dayAnim` | On: each dial change is saved at the red line as a `sky` keyframe, so the sky changes during the video. Off: one sky for the whole video |
+| `fogAmt`, `showClouds`, `showShadows`, `showGround` | Fog amount (0–1), clouds, shadows, the grass floor |
+| `worldVillage`, `worldTown` | Build a ready-made world (asks first; characters stay, placed blocks are swapped; Ctrl+Z undoes it) |
+| `addLamp`, `addSpot` | Add a lamp light or a spotlight (invisible in the video, only the light shows) |
 
 ### Center: the 3D view
 
@@ -121,7 +125,10 @@ Sections appear only when they make sense.
 | `keySave` / `keyDelete` | Save or remove the picked thing's pose on this frame (if keyframes are picked, `keyDelete` removes those) |
 | `keySelBar` | Shown when keyframes are picked: `keySelInfo` (how many), `keySelCopy`, `keySelDelete`, `keySelNone` |
 | `autoKey` | Auto-save: moving something saves its pose by itself (on by default) |
-| `seconds` | How long the animation is |
+| `seconds` | How long the animation is (inside the ⚙️ `settingsPop`) |
+| `tlGrip`, `tlToggle` | Drag the grip (or click ▾) to make the timeline big, small (no sound/words rows) or hidden |
+| `btnBig` | Big view: hide the side panels (Tab key) |
+| `tabAdd`, `tabEdit` | Phones only: switch between the two panels; tapping the open tab folds the panel away |
 | `btnSettings` | `fps` (24/30/60) and `ease` (smooth or straight in-betweens) |
 | `track` | Click or drag to pick a moment (the **red line**). Dots are saved poses: yellow = the picked thing, small = from a ready-made move, pink diamonds = face changes. Blue marks are music beats (tall = every 4th). The B key jumps to the next beat. **Keyframes:** click a dot to pick it, Shift+click more dots to pick several, drag a picked dot to move them all, Delete removes them, Ctrl+C / Ctrl+V copies them to the red line, Esc unpicks. They act on the picked things' keys, or on everything when nothing is picked |
 | `ruler` | The time numbers at the top of `track`. Click or drag here to move the red line (never picks keyframes) |
@@ -167,7 +174,7 @@ The basics:
 ]
 ```
 
-All commands: `add`, `delete`, `clear`, `place`, `pose`, `move`, `path`, `face`, `talk`, `blink`, `camera`, `sfx`, `text`, `length`, `sky`.
+All commands: `add`, `delete`, `clear`, `place`, `pose`, `move`, `path`, `face`, `talk`, `blink`, `camera`, `sfx`, `text`, `length`, `sky` (time of day, optionally at a frame), `world` (village or town), `light`, `glow`, `texture`.
 
 Some limits apply:
 
@@ -219,7 +226,8 @@ How the video is made:
 ## 7. Project file format (version 4)
 
 ```text
-{ app:"blocky-animator", version:4, fps, seconds, ease, autoKey, frame, sky, ground, nextId,
+{ app:"blocky-animator", version:4, fps, seconds, ease, autoKey, frame, ground, nextId,
+  world: { fog, clouds, shadows, skyChanges },   // the time of day is pose.sky[0] (hours); sky keyframes are keys[…].sky
   objects:[{id, type:"pixel"|"blocky"|"block"|"model", data:{name, skin?, colors?, faceKeys:[[frame, face]], path?:[[x,y,z]], model?, format?}}],
   pose:{nodeId:[px,py,pz, qx,qy,qz,qw, sx,sy,sz]},
   keys:[[frame, {nodeId: [..10 numbers.., linearFlag?]}]],
@@ -256,3 +264,12 @@ The command language is meant for a future "ask the AI right here" box. A small 
 3. return the JSON array to `blocky.run()`
 
 The API key must stay on the server, never in the page.
+
+## Textures, glow, lights and builds (things' `data`)
+
+- `data.faces`: 6 entries for a block's faces in the order right, left, top, bottom, front, back. Each is `null` (normal look), `{ "t": "gold" }` (a built-in texture), `{ "c": "#ff0000" }` (a color) or `{ "img": "data:image/png;base64,…" }` (your picture). Uploaded models use entry 0 for the whole model.
+- `data.glow`: `{ on, color, power (0–5), light (true = a real light inside lights up things nearby) }`. Works on any thing.
+- Lights are things with `type: "light"`, `data.kind` `lamp` or `spot`, `data.color`, `data.range`. Their **brightness is their size** (scale × 3 = brightness 0–10), so it is saved on keyframes and can flicker or fade. Spotlights shine along their local −Y (aim with Turn).
+- Builds are things with `type: "build"`: many blocks that move as one (houses, trees…). `data.blocks` entries: `[x, y, z, texture]`, `[x, y, z, texture, sx, sy, sz]` or `["fill", x0, y0, z0, x1, y1, z1, texture, height]`; `data.lights`: `[[x, y, z, color, brightness, reach]]`. See `js/worlds.js`.
+- In the 3D view, clicking a face of a block that is already picked picks that face for texturing (Ctrl+click adds faces).
+
