@@ -9,6 +9,7 @@ import { FBXLoader } from '../lib/addons/loaders/FBXLoader.js';
 import { OBJLoader } from '../lib/addons/loaders/OBJLoader.js';
 import { tex, blockMaterials, TEXTURES, textureThumb, setTexturePack } from './textures.js';
 import { MOBS, buildMobRig, quadPose } from './mobs.js';
+import { ACCESSORIES, dressUp } from './accessories.js';
 import { applyLook, applyGlow, FACE_NAMES, faceThumb, shrinkPicture as shrinkTexPicture } from './look.js';
 import { createSky } from './world.js';
 import { village, town } from './worlds.js';
@@ -173,6 +174,7 @@ async function buildCharacter(obj) {
   const rig = obj.type === 'pixel' ? buildPixelGuy(obj) : buildBlockyGuy(obj);
   obj.root = rig.root;
   obj.kind = obj.type === 'pixel' ? 'minecraft' : 'roblox';
+  dressUp(obj); // hair, hats, glasses… (obj.data.wear)
   setupJoints(obj, rig.J);
   if (obj.type === 'pixel' && obj.data.skin) { await setPixelSkin(obj, obj.data.skin); repick(obj); }
   obj.data.faceKeys = (obj.data.faceKeys || []).map(([f, fc]) => [f, normalizeFace(fc)]);
@@ -1499,6 +1501,8 @@ function updateSelUI() {
   $('lookPixel').hidden = !(obj && obj.type === 'pixel');
   $('lookBlocky').hidden = !(obj && obj.type === 'blocky');
   $('lookOther').hidden = !obj || hasFace(obj);
+  $('lookWear').hidden = !(obj && hasFace(obj) && !many);
+  if (!$('lookWear').hidden) for (const b of $('wearButtons').children) b.classList.toggle('on', (obj.data.wear || []).includes(b.dataset.wear));
   if (obj && obj.type === 'blocky') $('partColor').value = obj.data.colors[colorKey(partName() === 'root' ? 'body' : partName())] || '#ffffff';
   $('btnDelete').hidden = cam; $('btnDuplicate').hidden = cam; $('btnResetPart').hidden = many;
   updateFaceUI();
@@ -1757,6 +1761,21 @@ async function addAndPlace(type, data, pos = null) {
   for (const k of keys.values()) for (const p of obj.parts) k[p.nodeId] = pack(nodes.get(p.nodeId));
   tracksDirty = true; changed();
   return obj;
+}
+// wearable things: one button each
+function setWear(o, list) {
+  o.data.wear = [...new Set(list)].filter((n) => ACCESSORIES[n]);
+  dressUp(o); repick(o); changed();
+}
+for (const [name, a] of Object.entries(ACCESSORIES)) {
+  const b = document.createElement('button'); b.textContent = a.label; b.dataset.wear = name; b.title = 'Put on or take off: ' + a.label.slice(3);
+  b.onclick = () => {
+    const o = selObj(); if (!o || !hasFace(o)) return;
+    pushUndo(); const w = o.data.wear || [];
+    setWear(o, w.includes(name) ? w.filter((n) => n !== name) : [...w, name]);
+    b.classList.toggle('on', o.data.wear.includes(name));
+  };
+  $('wearButtons').appendChild(b);
 }
 $('addPixel').onclick = () => addAndPlace('pixel', {});
 $('addBlocky').onclick = () => addAndPlace('blocky', {});
@@ -2299,11 +2318,12 @@ const aiApi = {
     const type = { minecraft: 'pixel', roblox: 'blocky', block: 'block', dog: 'mob', golem: 'mob', villager: 'mob' }[a.what];
     if (!type) throw new Error('"what" must be minecraft, roblox, block, dog, golem or villager');
     const at = a.at || [0, 0];
-    const data = type === 'block' ? { blockType: a.block || 'stone', name: a.name || (a.block || 'stone') + ' block' } : type === 'mob' ? { mob: a.what, name: a.name, skin: a.skin } : { name: a.name, skin: a.skin, colors: a.colors };
+    const data = type === 'block' ? { blockType: a.block || 'stone', name: a.name || (a.block || 'stone') + ' block' } : type === 'mob' ? { mob: a.what, name: a.name, skin: a.skin } : { name: a.name, skin: a.skin, colors: a.colors, wear: a.wear };
     const o = await addAndPlace(type, data, new THREE.Vector3(at[0], a.y || 0, at[1]));
     o.root.rotation.y = deg(a.turn || 0);
     saveKey(0, [o.joints.root]);
   },
+  wear(o, items) { if (!hasFace(o)) throw new Error(o.name + ' cannot wear things'); setWear(o, items || []); },
   remove(o) { removeObject(o); },
   async clear() { await load({ objects: [], texturePack }); }, // the project's texture pack stays
   place(o, frame, at, turn) {

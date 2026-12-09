@@ -13,6 +13,7 @@ ADD THINGS
 {"do":"add","what":"roblox","name":"Noob","at":[2,0]}
 {"do":"add","what":"dog","name":"Biscuit","at":[1,1]}           what: minecraft roblox block dog golem villager
 {"do":"add","what":"block","block":"stone","at":[3,-2]}      block: grass dirt stone planks log sand brick leaves
+{"do":"wear","who":"Noob","items":["baconHair","shades"]}   items (the full list it wears): baconHair hair guestCap hood hardHat crown shades cape goldChain toolBelt
 {"do":"delete","who":"Noob"}
 {"do":"clear"}                                                 remove everything and start empty
 
@@ -120,6 +121,7 @@ export async function runActions(actions, api) {
         case 'camera': api.camera(a); break;
         case 'length': api.length(a.seconds); break;
         case 'sky': api.sky(a.time ?? a.hours ?? 'day', a.frame); break;
+        case 'wear': api.wear(who, a.items || (a.item ? [a.item] : [])); break;
         case 'world': await api.world(a.name || 'village'); break;
         case 'light': await api.light(a.kind, a.at, a.brightness, a.color); break;
         case 'glow': api.glow(who, a.on !== false, a.color, a.power); break;
