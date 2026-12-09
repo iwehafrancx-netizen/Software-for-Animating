@@ -7,7 +7,8 @@ import { TransformControls } from '../lib/addons/controls/TransformControls.js';
 import { GLTFLoader } from '../lib/addons/loaders/GLTFLoader.js';
 import { FBXLoader } from '../lib/addons/loaders/FBXLoader.js';
 import { OBJLoader } from '../lib/addons/loaders/OBJLoader.js';
-import { tex, blockMaterials, TEXTURES, textureThumb } from './textures.js';
+import { tex, blockMaterials, TEXTURES, textureThumb, setTexturePack } from './textures.js';
+import { MOBS, buildMobRig, quadPose } from './mobs.js';
 import { applyLook, applyGlow, FACE_NAMES, faceThumb, shrinkPicture as shrinkTexPicture } from './look.js';
 import { createSky } from './world.js';
 import { village, town } from './worlds.js';
@@ -126,7 +127,7 @@ function markPick(root, objId, nodeId) {
   root.traverse((m) => { if (m.isMesh) { m.userData.pick = { objId, nodeId }; m.castShadow = true; m.receiveShadow = true; } });
 }
 const objectById = (id) => objects.find((o) => o.id === id);
-const isCharacter = (o) => !!o && (o.type === 'pixel' || o.type === 'blocky' || (o.type === 'model' && o.kind !== 'object'));
+const isCharacter = (o) => !!o && (o.type === 'pixel' || o.type === 'blocky' || o.type === 'mob' || (o.type === 'model' && o.kind !== 'object'));
 const hasFace = (o) => !!o && (o.type === 'pixel' || o.type === 'blocky');
 
 const JOINT_LABEL = {
@@ -176,6 +177,13 @@ async function buildCharacter(obj) {
   obj.data.faceKeys = (obj.data.faceKeys || []).map(([f, fc]) => [f, normalizeFace(fc)]);
 }
 
+// animals and mobs (dog, iron golem, villager): box models with joints, see js/mobs.js
+function buildMob(obj) {
+  const rig = buildMobRig(obj);
+  obj.root = rig.root; obj.kind = 'mob'; obj.quad = !!rig.J.legFL;
+  setupJoints(obj, rig.J);
+}
+
 function buildBlock(obj) {
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), blockMaterials(obj.data.blockType));
   mesh.position.y = 0.5;
@@ -187,7 +195,47 @@ function buildBlock(obj) {
   markPick(obj.root, obj.id, obj.id + '/root');
 }
 
+// ---- texture pack: the project's own block pictures (name → picture), saved inside the project ----
+let texturePack = {};   // name → data URL
+async function useTexturePack(p) {
+  texturePack = { ...(p || {}) };
+  const canv = {};
+  await Promise.all(Object.entries(texturePack).map(([name, url]) => new Promise((res) => {
+    const img = new Image();
+    img.onload = () => { const c = document.createElement('canvas'); c.width = img.width; c.height = img.width; c.getContext('2d').drawImage(img, 0, 0); canv[name] = c; res(); }; // tall strips (animated water…) use their first square
+    img.onerror = () => res(); img.src = url;
+  })));
+  setTexturePack(canv);
+}
+// rebuild every block and build so a new pack shows straight away
+async function applyTexturePack(p) {
+  await useTexturePack(p);
+  for (const o of objects.filter((o) => o.type === 'block' || o.type === 'build')) {
+    const pose = pack(o.root); scene.remove(o.root);
+    if (o.type === 'block') buildBlock(o); else buildBuild(o);
+    unpack(o.root, pose); if (o.data.faces || o.data.glow) applyLook(o); scene.add(o.root);
+  }
+  tracksDirty = true; evaluate(state.frame); changed();
+}
+
 // ---- builds: many blocks that are picked and moved as one thing (a house, a tree, a well…) ----
+// a texture name starting with "+" is a plant: two crossed see-through sheets (flowers, grass, torches)
+const crossGeo = (() => {
+  const a = new THREE.PlaneGeometry(1, 1), b = new THREE.PlaneGeometry(1, 1);
+  a.rotateY(Math.PI / 4); b.rotateY(-Math.PI / 4);
+  const g = new THREE.BufferGeometry();
+  for (const k of ['position', 'normal', 'uv']) { const A = a.attributes[k].array, B = b.attributes[k].array; const arr = new Float32Array(A.length + B.length); arr.set(A); arr.set(B, A.length); g.setAttribute(k, new THREE.BufferAttribute(arr, a.attributes[k].itemSize)); }
+  const ia = a.index.array, ib = b.index.array; g.setIndex([...ia, ...[...ib].map((i) => i + 4)]);
+  return g;
+})();
+const plantMats = new Map();
+function plantMaterial(t) {
+  if (!plantMats.has(t)) {
+    const m = blockMaterials(t)[0].clone(); m.side = THREE.DoubleSide; m.alphaTest = 0.4; m.userData.selfLit = m.userData.selfLit;
+    plantMats.set(t, m);
+  }
+  return plantMats.get(t);
+}
 const unitBox = new THREE.BoxGeometry(1, 1, 1);
 function buildBuild(obj) {
   obj.root = new THREE.Group(); obj.kind = 'object';
@@ -200,11 +248,13 @@ function buildBuild(obj) {
   }
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), sc = new THREE.Vector3();
   for (const [t, list] of byTex) {
-    const mats = blockMaterials(t), same = mats.every((m) => m === mats[0]);
-    const mesh = new THREE.InstancedMesh(unitBox, same ? mats[0] : mats, list.length); // one material = one draw, much faster
+    const plant = t[0] === '+';
+    const mats = plant ? [plantMaterial(t.slice(1))] : blockMaterials(t), same = mats.every((m) => m === mats[0]);
+    const mesh = new THREE.InstancedMesh(plant ? crossGeo : unitBox, same ? mats[0] : mats, list.length); // one material = one draw, much faster
+    if (plant) mesh.userData.plant = true;
     list.forEach(([x, y, z, sx, sy, sz], i) => mesh.setMatrixAt(i, m4.compose(v.set(x, y, z), q, sc.set(sx, sy, sz))));
     mesh.instanceMatrix.needsUpdate = true; mesh.computeBoundingSphere(); mesh.computeBoundingBox();
-    mesh.userData.flat = list.every(([, y, , , sy]) => y + sy / 2 < 0.25); // paths and floors: no shadow to cast
+    mesh.userData.flat = plant || list.every(([, y, , , sy]) => y + sy / 2 < 0.25); // paths, floors and plants: no shadow to cast
     obj.root.add(mesh);
   }
   for (const [x, y, z, color, power, reach] of obj.data.lights || []) {
@@ -304,6 +354,7 @@ async function addObject(type, data = {}, id = null, select = true) {
   if (type === 'blocky') { obj.name = data.name || 'Roblox guy ' + n; await buildCharacter(obj); }
   if (type === 'block') { obj.name = data.name || 'Block'; buildBlock(obj); }
   if (type === 'model') { obj.name = data.name || 'Model'; await buildModel(obj); }
+  if (type === 'mob') { obj.data.mob = obj.data.mob || 'dog'; obj.name = data.name || MOBS[obj.data.mob].label; buildMob(obj); }
   if (type === 'build') { obj.name = data.name || 'Build'; buildBuild(obj); }
   if (type === 'light') { obj.name = data.name || (obj.data.kind === 'spot' ? 'Spotlight' : 'Lamp light'); buildLight(obj); }
   obj.data.name = obj.name;
@@ -328,7 +379,8 @@ function removeObject(obj) {
 
 function spawnSpot() {
   const p = orbit.target.clone(); p.y = 0; p.x = Math.round(p.x); p.z = Math.round(p.z);
-  for (let i = 0; i < 40 && objects.some((o) => o.root.position.distanceTo(p) < 0.9); i++) p.x += 1;
+  const gap = (o) => (o.type === 'mob' && o.data.mob === 'golem') ? 2 : o.type === 'build' ? 0 : 1.2;
+  for (let i = 0; i < 40 && objects.some((o) => o.root.position.distanceTo(p) < gap(o)); i++) p.x += 1;
   return p;
 }
 
@@ -518,7 +570,7 @@ function applyPreset(obj, P, opts = {}) {
   const frames = []; for (let f = 0; f < total; f += 2) frames.push(f); frames.push(total);
   for (const f of frames) {
     const t = P.loop ? (f % nf) / nf : Math.min(1, f / nf);
-    const pose = P.fn(t);
+    const pose = P.fn(t); if (obj.quad) pose.j = quadPose(pose.j);
     for (const [name, id] of Object.entries(obj.joints)) if (name !== 'root') putKey(start + f, id, jointKey(obj, name, qFromDeg(pose.j[name] || [0, 0, 0])));
     const r = pose.r || {};
     const dist = forward && P.move ? P.move * (f / nf) * obj.k : 0;
@@ -564,7 +616,7 @@ function followPath(obj, moveId = 'walk', speedName = 'normal', start = state.fr
     const u = Math.min(1, f / total);
     const p = curve.getPointAt(u), tg = curve.getTangentAt(u);
     const yaw = new THREE.Quaternion().setFromAxisAngle(UP, Math.atan2(tg.x, tg.z));
-    const pose = P ? P.fn((f % nf) / nf) : { j: {}, r: {} };
+    const pose = P ? P.fn((f % nf) / nf) : { j: {}, r: {} }; if (obj.quad && P) pose.j = quadPose(pose.j);
     if (P) for (const [name, id] of Object.entries(obj.joints)) if (name !== 'root') putKey(start + f, id, jointKey(obj, name, qFromDeg(pose.j[name] || [0, 0, 0])));
     const r = pose.r || {};
     const pos = p.clone().add(new THREE.Vector3((r.x || 0) * obj.k, (r.y || 0) * obj.k, 0).applyQuaternion(yaw));
@@ -1384,14 +1436,17 @@ function updateSelUI() {
     $('selKind').textContent = list.map((o) => o.name).join(', ');
   } else {
     $('selName').textContent = cam ? '🎥 Video camera' : obj.name;
-    $('selKind').textContent = cam ? 'Move it, or use a camera move below' : (obj.scanLabel || { pixel: '🟩 Minecraft-style character', blocky: '🟨 Roblox-style character', block: '🧱 Block', light: obj.data.kind === 'spot' ? '🔦 Spotlight (invisible in the video)' : '💡 Lamp light (invisible in the video)', build: '🏠 Build (many blocks that move together)' }[obj.type] || '');
+    $('selKind').textContent = cam ? 'Move it, or use a camera move below' : (obj.scanLabel || { pixel: '🟩 Minecraft-style character', blocky: '🟨 Roblox-style character', block: '🧱 Block', mob: '🐾 ' + (MOBS[obj.data.mob]?.label || 'Animal'), light: obj.data.kind === 'spot' ? '🔦 Spotlight (invisible in the video)' : '💡 Lamp light (invisible in the video)', build: '🏠 Build (many blocks that move together)' }[obj.type] || '');
   }
   const oneChar = !many && isCharacter(obj);
   $('bodyMap').hidden = !oneChar;
   $('poseTools').hidden = !(oneChar || (many && chars.length));
   if (oneChar) for (const b of document.querySelectorAll('#bodyMap [data-j]')) {
-    b.classList.toggle('missing', !obj.joints[b.dataset.j]);
-    b.classList.toggle('on', obj.joints[b.dataset.j] === selected.nodeId);
+    const [j, label] = mapButton(obj, b.dataset.j);
+    if (!b.dataset.label) b.dataset.label = b.textContent;
+    b.textContent = label || b.dataset.label;
+    b.classList.toggle('missing', !obj.joints[j]);
+    b.classList.toggle('on', obj.joints[j] === selected.nodeId);
   }
   $('copyPose').hidden = many;
   const extra = obj && obj.parts.filter((p) => p.label.startsWith('🦴'));
@@ -1433,7 +1488,17 @@ function updateFaceUI() {
   if (f.eye) $('eyeColor').value = f.eye;
 }
 
-for (const b of document.querySelectorAll('#bodyMap [data-j]')) b.onclick = () => { const o = selObj(); if (o && o.joints[b.dataset.j]) selectNode(o.joints[b.dataset.j]); };
+// animals use the same body map: a dog's arm buttons pick its front legs, the elbow button its tail…
+const MOB_BUTTONS = {
+  quad: { armR: ['legFR', 'Front leg'], armL: ['legFL', 'Front leg'], legR: ['legBR', 'Back leg'], legL: ['legBL', 'Back leg'], forearmR: ['tail', 'Tail'] },
+  villager: { armR: ['arms', 'Arms'] },
+};
+function mapButton(o, j) {
+  if (o.type !== 'mob') return [j];
+  const m = MOB_BUTTONS[o.quad ? 'quad' : o.data.mob] || {};
+  return m[j] || [j];
+}
+for (const b of document.querySelectorAll('#bodyMap [data-j]')) b.onclick = () => { const o = selObj(); const j = o && mapButton(o, b.dataset.j)[0]; if (o && o.joints[j]) selectNode(o.joints[j]); };
 $('boneSelect').onchange = (e) => { if (e.target.value) selectNode(e.target.value); };
 $('modeMove').onclick = () => setMode('translate');
 $('modeTurn').onclick = () => setMode('rotate');
@@ -1668,6 +1733,7 @@ async function addAndPlace(type, data, pos = null) {
 }
 $('addPixel').onclick = () => addAndPlace('pixel', {});
 $('addBlocky').onclick = () => addAndPlace('blocky', {});
+for (const m of ['dog', 'golem', 'villager']) $('add' + m[0].toUpperCase() + m.slice(1)).onclick = () => addAndPlace('mob', { mob: m });
 $('addBlock').onclick = () => addAndPlace('block', { blockType: $('blockType').value, name: $('blockType').selectedOptions[0].text + ' block' });
 $('addUpload').onclick = () => $('fileUpload').click();
 $('fileUpload').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) handleFile(f); };
@@ -2035,6 +2101,7 @@ function serialize() {
     pose: Object.fromEntries([...nodes].map(([id, o]) => [id, pack(o)])),
     keys: [...keys],
     sounds: sound.toJSON(), texts,
+    texturePack: Object.keys(texturePack).length ? texturePack : undefined,
     editCam: { p: editCam.position.toArray(), t: (orbit.object === editCam ? orbit.target : freeTarget).toArray() },
   };
 }
@@ -2044,6 +2111,7 @@ async function load(p) {
   objects.length = 0; keys.clear(); forgetHistory(); selKeys.clear(); sound.clear(); texts.length = 0; selClip = null; selText = null;
   Object.assign(state, { fps: p.fps || 30, seconds: p.seconds || 5, ease: p.ease || 'smooth', autoKey: p.autoKey !== false });
   nextId = p.nextId || 1;
+  plantMats.clear(); await useTexturePack(p.texturePack);
   for (const o of p.objects || []) { try { await addObject(o.type, o.data, o.id, false); } catch (e) { console.error('Could not load', o.type, e); } }
   for (const [id, t] of Object.entries(p.pose || {})) { const n = nodes.get(id); if (n) unpack(n, t); }
   for (const [f, k] of p.keys || []) keys.set(f, k);
@@ -2200,10 +2268,10 @@ function describeScene() {
 const aiApi = {
   find: findObj,
   async add(a) {
-    const type = { minecraft: 'pixel', roblox: 'blocky', block: 'block' }[a.what];
-    if (!type) throw new Error('"what" must be minecraft, roblox or block');
+    const type = { minecraft: 'pixel', roblox: 'blocky', block: 'block', dog: 'mob', golem: 'mob', villager: 'mob' }[a.what];
+    if (!type) throw new Error('"what" must be minecraft, roblox, block, dog, golem or villager');
     const at = a.at || [0, 0];
-    const data = type === 'block' ? { blockType: a.block || 'stone', name: a.name || (a.block || 'stone') + ' block' } : { name: a.name };
+    const data = type === 'block' ? { blockType: a.block || 'stone', name: a.name || (a.block || 'stone') + ' block' } : type === 'mob' ? { mob: a.what, name: a.name, skin: a.skin } : { name: a.name, skin: a.skin, colors: a.colors };
     const o = await addAndPlace(type, data, new THREE.Vector3(at[0], a.y || 0, at[1]));
     o.root.rotation.y = deg(a.turn || 0);
     saveKey(0, [o.joints.root]);
@@ -2371,6 +2439,8 @@ window.blocky = {
   sound, texts, addText, exportVideo, nextBeat, SFX,
   // for long videos made in pieces: draws any frame at any size (see AI_GUIDE.md)
   frameDrawer: makeFrameDrawer, editorStuff,
+  // a texture pack: { textureName: 'data:image/png;…' } (also 'name.top' / 'name.side' / 'name.front' / 'name.bottom')
+  setTexturePack: (p) => { plantMats.clear(); return applyTexturePack(p); }, getTexturePack: () => texturePack,
   // where a thing is on the screen (for tools that click the page): blocky.where('Steve') → {x, y}
   where(name) {
     const o = findObj(name); if (!o) return null;

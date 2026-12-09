@@ -11,6 +11,7 @@ Distances are in blocks (1 block = 1 unit). The ground is at height 0. A charact
 ADD THINGS
 {"do":"add","what":"minecraft","name":"Steve","at":[0,0],"turn":0}
 {"do":"add","what":"roblox","name":"Noob","at":[2,0]}
+{"do":"add","what":"dog","name":"Biscuit","at":[1,1]}           what: minecraft roblox block dog golem villager
 {"do":"add","what":"block","block":"stone","at":[3,-2]}      block: grass dirt stone planks log sand brick leaves
 {"do":"delete","who":"Noob"}
 {"do":"clear"}                                                 remove everything and start empty

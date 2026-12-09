@@ -104,6 +104,35 @@ const DRAW = {
     for (let x = 1; x < s; x += 3) { const h = 6 + Math.floor(r() * 7); for (let y = s - h; y < s; y++) { g.fillStyle = y < s - h + 3 ? '#d9b84a' : shade('#5aa83a', (r() - 0.5) * 0.2); g.fillRect(x, y, 1, 1); } }
   },
 };
+// furniture and village blocks (drawn in code; a texture pack can replace any of them)
+const frame = (g, s, c) => { g.fillStyle = c; g.fillRect(0, 0, s, 1); g.fillRect(0, s - 1, s, 1); g.fillRect(0, 0, 1, s); g.fillRect(s - 1, 0, 1, s); };
+Object.assign(DRAW, {
+  gravel: (g, s) => { noisy('#8d8580', 0.18, 139)(g, s); },
+  stoneBricks: (g, s) => { noisy('#8a8a8a', 0.08, 149)(g, s); g.fillStyle = '#5e5e5e'; g.fillRect(0, 7, s, 1); g.fillRect(0, 15, s, 1); g.fillRect(7, 0, 1, 7); g.fillRect(3, 8, 1, 7); g.fillRect(11, 8, 1, 7); },
+  terracotta: noisy('#9a5c42', 0.06, 151),
+  hay: (g, s) => { noisy('#c9a72a', 0.1, 157)(g, s); g.fillStyle = '#8a5a1a'; g.fillRect(0, 2, s, 1); g.fillRect(0, s - 3, s, 1); },
+  hayTop: (g, s) => { noisy('#c9a72a', 0.12, 163)(g, s); g.strokeStyle = '#a8861e'; g.strokeRect(3.5, 3.5, 9, 9); },
+  craftingTop: (g, s) => { DRAW.planks(g, s); frame(g, s, '#5a3a1a'); g.fillStyle = '#5a3a1a'; g.fillRect(5, 1, 1, s - 2); g.fillRect(10, 1, 1, s - 2); g.fillRect(1, 5, s - 2, 1); g.fillRect(1, 10, s - 2, 1); },
+  craftingSide: (g, s) => { DRAW.planks(g, s); g.fillStyle = '#7a5530'; g.fillRect(0, 0, s, 3); g.fillStyle = '#9a9a9a'; g.fillRect(3, 6, 2, 6); g.fillStyle = '#6b4f2a'; g.fillRect(9, 6, 2, 8); g.fillStyle = '#9a9a9a'; g.fillRect(8, 5, 4, 2); },
+  furnaceFront: (g, s) => { DRAW.cobble(g, s); g.fillStyle = '#2a2a2a'; g.fillRect(4, 9, 8, 5); g.fillStyle = '#555'; g.fillRect(4, 4, 8, 2); },
+  furnaceSide: (g, s) => DRAW.cobble(g, s),
+  chest: (g, s) => { noisy('#a26c2c', 0.08, 167)(g, s); frame(g, s, '#5c3a14'); g.fillStyle = '#5c3a14'; g.fillRect(0, 5, s, 1); g.fillStyle = '#cfcfcf'; g.fillRect(7, 4, 2, 4); },
+  barrel: (g, s) => { DRAW.planks(g, s); g.fillStyle = '#4a4a4a'; g.fillRect(0, 2, s, 1); g.fillRect(0, s - 3, s, 1); },
+  barrelTop: (g, s) => { DRAW.planks(g, s); frame(g, s, '#4a4a4a'); g.fillStyle = '#3a2a1a'; g.fillRect(6, 6, 4, 4); },
+  doorTop: (g, s) => { g.fillStyle = '#9a6e3a'; g.fillRect(0, 0, s, s); frame(g, s, '#6b4a24'); g.clearRect(3, 3, 4, 5); g.clearRect(9, 3, 4, 5); },
+  doorBottom: (g, s) => { g.fillStyle = '#9a6e3a'; g.fillRect(0, 0, s, s); frame(g, s, '#6b4a24'); g.fillStyle = '#6b4a24'; g.fillRect(2, 7, 12, 1); g.fillStyle = '#333'; g.fillRect(12, 2, 2, 1); },
+  bedTop: (g, s) => { g.fillStyle = '#b02e26'; g.fillRect(0, 0, s, s); g.fillStyle = '#eeeeee'; g.fillRect(0, 0, s, 5); },
+  bedSide: (g, s) => { g.fillStyle = '#9a6e3a'; g.fillRect(0, 0, s, s); g.fillStyle = '#b02e26'; g.fillRect(0, 0, s, 6); },
+  tntSide: (g, s) => { g.fillStyle = '#d63b2a'; g.fillRect(0, 0, s, s); g.fillStyle = '#eeeeee'; g.fillRect(0, 5, s, 6); g.fillStyle = '#222'; g.font = 'bold 6px monospace'; g.fillText('TNT', 3, 10); },
+  tntTop: (g, s) => { g.fillStyle = '#d63b2a'; g.fillRect(0, 0, s, s); g.fillStyle = '#555'; g.fillRect(6, 6, 4, 4); },
+  torch: (g, s) => { g.clearRect(0, 0, s, s); g.fillStyle = '#6b4f2a'; g.fillRect(7, 6, 2, 10); g.fillStyle = '#ffd34a'; g.fillRect(7, 4, 2, 2); g.fillStyle = '#fff1a0'; g.fillRect(7, 5, 2, 1); },
+  glowstone: (g, s) => { noisy('#e8c46a', 0.2, 173)(g, s); },
+  tallGrass: (g, s) => { g.clearRect(0, 0, s, s); const r = rng(179); for (let x = 1; x < s; x += 2) { const h = 6 + Math.floor(r() * 9); for (let y = s - h; y < s; y++) { g.fillStyle = shade('#5aa83a', (r() - 0.5) * 0.25); g.fillRect(x, y, 1, 1); } } },
+  poppy: (g, s) => { g.clearRect(0, 0, s, s); g.fillStyle = '#3f8a2a'; g.fillRect(7, 8, 1, 8); g.fillRect(5, 12, 2, 1); g.fillStyle = '#d42a1f'; g.fillRect(5, 4, 5, 4); g.fillStyle = '#222'; g.fillRect(7, 5, 1, 2); },
+  dandelion: (g, s) => { g.clearRect(0, 0, s, s); g.fillStyle = '#3f8a2a'; g.fillRect(7, 9, 1, 7); g.fillStyle = '#f2d23a'; g.fillRect(6, 6, 3, 3); },
+  cornflower: (g, s) => { g.clearRect(0, 0, s, s); g.fillStyle = '#3f8a2a'; g.fillRect(7, 9, 1, 7); g.fillStyle = '#4a6ad6'; g.fillRect(5, 5, 5, 4); },
+  bell: (g, s) => { noisy('#e8b83a', 0.1, 181)(g, s); frame(g, s, '#a87a1a'); },
+});
 // colorful plastic with studs, like classic building-game bricks
 function plastic(base) {
   return (g, s) => {
@@ -120,7 +149,7 @@ Object.assign(DRAW, {
   plasticOrange: plastic('#f08c2f'), plasticPurple: plastic('#8a4fd6'),
 });
 // these blocks give off their own light
-export const SELF_LIT = new Set(['lava', 'neon', 'neonRed', 'lantern']);
+export const SELF_LIT = new Set(['lava', 'neon', 'neonRed', 'lantern', 'torch', 'glowstone']);
 
 // the textures you can put on the faces of things (in the order the picker shows them)
 export const TEXTURES = [
@@ -135,22 +164,52 @@ export const TEXTURES = [
   ['plasticWhite', 'White plastic'], ['plasticBlack', 'Black plastic'], ['plasticBrown', 'Brown plastic'],
   ['smooth', 'Smooth plastic'], ['concrete', 'Concrete'], ['metal', 'Metal'], ['neon', 'Neon'], ['neonRed', 'Red neon'],
   ['lantern', 'Lantern'], ['path', 'Dirt path'], ['farmland', 'Farmland'], ['crops', 'Crops'],
+  ['gravel', 'Gravel'], ['stoneBricks', 'Stone bricks'], ['terracotta', 'Terracotta'], ['hay', 'Hay'], ['craftingTop', 'Crafting table'],
+  ['furnaceFront', 'Furnace'], ['chest', 'Chest'], ['barrel', 'Barrel'], ['doorBottom', 'Door'], ['bedTop', 'Bed'], ['tntSide', 'TNT'],
+  ['torch', 'Torch'], ['glowstone', 'Glowstone'], ['tallGrass', 'Tall grass'], ['poppy', 'Poppy'], ['dandelion', 'Dandelion'], ['cornflower', 'Cornflower'], ['bell', 'Bell'],
 ].map(([id, label]) => ({ id, label }));
-export const SEE_THROUGH = new Set(['glass', 'water', 'ice', 'crops']);
+export const SEE_THROUGH = new Set(['glass', 'water', 'ice', 'crops', 'torch', 'tallGrass', 'poppy', 'dandelion', 'cornflower', 'doorTop']);
 export function textureThumb(id) { return tex(id).image.toDataURL(); }
 
 const cache = {};
-export function tex(name) { return cache[name] || (cache[name] = pixelTex(DRAW[name])); }
+// A texture pack: pictures (16×16 or bigger, as canvases) that replace or add block textures by name.
+// It belongs to a project, so any project can carry its own look without changing the app.
+let pack = {};
+export function setTexturePack(p) {
+  pack = p || {};
+  for (const k of Object.keys(cache)) delete cache[k];
+}
+export const hasTexture = (name) => !!(pack[name] || DRAW[name]);
+export function tex(name) {
+  if (cache[name]) return cache[name];
+  if (pack[name]) return (cache[name] = canvasTexture(pack[name]));
+  return (cache[name] = pixelTex(DRAW[name] || DRAW.stone));
+}
 
 export function blockMaterials(type) {
   const m = (t) => {
     const mat = new THREE.MeshStandardMaterial({ map: tex(t), roughness: 1, alphaTest: 0.1 });
-    if (SELF_LIT.has(t)) { mat.emissive.set('#ffffff'); mat.emissiveMap = mat.map; mat.emissiveIntensity = 0.9; mat.userData.selfLit = true; }
+    if (SELF_LIT.has(t) || SELF_LIT.has(t.split('.')[0])) { mat.emissive.set('#ffffff'); mat.emissiveMap = mat.map; mat.emissiveIntensity = 0.9; mat.userData.selfLit = true; }
     return mat;
   };
-  switch (type) {
-    case 'grass': { const s = m('grassSide'); return [s, s, m('grassTop'), m('dirt'), s, s]; }
-    case 'log': { const s = m('logSide'), t = m('logTop'); return [s, s, t, t, s, s]; }
-    default: { const one = m(DRAW[type] ? type : 'stone'); return [one, one, one, one, one, one]; }
+  // blocks with different sides: [right, left, top, bottom, front, back]
+  const SIDES = {
+    grass: ['grassSide', 'grassSide', 'grassTop', 'dirt', 'grassSide', 'grassSide'],
+    log: ['logSide', 'logSide', 'logTop', 'logTop', 'logSide', 'logSide'],
+    hayBale: ['hay', 'hay', 'hayTop', 'hayTop', 'hay', 'hay'],
+    craftingTable: ['craftingSide', 'craftingSide', 'craftingTop', 'planks', 'craftingSide', 'craftingSide'],
+    furnace: ['furnaceSide', 'furnaceSide', 'stone', 'stone', 'furnaceFront', 'furnaceSide'],
+    barrelBlock: ['barrel', 'barrel', 'barrelTop', 'barrelTop', 'barrel', 'barrel'],
+    tnt: ['tntSide', 'tntSide', 'tntTop', 'tntTop', 'tntSide', 'tntSide'],
+    bed: ['bedSide', 'bedSide', 'bedTop', 'planks', 'bedSide', 'bedSide'],
+  };
+  // a pack can also give a block its own sides: "name.top", "name.bottom", "name.side", "name.front"
+  const own = (f) => (pack[type + '.' + f] ? type + '.' + f : null);
+  if (own('top') || own('side') || own('front')) {
+    const side = own('side') || type, top = own('top') || side, bottom = own('bottom') || top, front = own('front') || side;
+    const ms = {}; const get = (t) => ms[t] || (ms[t] = m(t));
+    return [get(side), get(side), get(top), get(bottom), get(front), get(side)];
   }
+  if (SIDES[type]) { const ms = {}; return SIDES[type].map((t) => ms[t] || (ms[t] = m(t))); }
+  const one = m(hasTexture(type) ? type : 'stone'); return [one, one, one, one, one, one];
 }
