@@ -208,3 +208,13 @@ This time the crack opens much bigger, and something huge steps through toward t
     Noob (classic colors), Builderman (hard hat, orange vest, tool belt).
   - Next: breathing + clipping checker, voices, title card, then animate part by part.
 
+- 9 Dec 2026 (evening): voices, sound effects, music and the title card are made. Animation started.
+  - **Section 1A — village morning (68 s):** sunrise over the village; Steve wakes up (Biscuit barks), stretches, gets bread from the chest,
+    walks out the door; Biscuit jumps and steals the bread ("Hey! That's my breakfast!" / "Medium boy."); walk to the blacksmith;
+    Alex shoots three arrows into the targets from the roof, then jumps down; the stick seller ("A stick? For sixty four emeralds?");
+    crane shot up over the village. Clipping check: 0 problems.
+  - **Section 1B — Roblox town (52 s):** Bacon fails the obby twice ("Oof!", breaks into pieces, respawns, "Lag."); the Admin flies in;
+    "I want to take one!"; "/portal" in chat, ERROR, a crack in the air, a glitch portal; everyone jumps in, Noob last ("Waaaah!");
+    the portal snaps shut. Clipping check: 0 problems.
+  - Steve's front door opens outward: a 1-block door is exactly as wide as Steve, so an inward door always clipped his arms.
+  - Preview (title card + 1A + 1B, about 2 minutes) sent for a thumbs up. Next: Act 2 (the Roblox crew lands in the Minecraft village).
