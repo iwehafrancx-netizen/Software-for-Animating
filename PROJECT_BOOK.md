@@ -231,4 +231,4 @@ This time the crack opens much bigger, and something huge steps through toward t
     in Steve's living room), "PART 2 COMING SOON".
   - Lessons: a camera placed by "close shot in front of X" often ends up inside a house or behind another character; in a crowded village,
     set cameras by hand and check every shot with a snapshot. Hide/appear need a hold key first or a character slides across the map.
-  - Honest length: the finished Part 1 is about 8 minutes, not the 16–17 first planned. Each section was kept tight rather than padded.
+  - Honest length: the finished Part 1 is about 9 minutes, not the 16–17 first planned. Each section was kept tight rather than padded.
