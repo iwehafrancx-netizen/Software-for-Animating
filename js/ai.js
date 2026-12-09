@@ -12,6 +12,7 @@ ADD THINGS
 {"do":"add","what":"minecraft","name":"Steve","at":[0,0],"turn":0}
 {"do":"add","what":"roblox","name":"Noob","at":[2,0]}
 {"do":"add","what":"dog","name":"Biscuit","at":[1,1]}           what: minecraft roblox block dog golem villager
+{"do":"add","what":"build","name":"Arrow","blocks":[[0,0,0,"planks",0.06,0.06,0.6]],"at":[0,0]}   many blocks as one thing ([x,y,z,texture,sx,sy,sz])
 {"do":"add","what":"block","block":"stone","at":[3,-2]}      block: grass dirt stone planks log sand brick leaves
 {"do":"wear","who":"Noob","items":["baconHair","shades"]}   items (the full list it wears): baconHair hair guestCap hood hardHat crown shades cape goldChain toolBelt
 {"do":"hold","who":"Steve","frame":30,"item":"diamond_sword","hand":"R","grip":"forward"}   "item":"none" = empty hand

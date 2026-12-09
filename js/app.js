@@ -2442,7 +2442,11 @@ function makeFrameDrawer(W, H) {
       cam.position.copy(shotCam.position); cam.quaternion.copy(shotCam.quaternion);
       cam.aspect = W / H; cam.updateProjectionMatrix(); // tall/square videos show the middle of the camera view
       const undo = addBreath(f);
+      // never show editor helpers (move arrows, bulbs, selection boxes) in a video frame
+      const shown = [editorOnly, camGizmo, gizmoHelper, selBoxes, ...bulbs].map((x) => [x, x.visible]);
+      editorStuff(false); selBoxes.visible = false;
       r2.render(scene, cam);
+      for (const [x, v] of shown) x.visible = v;
       undo();
       ctx.drawImage(glc, 0, 0);
       if (texts.length) drawTexts(ctx, texts, f / state.fps, 0, 0, W, H);
@@ -2510,8 +2514,12 @@ function describeScene() {
 const aiApi = {
   find: findObj,
   async add(a) {
-    const type = { minecraft: 'pixel', roblox: 'blocky', block: 'block', dog: 'mob', golem: 'mob', villager: 'mob' }[a.what];
-    if (!type) throw new Error('"what" must be minecraft, roblox, block, dog, golem or villager');
+    const type = { minecraft: 'pixel', roblox: 'blocky', block: 'block', dog: 'mob', golem: 'mob', villager: 'mob', build: 'build' }[a.what];
+    if (!type) throw new Error('"what" must be minecraft, roblox, block, build, dog, golem or villager');
+    if (type === 'build') { // many blocks as one thing: "blocks" like the ready-made worlds use
+      const at = a.at || [0, 0], o = await addAndPlace('build', { name: a.name || 'Build', blocks: a.blocks || [], lights: a.lights }, new THREE.Vector3(at[0], a.y || 0, at[1]));
+      o.root.rotation.y = deg(a.turn || 0); saveKey(0, [o.joints.root]); return;
+    }
     const at = a.at || [0, 0];
     const data = type === 'block' ? { blockType: a.block || 'stone', name: a.name || (a.block || 'stone') + ' block' } : type === 'mob' ? { mob: a.what, name: a.name, skin: a.skin } : { name: a.name, skin: a.skin, colors: a.colors, wear: a.wear };
     const o = await addAndPlace(type, data, new THREE.Vector3(at[0], a.y || 0, at[1]));
