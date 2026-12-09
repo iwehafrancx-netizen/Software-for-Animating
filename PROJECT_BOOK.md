@@ -218,3 +218,17 @@ This time the crack opens much bigger, and something huge steps through toward t
     the portal snaps shut. Clipping check: 0 problems.
   - Steve's front door opens outward: a 1-block door is exactly as wide as Steve, so an inward door always clipped his arms.
   - Preview (title card + 1A + 1B, about 2 minutes) sent for a thumbs up. Next: Act 2 (the Roblox crew lands in the Minecraft village).
+
+- 9 Dec 2026 (night): the owner asked for the whole movie to be made in one go, sending each part as it finishes (no waiting for approval).
+  All sections are now written, checked for clipping (0 problems each) and rendered or rendering in 2K:
+  - **2A First contact (36 s), 2B The cookie (44 s), 2C The race (54 s), 2D Night (40 s).**
+  - **3A Getting ready (41 s):** montage (diamonds, TNT trap, cannons, laser sword shop, the Admin's console, Noob alone on the well).
+  - **3B The clash (34 s):** red sky, "Charge!", the arrow knocks the laser sword away, "Wall!"/"Nope." twice, tower cannons, Biscuit chases Guest.
+  - **3C /giant (39 s):** the Admin grows, throws the golem into the big tree, arrows bounce off, Steve's sword breaks, Noob pulls the plug.
+  - **4A The duel (34 s):** Ban Hammer vs a freshly crafted diamond sword, Biscuit bites, the pressure plate and the TNT launch.
+  - **4B Ending (52 s):** GG, the bell goes back, Builderman's portal home, Noob stays and gets a cookie, the golem's flower, Biscuit's new toy.
+  - Cold open (from 3C), credits (with the "Not an official Minecraft or Roblox video" line), after-credits (the Admin's portal lands him
+    in Steve's living room), "PART 2 COMING SOON".
+  - Lessons: a camera placed by "close shot in front of X" often ends up inside a house or behind another character; in a crowded village,
+    set cameras by hand and check every shot with a snapshot. Hide/appear need a hold key first or a character slides across the map.
+  - Honest length: the finished Part 1 is about 8 minutes, not the 16–17 first planned. Each section was kept tight rather than padded.
