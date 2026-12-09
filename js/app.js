@@ -284,6 +284,7 @@ function buildBuild(obj) {
     const mats = plant ? [plantMaterial(t.slice(1))] : blockMaterials(t), same = mats.every((m) => m === mats[0]);
     const mesh = new THREE.InstancedMesh(plant ? crossGeo : fitBox(...size), same ? mats[0] : mats, list.length); // one material = one draw, much faster
     if (plant) mesh.userData.plant = true;
+    if (/water|lava/i.test(t)) mesh.userData.liquid = true; // you can stand in these
     list.forEach(([x, y, z, sx, sy, sz, turn], i) => mesh.setMatrixAt(i, m4.compose(v.set(x, y, z), q.setFromAxisAngle(UP, (turn || 0) * Math.PI / 180), sc.set(sx, sy, sz))));
     mesh.instanceMatrix.needsUpdate = true; mesh.computeBoundingSphere(); mesh.computeBoundingBox();
     mesh.userData.flat = plant || list.every(([, y, , , sy]) => y + sy / 2 < 0.25); // paths, floors and plants: no shadow to cast
@@ -1122,6 +1123,119 @@ function drawOverlay() {
   }
 }
 
+// Breathing: while playing and in videos, characters breathe softly (chest, shoulders, head),
+// on top of their poses. It is never saved into poses. data.breathe = false turns it off for one character.
+const _bq = new THREE.Quaternion(), _bv = new THREE.Vector3();
+function addBreath(frame) {
+  const undo = [];
+  const turn = (id, axis, a) => { const n = id && nodes.get(id); if (!n || !a) return; undo.push([n, n.quaternion.clone(), n.position.clone()]); n.quaternion.multiply(_bq.setFromAxisAngle(_bv.set(...axis), a)); };
+  for (const o of objects) {
+    if (!isCharacter(o) || o.data.breathe === false || !o.joints) continue;
+    let h = 0; for (const c of o.id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+    const period = 3.2 + (h % 100) / 100, phase = (h % 997) / 997 * Math.PI * 2;  // everyone breathes at their own pace
+    const b = Math.sin(frame / state.fps * Math.PI * 2 / period + phase), up = (b + 1) / 2;
+    const J = o.joints;
+    if (o.type === 'mob') { turn(J.body, [1, 0, 0], 0.012 * b); turn(J.head, [1, 0, 0], -0.015 * b); continue; }
+    turn(J.body, [1, 0, 0], -0.012 * b);     // the chest rises
+    turn(J.head, [1, 0, 0], 0.014 * b);      // the head stays steady
+    turn(J.armL, [0, 0, 1], 0.03 * up);      // shoulders lift a little
+    turn(J.armR, [0, 0, 1], -0.03 * up);
+  }
+  return () => { for (const [n, q, p] of undo.reverse()) { n.quaternion.copy(q); n.position.copy(p); } };
+}
+
+// ===========================================================================
+// Clipping checker: finds frames where a character's body goes into a solid block or into another character.
+// blocky.checkClips(from, to, step) → [{ from, to, who, part, into }]
+// Water, lava, plants, carpets and floors don't count. A hit must be deeper than a few centimetres.
+// ===========================================================================
+const _m4 = new THREE.Matrix4(), _p3 = new THREE.Vector3(), _bx = new THREE.Box3();
+const solidCache = new Map();
+function solidBoxes() {
+  // every solid block as a box in the world, in a grid of 1-block cells so lookups are fast
+  const grid = new Map(), add = (b, label) => {
+    for (let x = Math.floor(b.min.x); x <= Math.floor(b.max.x); x++) for (let y = Math.floor(b.min.y); y <= Math.floor(b.max.y); y++) for (let z = Math.floor(b.min.z); z <= Math.floor(b.max.z); z++) {
+      const k = x + ',' + y + ',' + z; if (!grid.has(k)) grid.set(k, []); grid.get(k).push([b, label]);
+    }
+  };
+  for (const o of objects) {
+    if (o.type !== 'build' && o.type !== 'block') continue;
+    o.root.updateMatrixWorld(true);
+    const key = o.root.matrixWorld.elements.join(',');
+    let list = solidCache.get(o.id);
+    if (!list || list.key !== key) {
+      list = []; list.key = key;
+      for (const m of o.root.children) {
+        if (!m.isMesh || m.userData.plant) continue;
+        if (m.userData.liquid) continue;
+        const count = m.isInstancedMesh ? m.count : 1;
+        for (let i = 0; i < count; i++) {
+          if (m.isInstancedMesh) { m.getMatrixAt(i, _m4); _m4.premultiply(m.matrixWorld); } else _m4.copy(m.matrixWorld);
+          const b = new THREE.Box3(new THREE.Vector3(-0.5, -0.5, -0.5), new THREE.Vector3(0.5, 0.5, 0.5)).applyMatrix4(_m4);
+          if (b.max.y - b.min.y < 0.1 || b.max.y < 0.05) continue; // carpets, floors, paths
+          list.push(b);
+        }
+      }
+      solidCache.set(o.id, list);
+    }
+    for (const b of list) add(b, o.name);
+  }
+  return grid;
+}
+// sample points inside each body box (a little smaller than the box, so touching is fine)
+function bodyPoints(o) {
+  const out = [];
+  for (const [jn, id] of Object.entries(o.joints || {})) {
+    if (jn === 'root') continue;
+    const joint = nodes.get(id); if (!joint) continue;
+    for (const m of joint.children) {
+      if (!m.isMesh || m === o.facePic || m === o.shirtPic || m === joint.userData.outer || m.geometry.type === 'PlaneGeometry') continue; // the thin outer skin layer doesn't count
+      if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+      const bb = m.geometry.boundingBox; m.updateMatrixWorld(true);
+      const pts = [];
+      for (const fx of [-0.8, 0, 0.8]) for (const fy of [-0.85, 0, 0.85]) for (const fz of [-0.8, 0, 0.8]) {
+        _p3.set((bb.min.x + bb.max.x) / 2 + fx * (bb.max.x - bb.min.x) / 2, (bb.min.y + bb.max.y) / 2 + fy * (bb.max.y - bb.min.y) / 2, (bb.min.z + bb.max.z) / 2 + fz * (bb.max.z - bb.min.z) / 2);
+        pts.push(_p3.clone().applyMatrix4(m.matrixWorld));
+      }
+      out.push({ part: jn, mesh: m, pts, box: new THREE.Box3().setFromPoints(pts) });
+    }
+  }
+  return out;
+}
+function insideMesh(p, m, shrink = 0.85) {
+  const l = p.clone().applyMatrix4(_m4.copy(m.matrixWorld).invert()), bb = m.geometry.boundingBox;
+  const c = bb.getCenter(new THREE.Vector3()), h = bb.getSize(new THREE.Vector3()).multiplyScalar(shrink / 2);
+  return Math.abs(l.x - c.x) < h.x && Math.abs(l.y - c.y) < h.y && Math.abs(l.z - c.z) < h.z;
+}
+function checkClips(from = 0, to = totalFrames() - 1, step = 2) {
+  const hits = [], saved = state.frame, chars = objects.filter((o) => isCharacter(o) && o.joints);
+  for (let f = from; f <= to; f += step) {
+    evaluate(f); scene.updateMatrixWorld(true);
+    const grid = solidBoxes(), bodies = chars.map((o) => [o, bodyPoints(o)]);
+    for (const [o, parts] of bodies) for (const pt of parts) {
+      let into = null;
+      for (const p of pt.pts) {
+        const k = Math.floor(p.x) + ',' + Math.floor(p.y) + ',' + Math.floor(p.z);
+        for (const [b, label] of grid.get(k) || []) if (Math.min(p.x - b.min.x, b.max.x - p.x, p.y - b.min.y, b.max.y - p.y, p.z - b.min.z, b.max.z - p.z) > 0.03) { into = label; break; }
+        if (into) break;
+      }
+      if (!into) for (const [o2, parts2] of bodies) {
+        if (o2 === o || into) continue;
+        for (const q of parts2) if (q.box.intersectsBox(pt.box) && pt.pts.some((p) => insideMesh(p, q.mesh))) { into = o2.name + ' (' + q.part + ')'; break; }
+      }
+      if (into) hits.push({ frame: f, who: o.name, part: pt.part, into });
+    }
+  }
+  evaluate(saved);
+  // join hits on following frames into ranges
+  const ranges = [];
+  for (const h of hits) {
+    const r = ranges.find((r) => r.who === h.who && r.part === h.part && r.into === h.into && h.frame - r.to <= step);
+    if (r) r.to = h.frame; else ranges.push({ from: h.frame, to: h.frame, who: h.who, part: h.part, into: h.into });
+  }
+  return ranges;
+}
+
 let lastTime = performance.now(), playAcc = 0;
 function loop(now) {
   requestAnimationFrame(loop);
@@ -1135,7 +1249,7 @@ function loop(now) {
       setFrame(f);
     }
   }
-  if (!rendering) draw();
+  if (!rendering) { const undo = state.playing ? addBreath(state.frame) : null; draw(); if (undo) undo(); }
 }
 
 // ===========================================================================
@@ -1849,6 +1963,13 @@ for (const [id, hand] of [['holdR', 'R'], ['holdL', 'L']]) {
     toast(sel.value ? 'Holding it from frame ' + state.frame + ' on. Pick "nothing" on a later frame to put it away.' : 'Empty hand from frame ' + state.frame + '.');
   };
 }
+$('btnClips').onclick = async () => {
+  toast('🔍 Checking every frame…'); await new Promise((r) => setTimeout(r, 50));
+  const list = checkClips(0, totalFrames() - 1, 2);
+  if (!list.length) { tell('✅ No clipping found. Nothing goes into a wall or into someone else.'); return; }
+  const lines = list.slice(0, 12).map((r) => `• Frames ${r.from}–${r.to}: ${r.who}'s ${JOINT_LABEL[r.part] || r.part} goes into ${r.into}`);
+  tell('⚠️ Found ' + list.length + ' place(s) where things pass through each other:\n' + lines.join('\n') + (list.length > 12 ? '\n…and more.' : '') + '\nMove the red line to those frames to fix them.');
+};
 $('addPixel').onclick = () => addAndPlace('pixel', {});
 $('addBlocky').onclick = () => addAndPlace('blocky', {});
 for (const m of ['dog', 'golem', 'villager']) $('add' + m[0].toUpperCase() + m.slice(1)).onclick = () => addAndPlace('mob', { mob: m });
@@ -2320,7 +2441,9 @@ function makeFrameDrawer(W, H) {
       evaluate(f);
       cam.position.copy(shotCam.position); cam.quaternion.copy(shotCam.quaternion);
       cam.aspect = W / H; cam.updateProjectionMatrix(); // tall/square videos show the middle of the camera view
+      const undo = addBreath(f);
       r2.render(scene, cam);
+      undo();
       ctx.drawImage(glc, 0, 0);
       if (texts.length) drawTexts(ctx, texts, f / state.fps, 0, 0, W, H);
       return out;
@@ -2563,7 +2686,7 @@ window.blocky = {
   applyPreset, PRESETS, handleFile, setFace, followPath, cameraMove, autoTalk, autoBlink, play, stop,
   sound, texts, addText, exportVideo, nextBeat, SFX,
   // for long videos made in pieces: draws any frame at any size (see AI_GUIDE.md)
-  frameDrawer: makeFrameDrawer, editorStuff,
+  frameDrawer: makeFrameDrawer, editorStuff, checkClips,
   // a texture pack: { textureName: 'data:image/png;…' } (also 'name.top' / 'name.side' / 'name.front' / 'name.bottom')
   setTexturePack: (p) => { plantMats.clear(); return applyTexturePack(p); }, getTexturePack: () => texturePack,
   // where a thing is on the screen (for tools that click the page): blocky.where('Steve') → {x, y}

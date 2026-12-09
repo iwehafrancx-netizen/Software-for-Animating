@@ -206,6 +206,7 @@ Some limits apply:
 | `blocky.setView('free' \| 'shot')` | Switch views |
 | `blocky.serialize()` / `await blocky.load(data)` | Read or replace the whole project |
 | `await blocky.exportVideo(W, H)` | Export (normally done through the `btnRender` window) |
+| `blocky.checkClips(from, to, step)` | Finds frames where a character's body goes into a solid block or another character. Returns `[{from, to, who, part, into}]`. Run it before exporting |
 | `blocky.frameDrawer(W, H).draw(frame)` | Draws one finished video frame (3D + words) into a canvas. For very long videos you can draw parts in several tabs and join them. Call `blocky.editorStuff(false)` first to hide editor-only things |
 | `blocky.sound.clips`, `blocky.texts` | Sounds and words |
 
