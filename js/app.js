@@ -10,6 +10,7 @@ import { OBJLoader } from '../lib/addons/loaders/OBJLoader.js';
 import { tex, blockMaterials, TEXTURES, textureThumb, setTexturePack } from './textures.js';
 import { MOBS, buildMobRig, quadPose } from './mobs.js';
 import { ACCESSORIES, dressUp } from './accessories.js';
+import { makeItem, clearItemCache, ALL_ITEMS, BOX_ITEMS } from './items.js';
 import { applyLook, applyGlow, FACE_NAMES, faceThumb, shrinkPicture as shrinkTexPicture } from './look.js';
 import { createSky } from './world.js';
 import { village, town } from './worlds.js';
@@ -211,6 +212,8 @@ async function useTexturePack(p) {
   setTexturePack(canv);
   // the big grass ground uses the pack's grass too
   const g = tex('grassTop'); groundTex.image = g.image; groundTex.needsUpdate = true;
+  clearItemCache();
+  for (const o of objects) if (o._held) { for (const h of Object.values(o._held)) if (h) h.group.parent && h.group.parent.remove(h.group); o._held = {}; }
 }
 // rebuild every block and build so a new pack shows straight away
 async function applyTexturePack(p) {
@@ -477,6 +480,7 @@ function evaluate(frame) {
     const f = faceAt(obj, frame), s = JSON.stringify(f);
     if (obj._faceShown !== s) { obj._faceShown = s; applyFace(obj, f); }
   }
+  for (const obj of objects) if (obj.data.holdKeys && obj.data.holdKeys.length) showHeld(obj, frame);
   updateWorld(frame);
 }
 // sky, clouds and lights follow the animation
@@ -492,6 +496,58 @@ function setFrame(f) {
 }
 function ensureLength(endFrame) {
   if (endFrame > totalFrames() - 1) { state.seconds = Math.ceil((endFrame + 1) / state.fps); $('seconds').value = state.seconds; drawTicks(); }
+}
+
+// ===========================================================================
+// Held things: obj.data.holdKeys = [[frame, hand, item, grip]] — from that frame on, the hand holds the item (null = empty)
+//   hand: R, L or mouth · grip: forward (default), up, down
+// ===========================================================================
+const HAND_JOINT = { R: ['forearmR', 'armR', 'arms'], L: ['forearmL', 'armL', 'arms'], mouth: ['head'] };
+function heldAt(obj, hand, frame) {
+  let k = null;
+  for (const e of obj.data.holdKeys) if (e[1] === hand && e[0] <= frame && (!k || e[0] >= k[0])) k = e;
+  return k && k[2] ? k : null;
+}
+function showHeld(obj, frame) {
+  obj._held = obj._held || {};
+  for (const hand of ['R', 'L', 'mouth']) {
+    const k = heldAt(obj, hand, frame), want = k ? k[2] + '|' + (k[3] || 'forward') : null;
+    const cur = obj._held[hand];
+    if ((cur ? cur.key : null) === want) continue;
+    if (cur) cur.group.parent && cur.group.parent.remove(cur.group);
+    obj._held[hand] = null;
+    if (!k) continue;
+    const jn = HAND_JOINT[hand].find((j) => obj.joints[j]); if (!jn) continue;
+    const joint = nodes.get(obj.joints[jn]), item = makeItem(k[2]); if (!item) continue;
+    const mesh = joint.userData.mesh, bb = mesh ? new THREE.Box3().setFromBufferAttribute(mesh.geometry.attributes.position) : null;
+    const box = !!BOX_ITEMS[k[2]], grip = k[3] || 'forward';
+    if (hand === 'mouth') {
+      // across the mouth, at the front bottom of the head
+      // find the snout: the head's box that sticks out furthest at the front
+      let snout = null, front = -Infinity;
+      for (const c of joint.children) if (c.isMesh) { const b = new THREE.Box3().setFromBufferAttribute(c.geometry.attributes.position); const z = c.position.z + b.max.z * c.scale.z; if (z > front) { front = z; snout = [c, b]; } }
+      if (snout) { const [c, b] = snout; item.position.set(0, c.position.y + b.min.y * c.scale.y + 0.03, front - 0.1); }
+      // flat things lie across the mouth with their picture facing forward; long props sideways
+      if (box) item.rotation.set(0, 0, -Math.PI / 2); else item.rotation.set(Math.PI / 4, Math.PI / 2, 0, 'YXZ');
+      item.scale.setScalar(box ? 0.8 : 0.55);
+      if (box) item.children.forEach((m) => { m.position.y -= 0.6; }); else item.children[0].position.set(0, -0.5, -0.5); // held by the middle
+    } else {
+      // in the hand, at the end of the arm
+      if (bb) item.position.set(0, mesh.position.y + bb.min.y + 0.07, 0);
+      const ang = { forward: box ? Math.PI / 2 : Math.PI / 4, up: box ? 0 : -Math.PI / 4, down: box ? Math.PI : Math.PI * 3 / 4 }[grip] ?? Math.PI / 4;
+      item.rotation.set(ang, 0, 0);
+      item.scale.setScalar(box ? 1 : obj.type === 'blocky' ? 0.8 : 0.7);
+    }
+    item.traverse((m) => { if (m.isMesh) m.userData.pick = { objId: obj.id, nodeId: obj.joints[jn] }; });
+    joint.add(item);
+    obj._held[hand] = { key: want, group: item };
+  }
+}
+function setHold(o, frame, hand, item, grip) {
+  o.data.holdKeys = (o.data.holdKeys || []).filter((e) => !(e[0] === frame && e[1] === hand));
+  o.data.holdKeys.push(grip ? [frame, hand, item || null, grip] : [frame, hand, item || null]);
+  o.data.holdKeys.sort((a, b) => a[0] - b[0]);
+  showHeld(o, state.frame); changed();
 }
 
 // ===========================================================================
@@ -1502,6 +1558,14 @@ function updateSelUI() {
   $('lookBlocky').hidden = !(obj && obj.type === 'blocky');
   $('lookOther').hidden = !obj || hasFace(obj);
   $('lookWear').hidden = !(obj && hasFace(obj) && !many);
+  $('lookHold').hidden = !(obj && isCharacter(obj) && !many);
+  if (!$('lookHold').hidden) {
+    const mouth = obj.type === 'mob' && obj.quad;
+    $('holdL').parentElement.hidden = mouth;
+    $('holdR').previousSibling.textContent = mouth ? '🦴 Mouth holds (from this frame on) ' : '✋ Right hand holds (from this frame on) ';
+    const now = (h) => { const k = obj.data.holdKeys ? heldAt(obj, h, state.frame) : null; return k ? k[2] : ''; };
+    $('holdR').value = now(mouth ? 'mouth' : 'R'); $('holdL').value = now('L');
+  }
   if (!$('lookWear').hidden) for (const b of $('wearButtons').children) b.classList.toggle('on', (obj.data.wear || []).includes(b.dataset.wear));
   if (obj && obj.type === 'blocky') $('partColor').value = obj.data.colors[colorKey(partName() === 'root' ? 'body' : partName())] || '#ffffff';
   $('btnDelete').hidden = cam; $('btnDuplicate').hidden = cam; $('btnResetPart').hidden = many;
@@ -1776,6 +1840,14 @@ for (const [name, a] of Object.entries(ACCESSORIES)) {
     b.classList.toggle('on', o.data.wear.includes(name));
   };
   $('wearButtons').appendChild(b);
+}
+for (const [id, hand] of [['holdR', 'R'], ['holdL', 'L']]) {
+  const sel = $(id); sel.innerHTML = '<option value="">— nothing —</option>' + ALL_ITEMS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
+  sel.onchange = () => {
+    const o = selObj(); if (!o || !isCharacter(o)) return;
+    pushUndo(); setHold(o, state.frame, hand === 'R' && o.type === 'mob' && o.quad ? 'mouth' : hand, sel.value || null);
+    toast(sel.value ? 'Holding it from frame ' + state.frame + ' on. Pick "nothing" on a later frame to put it away.' : 'Empty hand from frame ' + state.frame + '.');
+  };
 }
 $('addPixel').onclick = () => addAndPlace('pixel', {});
 $('addBlocky').onclick = () => addAndPlace('blocky', {});
@@ -2323,6 +2395,7 @@ const aiApi = {
     o.root.rotation.y = deg(a.turn || 0);
     saveKey(0, [o.joints.root]);
   },
+  hold(o, frame, hand, item, grip) { if (!isCharacter(o)) throw new Error(o.name + ' has no hands'); ensureLength(frame); setHold(o, frame, hand || 'R', item === 'none' ? null : item, grip); },
   wear(o, items) { if (!hasFace(o)) throw new Error(o.name + ' cannot wear things'); setWear(o, items || []); },
   remove(o) { removeObject(o); },
   async clear() { await load({ objects: [], texturePack }); }, // the project's texture pack stays

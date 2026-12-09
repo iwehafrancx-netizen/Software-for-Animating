@@ -181,6 +181,7 @@ export function setTexturePack(p) {
   pack = p || {};
   for (const k of Object.keys(cache)) delete cache[k];
 }
+export const packPicture = (name) => pack[name] || null; // a picture the texture pack gives (a canvas)
 export const hasTexture = (name) => !!(pack[name] || DRAW[name] || ALIAS[name]);
 // names a texture pack may use that the app draws with a look-alike of its own
 const ALIAS = {
