@@ -57,7 +57,9 @@ How it's done:
 - Downloaded Minecraft/Roblox files are used in the **movie project only**. They are **not** added to the app's code in this repo, so the app stays safe to share.
 - Where to get them in this cloud session:
   - **Works:** the npm package registry (`minecraft-assets` package: Steve, Alex, blocks, villager, iron golem, wolf textures, version 1.21.11), and **GitHub release downloads** (Piper voices).
-  - **Blocked:** minecraft.wiki, the Roblox fandom wiki, Wikimedia, Hugging Face, OpenGameArt, Freesound. The owner declined widening the network (9 Dec 2026), so don't ask again. Roblox faces and logos are drawn in the app to match the real ones.
+  - **Network update (9 Dec 2026):** the owner later asked for the network card again and approved it (cloud environment "Software-for-Animating").
+    It allows minecraft.wiki (the real Minecraft logo came from there), Wikimedia and Hugging Face.
+    The Roblox fandom wiki still refuses automated downloads, so Roblox faces and the Roblox logo are drawn to match the real ones.
 
 ---
 
@@ -193,3 +195,16 @@ This time the crack opens much bigger, and something huge steps through toward t
 
 - 9 Dec 2026: Script approved (with changes: no Creeper, dog Biscuit, flash-forward + logo title card, Part 2 setup).
   Assets started. This book created.
+- 9 Dec 2026 (later): app upgrades done and pushed:
+  - Animals: dog (Biscuit), iron golem, villager. They walk on the right legs; Add buttons and body map work for them.
+  - Texture packs: the movie uses the real Minecraft block, item and mob textures (kept in the movie project, not in the app code).
+  - **Big village** world: houses you can walk into (bed, chest with opening lid, furnace, crafting table, bookshelves, carpet, torches),
+    doors that open, blacksmith with lava and a flat roof (Alex's spot), library, farm with a water channel, well, bell (can be carried),
+    lamp posts, a huge oak for the race finish, flowers, a forest all around, fog on the horizon.
+  - Things to wear: bacon hair, Guest hood/cap, hard hat, crown, shades, cape, gold chain, tool belt.
+  - Things to hold: real Minecraft swords, bow, pickaxe, bread, cookie, carrot, potato, emerald…, plus the Ban Hammer, laser sword, plug, cookie wrapper.
+    A dog holds things in its mouth.
+  - Roblox cast looks: Admin (crown, shades, cape, gold chain, purple suit), Bacon Hair (green shirt, jeans), Guest (black hood),
+    Noob (classic colors), Builderman (hard hat, orange vest, tool belt).
+  - Next: breathing + clipping checker, voices, title card, then animate part by part.
+
