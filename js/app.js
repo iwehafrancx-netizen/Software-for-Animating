@@ -2132,7 +2132,7 @@ function makeFrameDrawer(W, H) {
     draw(f) {
       evaluate(f);
       cam.position.copy(shotCam.position); cam.quaternion.copy(shotCam.quaternion);
-      cam.aspect = W / H; // tall/square videos show the middle of the camera view cam.updateProjectionMatrix();
+      cam.aspect = W / H; cam.updateProjectionMatrix(); // tall/square videos show the middle of the camera view
       r2.render(scene, cam);
       ctx.drawImage(glc, 0, 0);
       if (texts.length) drawTexts(ctx, texts, f / state.fps, 0, 0, W, H);
@@ -2369,6 +2369,8 @@ window.blocky = {
   state, keys, objects, nodes, setFrame, saveKey, selectNode, selectMany, setView, serialize, load,
   applyPreset, PRESETS, handleFile, setFace, followPath, cameraMove, autoTalk, autoBlink, play, stop,
   sound, texts, addText, exportVideo, nextBeat, SFX,
+  // for long videos made in pieces: draws any frame at any size (see AI_GUIDE.md)
+  frameDrawer: makeFrameDrawer, editorStuff,
   // where a thing is on the screen (for tools that click the page): blocky.where('Steve') → {x, y}
   where(name) {
     const o = findObj(name); if (!o) return null;
