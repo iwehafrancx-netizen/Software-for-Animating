@@ -9,8 +9,10 @@ export function shade(hex, amt) {
 
 export function canvasTexture(canvas) {
   const t = new THREE.CanvasTexture(canvas);
-  t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter;
-  t.generateMipmaps = false;
+  // sharp pixels up close; smaller copies (mipmaps) far away so distant blocks don't sparkle in videos
+  t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestMipmapLinearFilter;
+  t.generateMipmaps = true; t.anisotropy = 8;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; // big stretched blocks repeat the picture
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
@@ -179,10 +181,19 @@ export function setTexturePack(p) {
   pack = p || {};
   for (const k of Object.keys(cache)) delete cache[k];
 }
-export const hasTexture = (name) => !!(pack[name] || DRAW[name]);
+export const hasTexture = (name) => !!(pack[name] || DRAW[name] || ALIAS[name]);
+// names a texture pack may use that the app draws with a look-alike of its own
+const ALIAS = {
+  sprucePlanks: 'planks', spruceLog: 'logSide', strippedLog: 'logSide', smoothStone: 'stone', stoneSlab: 'stone', composter: 'planks',
+  whiteTerracotta: 'terracotta', yellowWool: 'woolYellow', redWool: 'woolRed', oxeye: 'dandelion', azure: 'cornflower', chestLid: 'chest',
+  wheat: 'crops', carrots: 'crops', potatoes: 'crops', beetroots: 'crops', fence: 'planks', target: 'hay', bellBlock: 'bell',
+  pumpkinSide: 'terracotta', spruceTrapdoor: 'planks', glassPane: 'glass', anvil: 'iron', lectern: 'planks', smithing: 'iron',
+  fletching: 'planks', cartography: 'planks', loom: 'planks', blastFurnace: 'furnaceFront', whiteBed: 'woolWhite', melon: 'woolGreen', pumpkin: 'terracotta',
+};
 export function tex(name) {
   if (cache[name]) return cache[name];
   if (pack[name]) return (cache[name] = canvasTexture(pack[name]));
+  if (!DRAW[name] && ALIAS[name]) return (cache[name] = tex(ALIAS[name]));
   return (cache[name] = pixelTex(DRAW[name] || DRAW.stone));
 }
 

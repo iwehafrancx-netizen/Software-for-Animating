@@ -12,6 +12,7 @@ import { MOBS, buildMobRig, quadPose } from './mobs.js';
 import { applyLook, applyGlow, FACE_NAMES, faceThumb, shrinkPicture as shrinkTexPicture } from './look.js';
 import { createSky } from './world.js';
 import { village, town } from './worlds.js';
+import { bigVillage } from './bigvillage.js';
 import { buildPixelGuy, buildBlockyGuy, setPixelSkin, setBlockyColor, setShirtPicture, applyFace, composeSkin, colorKey } from './characters.js';
 import { EXPRESSIONS, EYES, BROWS, MOUTHS, DEFAULT_FACE, normalizeFace, expressionFace, matchExpression } from './faces.js';
 import { PRESETS } from './presets.js';
@@ -82,8 +83,8 @@ const pathGroup = new THREE.Group(); editorOnly.add(pathGroup);
 const selBoxes = new THREE.Group(); editorOnly.add(selBoxes);
 
 const groundTex = tex('grassTop').clone();
-groundTex.wrapS = groundTex.wrapT = THREE.RepeatWrapping; groundTex.repeat.set(160, 160); groundTex.needsUpdate = true;
-const ground = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1 }));
+groundTex.wrapS = groundTex.wrapT = THREE.RepeatWrapping; groundTex.repeat.set(1000, 1000); groundTex.needsUpdate = true;
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(1000, 1000), new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1 }));
 ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
 scene.add(ground);
 
@@ -206,6 +207,8 @@ async function useTexturePack(p) {
     img.onerror = () => res(); img.src = url;
   })));
   setTexturePack(canv);
+  // the big grass ground uses the pack's grass too
+  const g = tex('grassTop'); groundTex.image = g.image; groundTex.needsUpdate = true;
 }
 // rebuild every block and build so a new pack shows straight away
 async function applyTexturePack(p) {
@@ -237,9 +240,33 @@ function plantMaterial(t) {
   return plantMats.get(t);
 }
 const unitBox = new THREE.BoxGeometry(1, 1, 1);
+// a stretched block (slab, fence post, glass pane…) shows its picture at true size instead of squashed,
+// like the blocky game does: a half-high slab shows the bottom half of the picture
+const fitBoxes = new Map();
+function fitBox(sx, sy, sz) {
+  if (sx === 1 && sy === 1 && sz === 1) return unitBox;
+  const k = sx + ',' + sy + ',' + sz;
+  if (!fitBoxes.has(k)) {
+    const g = new THREE.BoxGeometry(1, 1, 1), uv = g.attributes.uv;
+    const span = [[sz, sy], [sz, sy], [sx, sz], [sx, sz], [sx, sy], [sx, sy]]; // faces: +x -x +y -y +z -z → (u, v) sizes
+    for (let f = 0; f < 6; f++) for (let i = 0; i < 4; i++) {
+      const n = f * 4 + i, [su, sv] = span[f];
+      // keep the picture centred across (u) and sitting on the bottom (v), as slabs and posts do
+      uv.setXY(n, 0.5 + (uv.getX(n) - 0.5) * su, uv.getY(n) * sv);
+    }
+    fitBoxes.set(k, g);
+  }
+  return fitBoxes.get(k);
+}
 function buildBuild(obj) {
   obj.root = new THREE.Group(); obj.kind = 'object';
-  const byTex = new Map(); const add = (x, y, z, t, sx = 1, sy = 1, sz = 1) => { if (!byTex.has(t)) byTex.set(t, []); byTex.get(t).push([x, y + sy / 2, z, sx, sy, sz]); };
+  // grouped by texture and size: each group is drawn in one go
+  // an entry can end with a turn in degrees (a furnace facing the room, a bed along a wall…)
+  const byTex = new Map(); const add = (x, y, z, t, sx = 1, sy = 1, sz = 1, turn = 0) => {
+    const plant = t[0] === '+', k = plant ? t : t + '|' + sx + ',' + sy + ',' + sz;
+    if (!byTex.has(k)) byTex.set(k, { t, size: plant ? null : [sx, sy, sz], list: [] });
+    byTex.get(k).list.push([x, y + sy / 2, z, sx, sy, sz, turn]);
+  };
   for (const e of obj.data.blocks || []) {
     if (e[0] === 'fill') {
       const [, x0, y0, z0, x1, y1, z1, t, h] = e;
@@ -247,12 +274,12 @@ function buildBuild(obj) {
     } else add(...e);
   }
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), sc = new THREE.Vector3();
-  for (const [t, list] of byTex) {
+  for (const { t, size, list } of byTex.values()) {
     const plant = t[0] === '+';
     const mats = plant ? [plantMaterial(t.slice(1))] : blockMaterials(t), same = mats.every((m) => m === mats[0]);
-    const mesh = new THREE.InstancedMesh(plant ? crossGeo : unitBox, same ? mats[0] : mats, list.length); // one material = one draw, much faster
+    const mesh = new THREE.InstancedMesh(plant ? crossGeo : fitBox(...size), same ? mats[0] : mats, list.length); // one material = one draw, much faster
     if (plant) mesh.userData.plant = true;
-    list.forEach(([x, y, z, sx, sy, sz], i) => mesh.setMatrixAt(i, m4.compose(v.set(x, y, z), q, sc.set(sx, sy, sz))));
+    list.forEach(([x, y, z, sx, sy, sz, turn], i) => mesh.setMatrixAt(i, m4.compose(v.set(x, y, z), q.setFromAxisAngle(UP, (turn || 0) * Math.PI / 180), sc.set(sx, sy, sz))));
     mesh.instanceMatrix.needsUpdate = true; mesh.computeBoundingSphere(); mesh.computeBoundingBox();
     mesh.userData.flat = plant || list.every(([, y, , , sy]) => y + sy / 2 < 0.25); // paths, floors and plants: no shadow to cast
     obj.root.add(mesh);
@@ -2080,6 +2107,7 @@ async function buildWorld(make, label, noQuestion = false) {
 }
 $('worldVillage').onclick = () => buildWorld(village, 'Block village');
 $('worldTown').onclick = () => buildWorld(town, 'Obby town');
+$('worldBig').onclick = () => buildWorld(bigVillage, 'Big village');
 $('addLamp').onclick = () => addLight('lamp');
 $('addSpot').onclick = () => addLight('spot');
 $('viewFree').onclick = () => setView('free');
@@ -2277,7 +2305,7 @@ const aiApi = {
     saveKey(0, [o.joints.root]);
   },
   remove(o) { removeObject(o); },
-  async clear() { await load({ objects: [] }); },
+  async clear() { await load({ objects: [], texturePack }); }, // the project's texture pack stays
   place(o, frame, at, turn) {
     evaluate(frame);
     if (at) o.root.position.set(at[0], at.length > 2 ? at[1] : o.root.position.y, at.length > 2 ? at[2] : at[1]);
@@ -2324,7 +2352,11 @@ const aiApi = {
     if (frame === undefined) { setSkyTime(h, { save: true }); return; }
     $('dayAnim').checked = true; skyNode.position.x = h; saveKey(frame, ['sky']); shownTime = null; evaluate(state.frame);
   },
-  world(name) { return buildWorld(String(name).toLowerCase().startsWith('t') ? town : village, String(name).toLowerCase().startsWith('t') ? 'Obby town' : 'Block village', true); },
+  world(name) {
+    const n = String(name).toLowerCase();
+    const [make, label] = n.startsWith('t') ? [town, 'Obby town'] : n.startsWith('b') ? [bigVillage, 'Big village'] : [village, 'Block village'];
+    return buildWorld(make, label, true);
+  },
   light(kind, at, brightness, color) { return addLight(kind === 'spot' ? 'spot' : 'lamp').then((o) => { if (at) o.root.position.set(at[0], at[1] ?? 2.5, at[2] ?? 0); if (brightness != null) o.root.scale.setScalar(Math.max(0.005, brightness / 3)); if (color) { o.data.color = color; updateLightLook(o); } for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId))); for (const k of keys.values()) k[o.joints.root] = pack(o.root); tracksDirty = true; return o; }); },
   glow(o, on = true, color, power) { o.data.glow = { on, color: color || '#ffd27a', power: power ?? 1.5, light: true }; applyGlow(o); changed(); },
   texture(o, t, faces) { const f = (o.data.faces || [null, null, null, null, null, null]).slice(); for (const i of faces || [0, 1, 2, 3, 4, 5]) f[i] = t ? { t } : null; o.data.faces = f; applyLook(o); changed(); },

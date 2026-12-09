@@ -60,7 +60,7 @@ SCENE
 {"do":"length","seconds":10}
 {"do":"sky","time":"sunset"}                 time of day: sunrise morning day afternoon sunset night (or hours, 0–24)
 {"do":"sky","time":"night","frame":150}     with a frame: the sky changes during the video (add one at frame 0 too)
-{"do":"world","name":"village"}             builds a whole ready-made place: village (blocky houses, trees, farm) or town (bright plastic town with an obby)
+{"do":"world","name":"village"}             builds a whole ready-made place: village (blocky houses, trees, farm), big (a big village with houses you can walk into, doors, chests, blacksmith, library, farm, well, bell) or town (bright plastic town with an obby)
 
 LIGHTS AND LOOKS
 {"do":"light","kind":"lamp","at":[2,3,0],"brightness":4,"color":"#ffcc88"}   kind: lamp or spot (spot shines down). Invisible in the video, only the light shows
