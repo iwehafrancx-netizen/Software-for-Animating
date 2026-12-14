@@ -55,7 +55,7 @@ export function createSky(scene, { sun, hemi, renderer }) {
   });
   const dome = new THREE.Mesh(new THREE.SphereGeometry(400, 32, 16), mat);
   dome.frustumCulled = false; dome.renderOrder = -10;
-  dome.onBeforeRender = (r, s, cam) => { dome.position.copy(cam.position); dome.updateMatrixWorld(); };
+  dome.onBeforeRender = (r, s, cam) => { dome.position.copy(cam.position); dome.scale.setScalar(Math.max(1, cam.far * 0.8 / 400)); dome.updateMatrixWorld(); }; // always just inside the far edge, however far you zoom out
   scene.add(dome);
 
   // blocky clouds, high up, that drift slowly while the animation plays

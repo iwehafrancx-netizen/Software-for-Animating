@@ -36,6 +36,9 @@ Each button also has a tooltip (`title`) in plain words, and the ids below are s
 | `btnOpen` | 📂 Open | Open a saved project file |
 | `btnNew` | 🆕 New | Start over (asks first) |
 | `btnHelp` | ❓ Help | Show the how-to window |
+| `btnStart` | ⊞ Start | Open the start screen (`startModal`): new empty / with characters / village / town, sculpt, continue, open file, import, online projects. It also shows when the app opens unless "Show this when the app opens" (`stShow`) is off |
+| `wsAnimate`, `wsSculpt` | Animate / Sculpt | Switch between the animator and the sculpt workspace |
+| `btnCloud` | ☁️ Sign in | Online projects window (`cloudModal`): sign in, create account, save online, open, delete. Needs `config.js` filled in (DEPLOY.md) |
 | `btnAI` | 🤖 AI helper | Open the AI helper window (section 4) |
 | `btnRender` | 🎬 Export video | Open the export window (section 6) |
 
@@ -257,6 +260,10 @@ A face is `{eyes, brows, mouth, look, eye, blush, tears, sweat, pic}`. The allow
 | `js/exporter.js` | MP4 export (WebCodecs + mp4-muxer) and the fallback recorder |
 | `js/skineditor.js` | Skin editor |
 | `js/textures.js` | Block textures |
+| `js/sculpt.js` | Sculpt workspace: pieces (sphere, box…), brushes, mirror, undo, OBJ export, kept in IndexedDB |
+| `js/cloud.js` | Online saving with Supabase over plain fetch: accounts, project list, save/open/delete |
+| `config.js` | Supabase address and public anon key (empty = online saving off) |
+| `supabase/schema.sql` | Table, storage bucket and access rules for Supabase |
 
 ## 9. Ideas for a built-in AI later
 
@@ -292,3 +299,15 @@ The API key must stay on the server, never in the page.
   - `jtNewRole` + `jtAdd` add a joint. `jtDone` stops waiting for clicks. `jtAuto` forgets the hand-set joints and scans again.
   - Saved in the model's `data.rig`: `{ family, face, joints: { name: { at:[x,y,z], parent, pieces:["mesh:piece"], bone } } }`, used again every time the project opens.
 - `blocky.toScreen([x,y,z])` gives where a 3D point is on the screen (for tools that click the page).
+
+## Camera: unlimited zoom and Home view
+
+The free view has no zoom limit (in or out). Zooming in very close moves through the point you aim at. If the view gets far from everything, a "Lost? Back to your scene" pill (`lostPill`) appears. `viewHome` (⌂ Home view) or the **H** key frames everything in the scene again.
+
+## Sculpt workspace
+
+Open with `wsSculpt` or Start → Sculpt. A sculpt is made of separate pieces (sphere, box, cylinder, capsule, ring, flat sheet). Brushes: Draw (D), Clay (C), Smooth (S, or Shift), Grab (G), Flatten (T), Inflate (I), Pinch (P), Crease (E), Move piece (M, then W/E/R). Ctrl or the "＋ Add / － Dig in" switch pushes in instead of out. Mirror X (X key) works on both sides. [ and ] change brush size, H frames the sculpt, Ctrl+Z / Ctrl+Y undo and redo, Esc goes back. "Use in animation" adds the sculpt as a `model` object (OBJ with vertex colours); each piece is a separate mesh, so the joint tool can turn pieces into joints. "Export .obj" downloads it.
+
+## Online saving (Supabase)
+
+`js/cloud.js` talks to Supabase with fetch: `/auth/v1/*` for accounts, the `projects` table for the list (name, thumbnail, size, dates) and the private `projects` storage bucket for the project file at `<user id>/<project id>.json`. Row level security keeps each person to their own projects. Hosting and setup: DEPLOY.md.

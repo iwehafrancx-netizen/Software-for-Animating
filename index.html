@@ -5,7 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="Blocky Animator: a very simple 3D animator for Minecraft-style and Roblox-style videos. See AI_GUIDE.md for how every part works.">
 <title>Blocky Animator</title>
+<link rel="stylesheet" href="fonts/fonts.css">
 <link rel="stylesheet" href="style.css">
+<script src="config.js"></script>
 <script type="importmap">
 { "imports": { "three": "./lib/three.module.js" } }
 </script>
@@ -18,7 +20,7 @@
 
 <!-- ======================= TOP BAR ======================= -->
 <header id="topbar">
-  <div class="logo">🧱 <span>Blocky Animator</span></div>
+  <div class="logo"><svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 21 7v10l-9 5-9-5V7z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3 7l9 5 9-5M12 12v10" fill="none" stroke="currentColor" stroke-width="1.6"/></svg> <span>Blocky Animator</span></div>
   <nav class="top-buttons" aria-label="Project">
     <button id="btnUndo" title="Undo the last change (Ctrl+Z)">↩️ <span>Undo</span></button>
     <button id="btnRedo" title="Redo what you undid (Ctrl+Y or Ctrl+Shift+Z)">↪️ <span>Redo</span></button>
@@ -26,7 +28,13 @@
     <button id="btnOpen" title="Open a project file you saved">📂 <span>Open</span></button>
     <button id="btnNew" title="Start a new animation">🆕 <span>New</span></button>
     <button id="btnHelp" title="How to use the app">❓ <span>Help</span></button>
+    <button id="btnStart" title="Open the start screen: new animation, sculpt, open files, recent work">⊞ <span>Start</span></button>
   </nav>
+  <div class="workspaces" role="tablist" aria-label="Workspace">
+    <button id="wsAnimate" class="on" role="tab" title="Animate: pose characters and make videos">Animate</button>
+    <button id="wsSculpt" role="tab" title="Sculpt: shape your own models from soft clay">Sculpt</button>
+  </div>
+  <button id="btnCloud" title="Sign in to save your projects online and open them on any computer">☁️ <span class="lbl" id="cloudLabel">Sign in</span></button>
   <button id="btnAI" class="purple" title="Let an AI (Claude, ChatGPT…) build or animate a scene for you">🤖 <span class="lbl">AI helper</span></button>
   <button id="btnRender" class="yellow" title="Turn the animation into a video file (mp4): YouTube, Shorts or TikTok, from 180p up to 4K">🎬 <span class="lbl">Export video</span></button>
 </header>
@@ -143,6 +151,7 @@
       <button id="camHere" class="green" title="Move the video camera to where you are looking now">📍 <span class="lbl">Put camera here</span></button>
       <label class="small" title="Show a small window with what the camera films"><input type="checkbox" id="pipToggle" checked> <span class="lbl">Camera preview</span></label>
       <span class="spacer"></span>
+      <button id="viewHome" title="Lost? Bring the view back so you see your whole scene (H)">⌂ <span class="lbl">Home view</span></button>
       <button id="btnBig" title="Big view: hide the side panels to make the 3D view bigger (Tab)">⛶ <span class="lbl">Big view</span></button>
     </div>
     <div id="viewport">
@@ -155,6 +164,7 @@
         <button id="pathDone" class="green" title="Stop drawing the path">✅ Finish</button>
       </div>
       <button id="pip" title="What the video camera films. Click to switch to Camera view."><span>🎥 <span class="lbl">Camera sees this</span></span></button>
+      <button id="lostPill" hidden title="Bring the view back to your scene (H)">⌂ Lost in space? Go back to the scene</button>
       <div id="toast" role="status"></div>
       <div id="dropHint" hidden>Drop your model, skin or sound here 📦</div>
     </div>
@@ -578,6 +588,72 @@
     <p><b>More room:</b> drag the little bar on top of the timeline down (or click ▾) to make the 3D view bigger. ⛶ Big view hides the side panels. The length of the animation is in ⚙️.</p>
     <p>Your work is kept in this browser by itself. Use 💾 Save to keep a file. Adding, copying and deleting can all be undone with Ctrl+Z.</p>
     <button id="helpClose" class="wide green">Got it!</button>
+  </div>
+</div>
+
+<!-- ======================= START SCREEN (shown when the app opens) ======================= -->
+<div id="startModal" class="modal start-modal" hidden role="dialog" aria-modal="true" aria-label="Start">
+  <div class="modal-box start-box">
+    <div class="start-head">
+      <svg class="mark big" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 21 7v10l-9 5-9-5V7z" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3 7l9 5 9-5M12 12v10" fill="none" stroke="currentColor" stroke-width="1.4"/></svg><div class="start-brand"><b>Blocky Animator</b><span>3D animation in your browser</span></div>
+      <span class="start-ver" id="startVer">version 5</span>
+    </div>
+    <div class="start-cols">
+      <div class="start-col">
+        <h3>New</h3>
+        <button class="start-item" id="stNewEmpty" title="An empty scene: add what you want"><span class="ico">▢</span><span><b>Empty animation</b><small>Start from nothing</small></span></button>
+        <button class="start-item" id="stNewStarter" title="Two characters and a few blocks, ready to animate"><span class="ico">🧍</span><span><b>Animation with characters</b><small>Two characters ready to pose</small></span></button>
+        <button class="start-item" id="stNewVillage" title="A whole village to film in"><span class="ico">⌂</span><span><b>Village world</b><small>Houses, trees, lamps</small></span></button>
+        <button class="start-item" id="stNewTown" title="A town with an obstacle course"><span class="ico">▦</span><span><b>Town world</b><small>Streets and an obby</small></span></button>
+        <button class="start-item" id="stSculpt" title="Shape your own model from clay"><span class="ico">✋</span><span><b>Sculpt</b><small>Make your own models</small></span></button>
+      </div>
+      <div class="start-col">
+        <h3>Open</h3>
+        <button class="start-item" id="stContinue" title="Go on with what you did last time in this browser"><span class="ico">↻</span><span><b>Continue last work</b><small id="stContinueInfo">Kept in this browser</small></span></button>
+        <button class="start-item" id="stOpenFile" title="Open a .blocky.json project file from your computer"><span class="ico">📂</span><span><b>Open file…</b><small>A project you saved</small></span></button>
+        <button class="start-item" id="stImport" title="Bring in a 3D model (.glb, .gltf, .fbx, .obj) or a skin picture"><span class="ico">⤒</span><span><b>Import a model…</b><small>.glb .gltf .fbx .obj, skins</small></span></button>
+        <h3>Online projects</h3>
+        <div id="stCloud" class="start-cloud"></div>
+      </div>
+    </div>
+    <div class="start-foot">
+      <label><input type="checkbox" id="stShow" checked> Show this when the app opens</label>
+      <span class="spacer"></span>
+      <button id="stHelp" title="How to use the app">Help</button>
+      <button id="stClose" title="Close this box and keep what is open">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- ======================= ONLINE PROJECTS (Supabase) ======================= -->
+<div id="cloudModal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="cloudTitle">
+  <div class="modal-box cloud-box">
+    <h2 id="cloudTitle">☁️ Online projects</h2>
+    <div id="cloudOff" hidden>
+      <p>Online saving is not switched on for this copy of the app yet.</p>
+      <p class="soft">The owner of the site turns it on by putting a Supabase address and key in <code>config.js</code> (see DEPLOY.md). Until then, your work is still kept in this browser, and 💾 Save downloads a file.</p>
+    </div>
+    <form id="cloudSignIn" hidden autocomplete="on">
+      <p class="soft">Sign in to save your projects online and open them on any computer.</p>
+      <label class="field"><span>Email</span><input type="email" id="cloudEmail" autocomplete="email" required></label>
+      <label class="field"><span>Password</span><input type="password" id="cloudPass" autocomplete="current-password" minlength="6" required></label>
+      <div class="row-buttons">
+        <button type="submit" id="cloudDoSignIn" class="green">Sign in</button>
+        <button type="button" id="cloudDoSignUp">Create account</button>
+        <button type="button" id="cloudForgot" class="link">Forgot password?</button>
+      </div>
+      <p id="cloudMsg" class="soft" role="status"></p>
+    </form>
+    <div id="cloudIn" hidden>
+      <p class="soft">Signed in as <b id="cloudWho"></b> · <button id="cloudSignOut" class="link">Sign out</button></p>
+      <div class="row-buttons">
+        <input id="cloudName" placeholder="Project name" title="The name of this project online">
+        <button id="cloudSave" class="green" title="Save what is open now to your online projects">Save online</button>
+      </div>
+      <p id="cloudMsg2" class="soft" role="status"></p>
+      <div id="cloudList" class="cloud-list"></div>
+    </div>
+    <button id="cloudClose" class="wide">Close</button>
   </div>
 </div>
 

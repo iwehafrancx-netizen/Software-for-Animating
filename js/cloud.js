@@ -1,0 +1,125 @@
+// Saving projects online with Supabase (https://supabase.com), without any extra library: plain web requests.
+//
+// Setup (once): put your project's address and its public "anon" key in config.js, and run supabase/schema.sql
+// in the Supabase SQL editor. See DEPLOY.md.
+//
+// How it is stored:
+//   - the project file goes into the Storage bucket "projects", at  <user id>/<project id>.json
+//   - a row in the table "projects" keeps its name, a small picture and when it was saved (for the list)
+// Each person can only see and change their own projects (row level security, see schema.sql).
+
+const CFG = (window.BLOCKY_CONFIG || {});
+const URL_ = (CFG.supabaseUrl || '').replace(/\/+$/, '');
+const KEY = CFG.supabaseAnonKey || '';
+const SESSION_KEY = 'blocky-cloud-session';
+
+export const cloudReady = () => !!(URL_ && KEY);
+
+let session = null;
+try { session = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); } catch (e) { session = null; }
+const listeners = new Set();
+export const onAuthChange = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
+function setSession(s) {
+  session = s;
+  try { if (s) localStorage.setItem(SESSION_KEY, JSON.stringify(s)); else localStorage.removeItem(SESSION_KEY); } catch (e) { /* private mode */ }
+  for (const fn of listeners) fn(user());
+}
+export const user = () => (session && session.user ? { id: session.user.id, email: session.user.email } : null);
+
+async function call(path, { method = 'GET', body, headers = {}, auth = true, raw = false } = {}) {
+  if (!cloudReady()) throw new Error('Online saving is not set up yet (see DEPLOY.md).');
+  if (auth && session) await refreshIfNeeded();
+  const h = { apikey: KEY, Authorization: 'Bearer ' + (auth && session ? session.access_token : KEY), ...headers };
+  if (body !== undefined && !(body instanceof Blob) && !h['Content-Type']) h['Content-Type'] = 'application/json';
+  const res = await fetch(URL_ + path, { method, headers: h, body: body === undefined ? undefined : (body instanceof Blob || typeof body === 'string' ? body : JSON.stringify(body)) });
+  if (!res.ok) {
+    let msg = res.status + ' ' + res.statusText;
+    try { const j = await res.json(); msg = j.msg || j.message || j.error_description || j.error || msg; } catch (e) { /* not json */ }
+    if (res.status === 401 && auth && session) setSession(null);
+    throw new Error(msg);
+  }
+  if (raw) return res;
+  const t = await res.text();
+  return t ? JSON.parse(t) : null;
+}
+
+function keep(j) {
+  if (!j || !j.access_token) return null;
+  setSession({ access_token: j.access_token, refresh_token: j.refresh_token, expires_at: j.expires_at || (Math.floor(Date.now() / 1000) + (j.expires_in || 3600)), user: j.user });
+  return user();
+}
+async function refreshIfNeeded() {
+  if (!session || !session.refresh_token) return;
+  if (session.expires_at && session.expires_at - 60 > Date.now() / 1000) return;
+  const res = await fetch(URL_ + '/auth/v1/token?grant_type=refresh_token', {
+    method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: session.refresh_token }),
+  });
+  if (!res.ok) { setSession(null); throw new Error('Please sign in again.'); }
+  keep(await res.json());
+}
+
+// ---- accounts ----
+export async function signUp(email, password) {
+  const j = await call('/auth/v1/signup', { method: 'POST', body: { email, password }, auth: false });
+  // with "confirm email" on, there is no session yet: the person must click the link in the email first
+  if (j && j.access_token) return { user: keep(j), confirm: false };
+  return { user: null, confirm: true };
+}
+export async function signIn(email, password) {
+  return keep(await call('/auth/v1/token?grant_type=password', { method: 'POST', body: { email, password }, auth: false }));
+}
+export async function signOut() {
+  try { if (session) await call('/auth/v1/logout', { method: 'POST' }); } catch (e) { /* already gone */ }
+  setSession(null);
+}
+export async function resetPassword(email) {
+  await call('/auth/v1/recover', { method: 'POST', body: { email }, auth: false });
+}
+// coming back from the email link (#access_token=… in the address)
+export function readSessionFromURL() {
+  if (!location.hash.includes('access_token=')) return null;
+  const p = new URLSearchParams(location.hash.slice(1));
+  const j = { access_token: p.get('access_token'), refresh_token: p.get('refresh_token'), expires_in: +p.get('expires_in') || 3600 };
+  history.replaceState(null, '', location.pathname + location.search);
+  setSession({ ...j, expires_at: Math.floor(Date.now() / 1000) + j.expires_in, user: null });
+  return call('/auth/v1/user').then((u) => { session.user = u; setSession(session); return user(); });
+}
+
+// ---- projects ----
+// a random id like 3f2a…-…; randomUUID only exists on https pages, so make one by hand otherwise
+function newId() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16)); b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+  const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+export async function listProjects() {
+  if (!user()) return [];
+  return call('/rest/v1/projects?select=id,name,thumb,updated_at,size&order=updated_at.desc');
+}
+export async function saveProject({ id, name, data, thumb }) {
+  const u = user(); if (!u) throw new Error('Sign in first.');
+  id = id || newId();
+  const text = JSON.stringify(data);
+  await call(`/storage/v1/object/projects/${u.id}/${id}.json`, {
+    method: 'POST', body: new Blob([text], { type: 'application/json' }), headers: { 'x-upsert': 'true', 'Content-Type': 'application/json' },
+  });
+  await call('/rest/v1/projects?on_conflict=id', {
+    method: 'POST', body: [{ id, user_id: u.id, name: name || 'Untitled', thumb: thumb || null, size: text.length, updated_at: new Date().toISOString() }],
+    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+  });
+  return id;
+}
+export async function openProject(id) {
+  const u = user(); if (!u) throw new Error('Sign in first.');
+  const res = await call(`/storage/v1/object/authenticated/projects/${u.id}/${id}.json`, { raw: true });
+  return res.json();
+}
+export async function deleteProject(id) {
+  const u = user(); if (!u) throw new Error('Sign in first.');
+  await call(`/storage/v1/object/projects/${u.id}/${id}.json`, { method: 'DELETE' }).catch(() => {});
+  await call('/rest/v1/projects?id=eq.' + encodeURIComponent(id), { method: 'DELETE' });
+}
+export async function renameProject(id, name) {
+  await call('/rest/v1/projects?id=eq.' + encodeURIComponent(id), { method: 'PATCH', body: { name }, headers: { Prefer: 'return=minimal' } });
+}

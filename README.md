@@ -55,6 +55,8 @@ Not made by or connected to Mojang, Microsoft or Roblox.
 
 There's no build step. This folder already is the website.
 
+**Recommended: Cloudflare Pages + Supabase (with online saving).** Step-by-step guide: [DEPLOY.md](DEPLOY.md).
+
 **Option A: GitHub Pages**
 
 1. On GitHub, open this repo → **Settings** → **Pages**.

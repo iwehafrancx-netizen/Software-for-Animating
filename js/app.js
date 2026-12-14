@@ -26,6 +26,8 @@ import { drawTexts, TEXT_STYLES } from './captions.js';
 import { QUALITIES, SHAPES, videoSize, canWebCodecs, exportMP4, exportRecorder } from './exporter.js';
 import { buildPrompt, parseReply, runActions, COMMANDS } from './ai.js';
 import { ask, tell, saveFile, initDialog, dialogOpen } from './dialog.js';
+import * as cloud from './cloud.js';
+import { createSculpt } from './sculpt.js';
 
 const $ = (id) => document.getElementById(id);
 const VIDEO_ASPECT = 16 / 9;
@@ -65,12 +67,42 @@ const world = createSky(scene, { sun, hemi, renderer });
 
 const editCam = new THREE.PerspectiveCamera(50, 1, 0.05, 500);
 editCam.position.set(5, 4, 7);
-const shotCam = new THREE.PerspectiveCamera(45, VIDEO_ASPECT, 0.05, 500);
+const shotCam = new THREE.PerspectiveCamera(45, VIDEO_ASPECT, 0.05, 5000);
 shotCam.position.set(0, 1.4, 6); shotCam.lookAt(0, 1, 0);
 scene.add(shotCam);
 
 const orbit = new OrbitControls(editCam, canvas);
 orbit.target.set(0, 1, 0); orbit.update();
+// zoom has no limit: it zooms towards the mouse, and close to the point it turns around it keeps going ("zoom through")
+orbit.minDistance = 0; orbit.maxDistance = Infinity; orbit.zoomToCursor = true;
+canvas.addEventListener('wheel', (e) => {
+  const cam = orbit.object, d = cam.position.distanceTo(orbit.target);
+  if (e.deltaY < 0 && d < 0.4) orbit.target.add(cam.getWorldDirection(new THREE.Vector3()).multiplyScalar(Math.max(0.6, d * 3)));
+}, { capture: true, passive: true });
+// near and far edges follow the zoom, so nothing gets cut off close up or far away
+function fitCamRange(cam, d) {
+  const near = THREE.MathUtils.clamp(d * 0.002, 0.002, 100), far = Math.max(1000, d * 200);
+  if (Math.abs(cam.near - near) / near > 0.2 || cam.far !== far) { cam.near = near; cam.far = far; cam.updateProjectionMatrix(); }
+}
+// back home: show the whole scene (or the starting view when it is empty)
+function homeView() {
+  if (state.view !== 'free') setView('free');
+  const box = new THREE.Box3();
+  for (const o of objects) if (o.type !== 'light' && o.root.visible) box.expandByObject(o.root);
+  if (box.isEmpty() || box.getSize(new THREE.Vector3()).length() > 400) { editCam.position.set(5, 4, 7); orbit.target.set(0, 1, 0); }
+  else {
+    const c = box.getCenter(new THREE.Vector3()), size = Math.max(3, box.getSize(new THREE.Vector3()).length());
+    orbit.target.copy(c); editCam.position.copy(c).add(new THREE.Vector3(0.55, 0.45, 0.75).normalize().multiplyScalar(size * 1.1));
+  }
+  editCam.up.set(0, 1, 0); orbit.update(); fitCamRange(editCam, editCam.position.distanceTo(orbit.target));
+  toast('⌂ Back to your scene');
+}
+// far from everything (or under the ground)? offer the way back
+let lostShown = false;
+function checkLost() {
+  const cam = orbit.object, far = cam.position.length() > 300 || orbit.target.length() > 300 || cam.position.y < -2;
+  if (far !== lostShown) { lostShown = far; $('lostPill').hidden = !far; }
+}
 const gizmo = new TransformControls(editCam, canvas);
 gizmo.setSize(0.85);
 const gizmoHelper = gizmo.getHelper ? gizmo.getHelper() : gizmo;
@@ -1123,6 +1155,7 @@ function renderShot(x, y, w, h) {
 }
 function draw() {
   resize();
+  fitCamRange(editCam, editCam.position.distanceTo(state.view === 'shot' ? freeTarget : orbit.target)); checkLost();
   for (const b of selBoxes.children) b.update();
   const w = canvas.clientWidth, h = canvas.clientHeight;
   if (state.view === 'shot') {
@@ -1295,6 +1328,7 @@ function loop(now) {
       setFrame(f);
     }
   }
+  if (document.body.classList.contains('sculpting')) return;
   if (!rendering) { const undo = state.playing ? addBreath(state.frame) : null; draw(); if (undo) undo(); }
 }
 
@@ -2941,6 +2975,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Home') { stop(); setFrame(0); return; }
   if (e.key === 'End') { stop(); setFrame(totalFrames() - 1); return; }
   if (k === 'f') { focusPicked(); return; }
+  if (k === 'h') { homeView(); return; }
   if (e.key === '+' || e.key === '=') { setZoom(tlZoom * 1.6); return; }
   if (e.key === '-' || e.key === '_') { setZoom(tlZoom / 1.6); return; }
   if (e.key === ' ') { e.preventDefault(); state.playing ? stop() : play(); }
@@ -2956,8 +2991,166 @@ window.addEventListener('keydown', (e) => {
 });
 let toastTimer = null;
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2800); }
+$('viewHome').onclick = homeView;
+$('lostPill').onclick = homeView;
 $('btnHelp').onclick = () => { $('helpModal').hidden = false; };
 $('helpClose').onclick = () => { $('helpModal').hidden = true; try { localStorage.setItem('blocky-animator-helped', '1'); } catch (e) { /* ignore */ } };
+
+// ===========================================================================
+// Start screen (like the box other 3D apps show when they open)
+// ===========================================================================
+let hadSaved = false; try { hadSaved = !!localStorage.getItem('blocky-animator-project'); } catch (e) { /* ignore */ }
+const closeStart = () => { $('startModal').hidden = true; };
+function openStart() {
+  $('startModal').hidden = false;
+  try { $('stShow').checked = localStorage.getItem('blocky-start-hide') !== '1'; } catch (e) { /* ignore */ }
+  const n = objects.filter((o) => o.type !== 'light').length;
+  $('stContinue').disabled = !n;
+  $('stContinueInfo').textContent = n ? (hadSaved ? 'Kept in this browser · ' : 'Open now · ') + n + (n === 1 ? ' thing' : ' things') + ' in the scene' : 'Nothing saved yet';
+  drawStartCloud();
+}
+async function drawStartCloud() {
+  const box = $('stCloud'); box.innerHTML = '';
+  if (!cloud.cloudReady()) { box.innerHTML = '<p class="soft">Online saving is not switched on for this site yet.</p>'; return; }
+  if (!cloud.user()) {
+    const b = document.createElement('button'); b.className = 'start-item'; b.innerHTML = '<span class="ico">☁️</span><span><b>Sign in</b><small>See your online projects</small></span>';
+    b.onclick = () => { closeStart(); openCloud(); }; box.appendChild(b); return;
+  }
+  box.innerHTML = '<p class="soft">Loading…</p>';
+  try {
+    const list = await cloud.listProjects(); box.innerHTML = '';
+    if (!list.length) box.innerHTML = '<p class="soft">No online projects yet. Use ☁️ → Save online.</p>';
+    for (const p of list.slice(0, 6)) {
+      const b = document.createElement('button'); b.className = 'start-item recent';
+      b.innerHTML = `<span class="thumb">${p.thumb ? `<img alt="" src="${p.thumb}">` : ''}</span><span><b></b><small>${new Date(p.updated_at).toLocaleString()}</small></span>`;
+      b.querySelector('b').textContent = p.name; b.title = 'Open ' + p.name;
+      b.onclick = async () => { closeStart(); await openCloudProject(p); };
+      box.appendChild(b);
+    }
+  } catch (e) { box.innerHTML = ''; const m = document.createElement('p'); m.className = 'soft'; m.textContent = 'Could not load: ' + e.message; box.appendChild(m); }
+}
+async function freshProject(make) {
+  closeStart(); stop(); await load({ objects: [] }); cloudId = null;
+  if (make) await make();
+  else { editCam.position.set(5, 4, 7); orbit.target.set(0, 1, 0); orbit.update(); shotCam.position.set(0, 1.4, 5.5); shotCam.lookAt(0, 1, 0); }
+  forgetHistory(); updateUndoButtons(); changed();
+}
+$('btnStart').onclick = openStart;
+$('stClose').onclick = closeStart;
+$('stHelp').onclick = () => { closeStart(); $('helpModal').hidden = false; };
+$('stShow').onchange = (e) => { try { localStorage.setItem('blocky-start-hide', e.target.checked ? '0' : '1'); } catch (er) { /* ignore */ } };
+$('stContinue').onclick = () => { closeStart(); toast('↻ Your last work is open'); };
+$('stNewEmpty').onclick = () => freshProject(null).then(() => toast('New empty animation. Use ➕ Add on the left.'));
+$('stNewStarter').onclick = () => freshProject(starterScene).then(() => toast('New animation with two characters'));
+$('stNewVillage').onclick = () => freshProject(async () => { await starterScene(); await buildWorld(village, 'Block village', true); });
+$('stNewTown').onclick = () => freshProject(async () => { await starterScene(); await buildWorld(town, 'Obby town', true); });
+$('stSculpt').onclick = () => { closeStart(); openSculpt(); };
+$('stOpenFile').onclick = () => { closeStart(); $('fileProject').click(); };
+$('stImport').onclick = () => { closeStart(); $('fileUpload').click(); };
+$('startModal').addEventListener('click', (e) => { if (e.target === $('startModal')) closeStart(); });
+
+// ===========================================================================
+// Sculpt workspace (js/sculpt.js)
+// ===========================================================================
+let sculpt = null;
+function openSculpt() {
+  if (!sculpt) {
+    sculpt = createSculpt({
+      toast, ask,
+      onUse: async (objText, name) => {
+        const url = 'data:text/plain;base64,' + btoa(unescape(encodeURIComponent(objText)));
+        sculpt.close();
+        pushUndo();
+        const o = await addAndPlace('model', { model: url, format: 'obj', name });
+        if (o) toast('✋ Your sculpt is in the scene. Separate pieces can become joints (🦴 Joint tool).');
+      },
+      onClose: () => { $('wsSculpt').classList.remove('on'); $('wsAnimate').classList.add('on'); },
+    });
+  }
+  stop(); sculpt.open();
+  $('wsSculpt').classList.add('on'); $('wsAnimate').classList.remove('on');
+}
+$('wsSculpt').onclick = openSculpt;
+$('wsAnimate').onclick = () => { if (sculpt && sculpt.isOpen()) sculpt.close(); };
+
+// ===========================================================================
+// Online projects (Supabase, js/cloud.js)
+// ===========================================================================
+let cloudId = null;
+function updateCloudButton() {
+  const u = cloud.user();
+  $('cloudLabel').textContent = u ? u.email.split('@')[0] : 'Sign in';
+  $('btnCloud').classList.toggle('on', !!u);
+}
+cloud.onAuthChange(() => { updateCloudButton(); if (!$('cloudModal').hidden) drawCloud(); });
+function cloudMsg(t, id = 'cloudMsg') { $(id).textContent = t; }
+function openCloud() { $('cloudModal').hidden = false; drawCloud(); }
+async function drawCloud() {
+  const ready = cloud.cloudReady(), u = cloud.user();
+  $('cloudOff').hidden = ready; $('cloudSignIn').hidden = !ready || !!u; $('cloudIn').hidden = !ready || !u;
+  if (!ready || !u) return;
+  $('cloudWho').textContent = u.email;
+  const list = $('cloudList'); list.innerHTML = '<p class="soft">Loading your projects…</p>';
+  try {
+    const items = await cloud.listProjects(); list.innerHTML = '';
+    if (!items.length) list.innerHTML = '<p class="soft">No online projects yet.</p>';
+    for (const p of items) {
+      const row = document.createElement('div'); row.className = 'cloud-row' + (p.id === cloudId ? ' on' : '');
+      row.innerHTML = `<span class="thumb">${p.thumb ? `<img alt="" src="${p.thumb}">` : ''}</span><span class="name"><b></b><small>${new Date(p.updated_at).toLocaleString()} · ${Math.max(1, Math.round((p.size || 0) / 1024))} KB</small></span><button class="open">Open</button><button class="del" title="Delete this online project">Delete</button>`;
+      row.querySelector('b').textContent = p.name;
+      row.querySelector('.open').onclick = () => openCloudProject(p);
+      row.querySelector('.del').onclick = async () => {
+        if (!await ask(`Delete "${p.name}" from your online projects? This cannot be undone.`, { yes: 'Delete', danger: true })) return;
+        try { await cloud.deleteProject(p.id); if (cloudId === p.id) cloudId = null; drawCloud(); } catch (e) { cloudMsg(e.message, 'cloudMsg2'); }
+      };
+      list.appendChild(row);
+    }
+  } catch (e) { list.innerHTML = ''; cloudMsg('Could not load your projects: ' + e.message, 'cloudMsg2'); }
+}
+async function openCloudProject(p) {
+  try {
+    toast('☁️ Opening ' + p.name + '…');
+    const data = await cloud.openProject(p.id);
+    await load(data); cloudId = p.id; $('cloudName').value = p.name; $('cloudModal').hidden = true; changed();
+    toast('☁️ ' + p.name + ' is open');
+  } catch (e) { tell('Sorry, that project could not be opened: ' + e.message); }
+}
+function thumbnail() {
+  try {
+    draw();
+    const c = document.createElement('canvas'); c.width = 240; c.height = 135;
+    const g = c.getContext('2d'), w = canvas.width, h = canvas.height, r = Math.max(240 / w, 135 / h);
+    g.drawImage(canvas, (240 - w * r) / 2, (135 - h * r) / 2, w * r, h * r);
+    return c.toDataURL('image/jpeg', 0.7);
+  } catch (e) { return null; }
+}
+$('btnCloud').onclick = openCloud;
+$('cloudClose').onclick = () => { $('cloudModal').hidden = true; };
+$('cloudSignIn').onsubmit = async (e) => {
+  e.preventDefault(); cloudMsg('Signing in…');
+  try { await cloud.signIn($('cloudEmail').value.trim(), $('cloudPass').value); cloudMsg(''); toast('☁️ Signed in'); $('cloudPass').value = ''; } catch (er) { cloudMsg(er.message); }
+};
+$('cloudDoSignUp').onclick = async () => {
+  const em = $('cloudEmail').value.trim(), pw = $('cloudPass').value;
+  if (!em || pw.length < 6) return cloudMsg('Type your email and a password of at least 6 letters, then press Create account.');
+  cloudMsg('Making your account…');
+  try {
+    const r = await cloud.signUp(em, pw);
+    cloudMsg(r.confirm ? 'Almost done: open the email we sent you and click the link, then sign in here.' : '');
+    if (!r.confirm) toast('☁️ Account made. You are signed in.');
+  } catch (er) { cloudMsg(er.message); }
+};
+$('cloudForgot').onclick = async () => {
+  const em = $('cloudEmail').value.trim(); if (!em) return cloudMsg('Type your email first.');
+  try { await cloud.resetPassword(em); cloudMsg('If that email has an account, a link to set a new password is on its way.'); } catch (er) { cloudMsg(er.message); }
+};
+$('cloudSignOut').onclick = async () => { await cloud.signOut().catch(() => {}); cloudId = null; toast('Signed out'); };
+$('cloudSave').onclick = async () => {
+  const name = $('cloudName').value.trim() || 'My animation'; $('cloudName').value = name;
+  cloudMsg('Saving…', 'cloudMsg2'); $('cloudSave').disabled = true;
+  try { cloudId = await cloud.saveProject({ id: cloudId, name, data: serialize(), thumb: thumbnail() }); cloudMsg('Saved ✓', 'cloudMsg2'); toast('☁️ Saved online'); drawCloud(); } catch (e) { cloudMsg('Could not save: ' + e.message, 'cloudMsg2'); }
+  $('cloudSave').disabled = false;
+};
 
 async function starterScene() {
   const a = await addObject('pixel', { name: 'Steve' }, null, false); a.root.position.set(-0.8, 0, 0);
@@ -2982,7 +3175,10 @@ async function start() {
   } catch (e) { console.error(e); }
   if (!loaded) await starterScene();
   drawKeyDots(); setFrame(state.frame); updatePip(); updateUndoButtons(); updateSoundUI(); refreshFollowList();
-  try { if (!localStorage.getItem('blocky-animator-helped')) $('helpModal').hidden = false; } catch (e) { $('helpModal').hidden = false; }
+  let showStart = true; try { showStart = localStorage.getItem('blocky-start-hide') !== '1'; } catch (e) { /* ignore */ }
+  cloud.readSessionFromURL()?.then?.((u) => { if (u) toast('☁️ Signed in as ' + u.email); }).catch(() => {});
+  updateCloudButton();
+  if (showStart) openStart();
   requestAnimationFrame(loop);
 }
 start();

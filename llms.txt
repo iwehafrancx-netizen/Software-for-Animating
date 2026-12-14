@@ -1,6 +1,6 @@
 # Blocky Animator
 
-> A free, browser-only 3D animator for Minecraft-style and Roblox-style videos (YouTube, Shorts, TikTok). Made to be easy for complete beginners. No server, no account. 30 frames per second by default.
+> A free, browser-only 3D animator for Minecraft-style and Roblox-style videos (YouTube, Shorts, TikTok). Made to be easy for complete beginners. No server needed; optional accounts for online saving (Supabase). 30 frames per second by default.
 
 Main features:
 
@@ -18,6 +18,10 @@ Main features:
 - Timeline zoom, box-select of keyframes, groups (Ctrl+G), undo and redo (also for adding and deleting)
 - Day and night sky, lights, glow, textures on each face of a block, ready-made village and town worlds
 - Phone, iPad and desktop layouts
+- Start screen: new animation, worlds, sculpt, open files, recent online projects
+- Sculpt workspace: shape your own models with brushes, then animate them
+- Unlimited zoom and a Home view button to get back to the scene
+- Online saving with Supabase; hosting on Cloudflare Pages ([DEPLOY.md](DEPLOY.md))
 - MP4 export from 180p to 4K, in 16:9, 9:16 or 1:1
 
 ## Docs
