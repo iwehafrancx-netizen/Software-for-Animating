@@ -363,3 +363,16 @@ body.big #left, body.big #right { display: none; }
 
 /* long labels wrap instead of spilling out of their buttons */
 .pose-tools button, .chips button { white-space: normal; text-align: center; }
+
+/* animals: one button per part */
+.joint-chips { background: var(--panel2); border-radius: 12px; padding: 8px; display: flex; flex-wrap: wrap; gap: 4px; max-height: 210px; overflow-y: auto; }
+.joint-chips .tip { width: 100%; margin: 0 0 2px; }
+.joint-chips button { padding: 5px 8px; font-size: 12px; }
+.joint-chips .jc-whole { width: 100%; }
+.joint-chips button.on, #jointTool .on { outline: 2px solid var(--accent, #4caf50); }
+
+/* the joint tool */
+.jt-row { flex-wrap: wrap; gap: 6px; }
+.jt-row > * { flex: 1 1 auto; }
+#secJoints .joint-chips { margin: 6px 0; }
+#jtDone { background: #2e7d32; color: #fff; }

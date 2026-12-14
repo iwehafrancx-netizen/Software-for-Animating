@@ -8,7 +8,7 @@ import { GLTFLoader } from '../lib/addons/loaders/GLTFLoader.js';
 import { FBXLoader } from '../lib/addons/loaders/FBXLoader.js';
 import { OBJLoader } from '../lib/addons/loaders/OBJLoader.js';
 import { tex, blockMaterials, TEXTURES, textureThumb, setTexturePack } from './textures.js';
-import { MOBS, buildMobRig, quadPose } from './mobs.js';
+import { MOBS, buildMobRig } from './mobs.js';
 import { ACCESSORIES, dressUp } from './accessories.js';
 import { makeItem, clearItemCache, ALL_ITEMS, BOX_ITEMS } from './items.js';
 import { applyLook, applyGlow, FACE_NAMES, faceThumb, shrinkPicture as shrinkTexPicture } from './look.js';
@@ -17,8 +17,8 @@ import { village, town } from './worlds.js';
 import { bigVillage } from './bigvillage.js';
 import { buildPixelGuy, buildBlockyGuy, setPixelSkin, setBlockyColor, setShirtPicture, applyFace, composeSkin, colorKey } from './characters.js';
 import { EXPRESSIONS, EYES, BROWS, MOUTHS, DEFAULT_FACE, normalizeFace, expressionFace, matchExpression } from './faces.js';
-import { PRESETS } from './presets.js';
-import { scanModel } from './scanner.js';
+import { PRESETS, presetsFor, findPreset, FAMILY_LABEL } from './presets.js';
+import { scanModel, applyRig, islandsOf, FAMILY_ROLES, defaultParent, ANIMAL_LABEL } from './scanner.js';
 import { openSkinEditor, initSkinEditor } from './skineditor.js';
 import { AudioMix, blobToDataURL } from './sound.js';
 import { SFX, sfxDataURL } from './sfx.js';
@@ -137,14 +137,33 @@ const JOINT_LABEL = {
   root: 'Whole body', body: 'Body', head: 'Head', armL: 'Left arm', forearmL: 'Left elbow', armR: 'Right arm', forearmR: 'Right elbow',
   legL: 'Left leg', shinL: 'Left knee', legR: 'Right leg', shinR: 'Right knee',
 };
-const PICK_ORDER = ['body', 'head', 'armL', 'armR', 'forearmL', 'forearmR', 'legL', 'legR', 'shinL', 'shinR'];
+// any other joint name gets a plain name: legFL → "Front left leg", leg2L → "Left leg 2", seg3 → "Body 3"
+const WORD = { leg: 'leg', shin: 'lower leg', knee: 'lower leg', arm: 'arm', forearm: 'elbow', wing: 'wing', fin: 'fin', tail: 'tail', neck: 'neck',
+  seg: 'body', abdomen: 'back end', ear: 'ear', foot: 'foot', paw: 'paw', jaw: 'jaw', antenna: 'feeler', spine: 'back', hip: 'hip', hand: 'hand', toe: 'toe' };
+function jointLabel(name) {
+  if (JOINT_LABEL[name]) return JOINT_LABEL[name];
+  if (name.startsWith('🦴')) return name;
+  let m = name.match(/^([a-zA-Z]+?)(F|B)(L|R)$/);
+  if (m && WORD[m[1]]) return (m[2] === 'F' ? 'Front ' : 'Back ') + (m[3] === 'L' ? 'left ' : 'right ') + WORD[m[1]];
+  m = name.match(/^([a-zA-Z]+?)(\d*)(L|R)?(\d*)$/);
+  if (m && WORD[m[1]]) {
+    const side = m[3] ? (m[3] === 'L' ? 'Left ' : 'Right ') : '', num = m[2] || m[4];
+    const w = WORD[m[1]];
+    return (side ? side + w : w[0].toUpperCase() + w.slice(1)) + (num ? ' ' + num : '');
+  }
+  return name.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
+}
+const familyLabel = (f) => (f === 'humanoid' ? '🧑 Character' : ANIMAL_LABEL[f] || '🐾 Animal');
+// which family of moves a character uses: humanoid, quad, bird, fish, snake, spider, insect
+const familyOf = (o) => (o && o.family) || 'humanoid';
+const mouthOnly = (o) => familyOf(o) !== 'humanoid';
 
 function setupJoints(obj, jointObjs, pickMode = 'pieces') {
   obj.joints = {}; obj.parts = [];
   for (const [name, o] of Object.entries(jointObjs)) {
     const id = obj.id + '/' + name;
     registerNode(id, o); obj.joints[name] = id;
-    obj.parts.push({ nodeId: id, label: JOINT_LABEL[name] || name });
+    obj.parts.push({ nodeId: id, label: jointLabel(name) });
   }
   if (pickMode === 'near') markPick(obj.root, obj.id, '@near');
   else repick(obj);
@@ -152,7 +171,11 @@ function setupJoints(obj, jointObjs, pickMode = 'pieces') {
 }
 function repick(obj) {
   markPick(obj.root, obj.id, obj.joints.root);
-  for (const n of PICK_ORDER) if (obj.joints[n]) markPick(nodes.get(obj.joints[n]), obj.id, obj.joints[n]);
+  // every joint can be clicked; a part's own pieces win over its parent's (so mark parents first)
+  const depth = (o) => { let d = 0; while (o && o !== obj.root) { o = o.parent; d++; } return d; };
+  const list = Object.entries(obj.joints).filter(([n]) => n !== 'root').map(([n, id]) => [id, nodes.get(id)]).filter(([, o]) => o);
+  list.sort((a, b) => depth(a[1]) - depth(b[1]));
+  for (const [id, o] of list) markPick(o, obj.id, id);
   // the chest picks the whole body (click again for just the body)
   if (obj.joints.body) obj.root.traverse((m) => { if (m.isMesh && m.userData.pick.nodeId === obj.joints.body) m.userData.pick = { objId: obj.id, nodeId: obj.joints.root }; });
 }
@@ -184,7 +207,10 @@ async function buildCharacter(obj) {
 // animals and mobs (dog, iron golem, villager): box models with joints, see js/mobs.js
 function buildMob(obj) {
   const rig = buildMobRig(obj);
-  obj.root = rig.root; obj.kind = 'mob'; obj.quad = !!rig.J.legFL;
+  const M = MOBS[obj.data.mob] || MOBS.dog;
+  obj.root = rig.root; obj.kind = 'mob'; obj.family = M.body || (rig.J.legFL ? 'quad' : 'humanoid'); obj.quad = obj.family === 'quad';
+  // bigger animals take longer steps: size moves by how high the body is (a cat = 1)
+  if (M.shape) obj.k = Math.max(0.6, Math.min(2.2, rig.J.body.userData.abs.y / (10 / 16)));
   setupJoints(obj, rig.J);
 }
 
@@ -358,9 +384,20 @@ async function buildModel(obj) {
   obj.root = new THREE.Group(); obj.root.add(holder);
   let texSize = 0;
   model.traverse((o) => { const m = o.isMesh && (Array.isArray(o.material) ? o.material[0] : o.material); if (m && m.map && m.map.image && !texSize) texSize = m.map.image.width; });
-  const scan = scanModel(model, { texSize });
+  // number the pieces and bones as they are in the file, so joints set by hand find them again next time
+  let ri = 0, rb = 0;
+  model.traverse((o) => { if (o.isMesh) o.userData.rawIndex = ri++; if (o.isBone) o.userData.rawBone = rb++; });
+  obj._model = model;
+  const rig = obj.data.rig;
+  const scan = rig && rig.joints ? applyRig(model, rig) : scanModel(model, { texSize });
+  // the joint tool can also just change the body type or which way is front
+  if (rig && !rig.joints && scan.kind !== 'object') {
+    if (rig.family) { scan.family = rig.family; scan.label = familyLabel(rig.family); }
+    if (rig.face !== undefined) scan.F = new THREE.Quaternion().setFromAxisAngle(UP, rig.face);
+  }
   obj.kind = scan.kind === 'object' ? 'object' : scan.kind;
   obj.scanLabel = scan.label; obj.F = scan.F; obj.k = 1;
+  obj.family = scan.family || 'humanoid'; obj.quad = obj.family === 'quad';
   if (scan.kind === 'object') {
     registerNode(obj.id + '/root', obj.root);
     obj.joints = { root: obj.id + '/root' };
@@ -503,7 +540,7 @@ function ensureLength(endFrame) {
 // Held things: obj.data.holdKeys = [[frame, hand, item, grip]] — from that frame on, the hand holds the item (null = empty)
 //   hand: R, L or mouth · grip: forward (default), up, down
 // ===========================================================================
-const HAND_JOINT = { R: ['forearmR', 'armR', 'arms'], L: ['forearmL', 'armL', 'arms'], mouth: ['head'] };
+const HAND_JOINT = { R: ['forearmR', 'armR', 'arms'], L: ['forearmL', 'armL', 'arms'], mouth: ['head', 'body'] };
 function heldAt(obj, hand, frame) {
   let k = null;
   for (const e of obj.data.holdKeys) if (e[1] === hand && e[0] <= frame && (!k || e[0] >= k[0])) k = e;
@@ -656,7 +693,7 @@ function applyPreset(obj, P, opts = {}) {
   const frames = []; for (let f = 0; f < total; f += 2) frames.push(f); frames.push(total);
   for (const f of frames) {
     const t = P.loop ? (f % nf) / nf : Math.min(1, f / nf);
-    const pose = P.fn(t); if (obj.quad) pose.j = quadPose(pose.j);
+    const pose = P.fn(t);
     for (const [name, id] of Object.entries(obj.joints)) if (name !== 'root') putKey(start + f, id, jointKey(obj, name, qFromDeg(pose.j[name] || [0, 0, 0])));
     const r = pose.r || {};
     const dist = forward && P.move ? P.move * (f / nf) * obj.k : 0;
@@ -672,7 +709,7 @@ function presetOnSelection(P) {
   if (!list.length) { toast('Pick a character first'); return; }
   pushUndo();
   let range;
-  for (const o of list) range = applyPreset(o, P);
+  for (const o of list) range = applyPreset(o, findPreset(familyOf(o), P.id) || P);
   drawKeyDots(); changed();
   toast(`${P.emoji} ${P.label}${list.length > 1 ? ' × ' + list.length : ''}: frames ${range[0]} → ${range[1]}`);
   setFrame(range[0]); play();
@@ -686,7 +723,7 @@ function followPath(obj, moveId = 'walk', speedName = 'normal', start = state.fr
   if (pts.length < 2) throw new Error('Draw a path with at least 2 points first');
   const curve = makeCurve(pts), L = curve.getLength();
   const speed = SPEEDS[speedName] || 1;
-  const P = isCharacter(obj) && moveId !== 'glide' ? PRESETS.find((p) => p.id === moveId) || PRESETS.find((p) => p.id === 'walk') : null;
+  const P = isCharacter(obj) && moveId !== 'glide' ? findPreset(familyOf(obj), moveId) || findPreset(familyOf(obj), 'walk') : null;
   const nf = P ? Math.max(4, Math.round(P.frames * state.fps / 30 / speed)) : state.fps;
   const D = P ? P.move * obj.k : 2.5 * speed; // distance per cycle
   const total = Math.max(2, Math.round(L / D * nf));
@@ -702,7 +739,7 @@ function followPath(obj, moveId = 'walk', speedName = 'normal', start = state.fr
     const u = Math.min(1, f / total);
     const p = curve.getPointAt(u), tg = curve.getTangentAt(u);
     const yaw = new THREE.Quaternion().setFromAxisAngle(UP, Math.atan2(tg.x, tg.z));
-    const pose = P ? P.fn((f % nf) / nf) : { j: {}, r: {} }; if (obj.quad && P) pose.j = quadPose(pose.j);
+    const pose = P ? P.fn((f % nf) / nf) : { j: {}, r: {} };
     if (P) for (const [name, id] of Object.entries(obj.joints)) if (name !== 'root') putKey(start + f, id, jointKey(obj, name, qFromDeg(pose.j[name] || [0, 0, 0])));
     const r = pose.r || {};
     const pos = p.clone().add(new THREE.Vector3((r.x || 0) * obj.k, (r.y || 0) * obj.k, 0).applyQuaternion(yaw));
@@ -789,6 +826,8 @@ async function restoreObjects(u) {
     let look = false;
     for (const k of ['faces', 'glow', 'color', 'range']) if (o.data[k] !== r.data[k]) { o.data[k] = r.data[k]; look = true; }
     if (look) { if (o.type === 'light') updateLightLook(o); else applyLook(o); }
+    // joints changed with the joint tool
+    if (o.type === 'model' && o.data.rig !== r.data.rig) { if (r.data.rig) o.data.rig = r.data.rig; else delete o.data.rig; await rebuildModelObj(o, false); }
   }
   const order = u.objs.map((r) => r.id); objects.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
   for (const [id, t] of Object.entries(u.rest || {})) if (nodes.has(id)) restPose.set(id, t);
@@ -913,6 +952,13 @@ canvas.addEventListener('pointerup', (e) => {
   if (moved > 6 || e.button !== 0) return;
   rayFrom(e);
   if (drawingPath) { addPathPoint(); return; }
+  if (jt.mode && jtObj()) {
+    // the joint tool waits for a click on the model
+    const obj = jtObj(), list = []; obj.root.traverse((m) => { if (m.isMesh) { if (m.isSkinnedMesh) m.boundingSphere = null; list.push(m); } });
+    const h = raycaster.intersectObjects(list, false)[0];
+    if (h) jointToolClick(h); else toast('Click on the model itself');
+    return;
+  }
   const targets = [];
   scene.traverse((o) => { if (o.isMesh && o.userData.pick && isShown(o)) { if (o.isSkinnedMesh) o.boundingSphere = null; targets.push(o); } });
   const hit = raycaster.intersectObjects(targets, false)[0];
@@ -1135,7 +1181,7 @@ function addBreath(frame) {
     const period = 3.2 + (h % 100) / 100, phase = (h % 997) / 997 * Math.PI * 2;  // everyone breathes at their own pace
     const b = Math.sin(frame / state.fps * Math.PI * 2 / period + phase), up = (b + 1) / 2;
     const J = o.joints;
-    if (o.type === 'mob') { turn(J.body, [1, 0, 0], 0.012 * b); turn(J.head, [1, 0, 0], -0.015 * b); continue; }
+    if (o.type === 'mob' || familyOf(o) !== 'humanoid') { turn(J.body, [1, 0, 0], 0.012 * b); turn(J.head, [1, 0, 0], -0.015 * b); continue; }
     turn(J.body, [1, 0, 0], -0.012 * b);     // the chest rises
     turn(J.head, [1, 0, 0], 0.014 * b);      // the head stays steady
     turn(J.armL, [0, 0, 1], 0.03 * up);      // shoulders lift a little
@@ -1638,9 +1684,13 @@ function updateSelUI() {
     $('selKind').textContent = cam ? 'Move it, or use a camera move below' : (obj.scanLabel || { pixel: '🟩 Minecraft-style character', blocky: '🟨 Roblox-style character', block: '🧱 Block', mob: '🐾 ' + (MOBS[obj.data.mob]?.label || 'Animal'), light: obj.data.kind === 'spot' ? '🔦 Spotlight (invisible in the video)' : '💡 Lamp light (invisible in the video)', build: '🏠 Build (many blocks that move together)' }[obj.type] || '');
   }
   const oneChar = !many && isCharacter(obj);
-  $('bodyMap').hidden = !oneChar;
+  const human = oneChar && familyOf(obj) === 'humanoid';
+  $('bodyMap').hidden = !human;
+  $('jointChips').hidden = !oneChar || human;
+  if (oneChar && !human) drawJointChips(obj);
+  refreshPresetGrid(chars);
   $('poseTools').hidden = !(oneChar || (many && chars.length));
-  if (oneChar) for (const b of document.querySelectorAll('#bodyMap [data-j]')) {
+  if (human) for (const b of document.querySelectorAll('#bodyMap [data-j]')) {
     const [j, label] = mapButton(obj, b.dataset.j);
     if (!b.dataset.label) b.dataset.label = b.textContent;
     b.textContent = label || b.dataset.label;
@@ -1674,7 +1724,7 @@ function updateSelUI() {
   $('lookWear').hidden = !(obj && hasFace(obj) && !many);
   $('lookHold').hidden = !(obj && isCharacter(obj) && !many);
   if (!$('lookHold').hidden) {
-    const mouth = obj.type === 'mob' && obj.quad;
+    const mouth = mouthOnly(obj);
     $('holdL').parentElement.hidden = mouth;
     $('holdR').previousSibling.textContent = mouth ? '🦴 Mouth holds (from this frame on) ' : '✋ Right hand holds (from this frame on) ';
     const now = (h) => { const k = obj.data.holdKeys ? heldAt(obj, h, state.frame) : null; return k ? k[2] : ''; };
@@ -1684,6 +1734,7 @@ function updateSelUI() {
   if (obj && obj.type === 'blocky') $('partColor').value = obj.data.colors[colorKey(partName() === 'root' ? 'body' : partName())] || '#ffffff';
   $('btnDelete').hidden = cam; $('btnDuplicate').hidden = cam; $('btnResetPart').hidden = many;
   updateFaceUI();
+  updateJointTool();
 }
 function partName() { const obj = selObj(); if (!obj) return null; return Object.keys(obj.joints).find((k) => obj.joints[k] === selected.nodeId) || null; }
 function updateFaceUI() {
@@ -1699,12 +1750,11 @@ function updateFaceUI() {
 
 // animals use the same body map: a dog's arm buttons pick its front legs, the elbow button its tail…
 const MOB_BUTTONS = {
-  quad: { armR: ['legFR', 'Front leg'], armL: ['legFL', 'Front leg'], legR: ['legBR', 'Back leg'], legL: ['legBL', 'Back leg'], forearmR: ['tail', 'Tail'] },
   villager: { armR: ['arms', 'Arms'] },
 };
 function mapButton(o, j) {
   if (o.type !== 'mob') return [j];
-  const m = MOB_BUTTONS[o.quad ? 'quad' : o.data.mob] || {};
+  const m = MOB_BUTTONS[o.data.mob] || {};
   return m[j] || [j];
 }
 for (const b of document.querySelectorAll('#bodyMap [data-j]')) b.onclick = () => { const o = selObj(); const j = o && mapButton(o, b.dataset.j)[0]; if (o && o.joints[j]) selectNode(o.joints[j]); };
@@ -1713,12 +1763,256 @@ $('modeMove').onclick = () => setMode('translate');
 $('modeTurn').onclick = () => setMode('rotate');
 $('modeSize').onclick = () => setMode('scale');
 
-// ready-made moves
-for (const P of PRESETS) {
-  const b = document.createElement('button'); b.innerHTML = `<b>${P.emoji}</b>${P.label}`; b.title = P.label + (P.loop ? ' (repeats)' : '');
-  b.onclick = () => presetOnSelection(P);
-  $('presetGrid').appendChild(b);
+// animals (and anything that is not a person): a list of all its parts, by name
+function drawJointChips(obj) {
+  const box = $('jointChips'); box.innerHTML = '';
+  const head = document.createElement('div'); head.className = 'tip'; head.textContent = (FAMILY_LABEL[familyOf(obj)] || '') + ' · pick a part:'; box.appendChild(head);
+  for (const p of obj.parts) {
+    if (p.label.startsWith('🦴')) continue;
+    const b = document.createElement('button');
+    const name = Object.keys(obj.joints).find((k) => obj.joints[k] === p.nodeId);
+    b.textContent = name === 'root' ? '🐾 Whole body' : p.label; b.dataset.node = p.nodeId;
+    if (name === 'root') b.className = 'jc-whole';
+    b.classList.toggle('on', p.nodeId === selected.nodeId);
+    b.onclick = () => selectNode(p.nodeId);
+    box.appendChild(b);
+  }
 }
+// ===========================================================================
+// The joint tool (uploaded models): fix what the scanner found, or add joints by hand.
+// Everything is kept in obj.data.rig and used again each time the model is opened.
+// ===========================================================================
+const jt = { sel: null, mode: null }; // mode: 'pivot' (click where it bends) or 'pieces' (click the pieces that go with it)
+const jtMarkers = new THREE.Group(); editorOnly.add(jtMarkers);
+const jtDot = new THREE.SphereGeometry(1, 12, 8);
+const jtMat = new THREE.MeshBasicMaterial({ color: 0xffcc33, depthTest: false, transparent: true, opacity: 0.9 });
+const jtMatOn = new THREE.MeshBasicMaterial({ color: 0xff3355, depthTest: false, transparent: true, opacity: 0.95 });
+const angleOf = (q) => 2 * Math.atan2(q.y, q.w);
+const jtObj = () => { const o = selObj(); return o && o.type === 'model' && !multi.length ? o : null; };
+const nameOfNode = (obj, nodeObj) => Object.keys(obj.joints).find((k) => k !== 'root' && nodes.get(obj.joints[k]) === nodeObj);
+
+// read the joints the model has now, as a rig the tool can change
+function rigFromObject(obj) {
+  const model = obj._model, rig = { family: familyOf(obj), face: angleOf(obj.F), joints: {} };
+  if (!model) return rig;
+  model.updateWorldMatrix(true, true);
+  const byNode = new Map();
+  for (const [n, id] of Object.entries(obj.joints)) if (n !== 'root') byNode.set(nodes.get(id), n);
+  const ownerOf = (o) => { for (let p = o; p && p !== model; p = p.parent) if (byNode.has(p)) return byNode.get(p); return null; };
+  for (const [node, n] of byNode) {
+    if (node.isBone) { rig.joints[n] = { bone: node.userData.rawBone }; continue; }
+    const par = node.parent ? ownerOf(node.parent) : null;
+    rig.joints[n] = { at: model.worldToLocal(node.getWorldPosition(new THREE.Vector3())).toArray().map((v) => +v.toFixed(5)), parent: par, pieces: [] };
+  }
+  let sliced = false;
+  model.traverse((m) => {
+    if (!m.isMesh || m.isSkinnedMesh) return;
+    const n = ownerOf(m); if (!n || !rig.joints[n] || rig.joints[n].bone !== undefined) return;
+    let keys;
+    if (m.userData.srcTri) { if (m.userData.srcTri.some((k) => !k)) { sliced = true; return; } keys = [...new Set(m.userData.srcTri)]; }
+    else { const l = islandsOf(m); keys = l ? l.map((is) => is.key) : []; }
+    rig.joints[n].pieces.push(...keys);
+  });
+  if (sliced) rig.sliced = true;
+  return rig;
+}
+async function rebuildModelObj(obj, pick = true) {
+  const pose = pack(obj.root), rootRest = restPose.get(obj.joints.root);
+  const oldNames = Object.keys(obj.joints);
+  selectNode(null); // let go of the move arrows before the old parts go away
+  scene.remove(obj.root);
+  for (const p of obj.parts) { nodes.delete(p.nodeId); restPose.delete(p.nodeId); }
+  await buildModel(obj);
+  unpack(obj.root, pose); if (rootRest) restPose.set(obj.joints.root, rootRest);
+  if (obj.data.faces || obj.data.glow) applyLook(obj);
+  scene.add(obj.root);
+  // keys of joints that are gone are dropped
+  for (const n of oldNames) if (!obj.joints[n]) for (const [f, k] of [...keys]) { delete k[obj.id + '/' + n]; if (!Object.keys(k).length) keys.delete(f); }
+  tracksDirty = true; evaluate(state.frame);
+  if (pick) { selectNode(obj.joints.root); changed(); }
+}
+async function setRig(obj, rig, msg) {
+  pushUndo();
+  obj.data.rig = rig;
+  await rebuildModelObj(obj);
+  if (msg) toast(msg);
+}
+function jtRoles(fam) { return FAMILY_ROLES[fam] || FAMILY_ROLES.quad; }
+function updateJointTool() {
+  const obj = jtObj(), sec = $('secJoints');
+  sec.hidden = !obj;
+  if (!obj) { jtSetMode(null); jtMarkers.clear(); return; }
+  const fam = familyOf(obj), rig = rigFromObject(obj);
+  $('jtFamily').value = fam;
+  const names = Object.keys(rig.joints);
+  if (jt.sel && !names.includes(jt.sel)) jt.sel = null;
+  $('jtInfo').textContent = obj.kind === 'object' && !names.length
+    ? 'No joints were found. Pick a body type, then add joints: ➕ Add joint, click where it bends, then click the pieces that move with it.'
+    : (obj.data.rig && obj.data.rig.joints ? 'Joints set by hand. ' : 'The app found these joints by itself. ') + 'Click one to change it, or add more.';
+  const list = $('jtList'); list.innerHTML = '';
+  for (const n of names) {
+    const b = document.createElement('button'); b.textContent = jointLabel(n) + (rig.joints[n].bone !== undefined ? ' 🦴' : '');
+    b.classList.toggle('on', n === jt.sel); b.title = 'Change the ' + jointLabel(n).toLowerCase();
+    b.onclick = () => { jt.sel = n === jt.sel ? null : n; jtSetMode(null); if (jt.sel) selectNode(obj.joints[n]); updateJointTool(); };
+    list.appendChild(b);
+  }
+  if (!names.length) list.innerHTML = '<div class="tip">No joints yet.</div>';
+  $('jtEdit').hidden = !jt.sel;
+  if (jt.sel) {
+    const roles = [...new Set([jt.sel, ...jtRoles(fam).filter((r) => !rig.joints[r])])];
+    $('jtRole').innerHTML = roles.map((r) => `<option value="${r}">${jointLabel(r)}</option>`).join('') + '<option value="@other">Something else…</option>';
+    $('jtRole').value = jt.sel;
+    const isUnder = (a, b) => { for (let p = a, i = 0; p && i < 50; p = rig.joints[p] && rig.joints[p].parent, i++) if (p === b) return true; return false; };
+    $('jtParent').innerHTML = '<option value="">— the whole thing —</option>' + names.filter((n) => n !== jt.sel && !isUnder(n, jt.sel)).map((n) => `<option value="${n}">${jointLabel(n)}</option>`).join('');
+    $('jtParent').value = rig.joints[jt.sel].parent || '';
+    const bone = rig.joints[jt.sel].bone !== undefined;
+    $('jtParent').disabled = bone; $('jtPieces').hidden = bone || rig.sliced;
+    $('jtPivot').textContent = bone ? '🦴 Pick another bone' : '📍 Move bending point';
+  }
+  const free = jtRoles(fam).filter((r) => !rig.joints[r]);
+  $('jtNewRole').innerHTML = free.map((r) => `<option value="${r}">${jointLabel(r)}</option>`).join('') + '<option value="@other">Something else…</option>';
+  $('jtAdd').disabled = !!rig.sliced;
+  drawJtMarkers();
+}
+function drawJtMarkers() {
+  jtMarkers.clear();
+  const obj = jtObj(); if (!obj || $('secJoints').hidden || !$('secJoints').open) return;
+  const box = new THREE.Box3().setFromObject(obj.root), r = Math.max(0.015, box.getSize(new THREE.Vector3()).length() * 0.012);
+  for (const [n, id] of Object.entries(obj.joints)) {
+    if (n === 'root') continue;
+    const m = new THREE.Mesh(jtDot, n === jt.sel ? jtMatOn : jtMat); m.renderOrder = 999;
+    m.scale.setScalar(n === jt.sel ? r * 1.6 : r); nodes.get(id).getWorldPosition(m.position);
+    jtMarkers.add(m);
+  }
+}
+function jtSetMode(mode) {
+  jt.mode = mode;
+  $('jtDone').hidden = !mode;
+  $('jtPivot').classList.toggle('on', mode === 'pivot'); $('jtPieces').classList.toggle('on', mode === 'pieces');
+  if (mode === 'pivot') toast('📍 Click on the model where the ' + jointLabel(jt.sel).toLowerCase() + ' bends');
+  if (mode === 'pieces') toast('🧩 Click the pieces that move with the ' + jointLabel(jt.sel).toLowerCase() + '. Click one again to give it back to the body. ✅ Done when finished.');
+}
+// a click on the model while the tool waits for one
+async function jointToolClick(hit) {
+  const obj = jtObj(); if (!obj || !jt.sel) return;
+  const rig = rigFromObject(obj), j = rig.joints[jt.sel]; if (!j) return;
+  const model = obj._model;
+  if (jt.mode === 'pivot') {
+    if (j.bone !== undefined) {
+      // the bone nearest to the click
+      let best = null, bd = Infinity; model.traverse((b) => { if (b.isBone) { const d = b.getWorldPosition(new THREE.Vector3()).distanceTo(hit.point); if (d < bd) { bd = d; best = b; } } });
+      if (best) j.bone = best.userData.rawBone;
+    } else j.at = model.worldToLocal(hit.point.clone()).toArray().map((v) => +v.toFixed(5));
+    rig.joints[jt.sel] = j;
+    await setRig(obj, rig, '📍 Moved. Try a ready-made move to see it bend.');
+    if (j.bone === undefined) { jtSetMode('pieces'); }
+    updateJointTool(); return;
+  }
+  if (jt.mode === 'pieces') {
+    // which piece was clicked
+    let key = null;
+    const m = hit.object, tri = hit.faceIndex;
+    if (m.userData.srcTri) key = m.userData.srcTri[tri];
+    else if (m.userData.rawIndex !== undefined) { const l = islandsOf(m); const is = l && l.find((x) => x.tris.includes(tri)); key = is && is.key; }
+    if (!key) { toast('That part cannot be picked on its own (it is one solid piece with the rest)'); return; }
+    const had = j.pieces.includes(key);
+    for (const n of Object.keys(rig.joints)) if (rig.joints[n].pieces) rig.joints[n].pieces = rig.joints[n].pieces.filter((k) => k !== key);
+    if (!had) j.pieces.push(key);
+    else if (rig.joints.body && jt.sel !== 'body') rig.joints.body.pieces.push(key);
+    await setRig(obj, rig, had ? 'Piece given back' : '🧩 Piece added to the ' + jointLabel(jt.sel).toLowerCase());
+    updateJointTool();
+  }
+}
+$('secJoints').addEventListener('toggle', () => { if (!$('secJoints').open) jtSetMode(null); drawJtMarkers(); });
+$('jtFamily').onchange = async (e) => {
+  const obj = jtObj(); if (!obj) return;
+  const rig = obj.data.rig && obj.data.rig.joints ? rigFromObject(obj) : { family: familyOf(obj), face: angleOf(obj.F) };
+  rig.family = e.target.value;
+  await setRig(obj, rig, '✅ Body type: ' + e.target.selectedOptions[0].text + '. Its ready-made moves changed.');
+  updateJointTool();
+};
+const turnFront = async (a) => {
+  const obj = jtObj(); if (!obj) return;
+  const rig = obj.data.rig && obj.data.rig.joints ? rigFromObject(obj) : { family: familyOf(obj), face: angleOf(obj.F) };
+  rig.face = (rig.face || 0) + a;
+  await setRig(obj, rig, a === Math.PI ? '↔️ Front and back swapped' : '↪️ Front turned a quarter');
+  updateJointTool();
+};
+$('jtTurn').onclick = () => turnFront(Math.PI / 2);
+$('jtFlip').onclick = () => turnFront(Math.PI);
+$('jtPivot').onclick = () => jtSetMode(jt.mode === 'pivot' ? null : 'pivot');
+$('jtPieces').onclick = () => jtSetMode(jt.mode === 'pieces' ? null : 'pieces');
+$('jtDone').onclick = () => { jtSetMode(null); toast('✅ Done'); };
+const askName = async () => {
+  const n = prompt('Name of the joint (for example: ear, jaw, trunk):', ''); if (!n) return null;
+  return n.trim().replace(/[^\w]+/g, '_').slice(0, 24) || null;
+};
+$('jtRole').onchange = async (e) => {
+  const obj = jtObj(); if (!obj || !jt.sel) return;
+  let to = e.target.value; if (to === '@other') to = await askName();
+  if (!to || to === jt.sel) { updateJointTool(); return; }
+  const rig = rigFromObject(obj);
+  if (rig.joints[to]) { toast('There is already a ' + jointLabel(to).toLowerCase()); updateJointTool(); return; }
+  rig.joints[to] = rig.joints[jt.sel]; delete rig.joints[jt.sel];
+  for (const j of Object.values(rig.joints)) if (j.parent === jt.sel) j.parent = to;
+  const was = jt.sel; jt.sel = to;
+  await setRig(obj, rig, '✏️ ' + jointLabel(was) + ' is now the ' + jointLabel(to).toLowerCase());
+  updateJointTool();
+};
+$('jtParent').onchange = async (e) => {
+  const obj = jtObj(); if (!obj || !jt.sel) return;
+  const rig = rigFromObject(obj); rig.joints[jt.sel].parent = e.target.value || null;
+  await setRig(obj, rig, '🔗 Changed'); updateJointTool();
+};
+$('jtDelete').onclick = async () => {
+  const obj = jtObj(); if (!obj || !jt.sel) return;
+  const rig = rigFromObject(obj), gone = rig.joints[jt.sel];
+  delete rig.joints[jt.sel];
+  for (const j of Object.values(rig.joints)) if (j.parent === jt.sel) j.parent = gone.parent || null;
+  if (gone.pieces && rig.joints.body) rig.joints.body.pieces.push(...gone.pieces);
+  const was = jt.sel; jt.sel = null; jtSetMode(null);
+  await setRig(obj, rig, '🗑️ ' + jointLabel(was) + ' removed'); updateJointTool();
+};
+$('jtAdd').onclick = async () => {
+  const obj = jtObj(); if (!obj) return;
+  let name = $('jtNewRole').value; if (name === '@other') name = await askName(); if (!name) return;
+  const rig = rigFromObject(obj);
+  if (!obj._model) return;
+  if (rig.joints[name]) { toast('It already has that joint'); return; }
+  const c = obj._model.worldToLocal(new THREE.Box3().setFromObject(obj._model).getCenter(new THREE.Vector3()));
+  // a model with a skeleton: the new joint is a bone (the nearest one to where you click)
+  const skinned = Object.values(rig.joints).some((j) => j.bone !== undefined) || (() => { let s = false; obj._model.traverse((m) => { if (m.isSkinnedMesh) s = true; }); return s; })();
+  if (skinned) { let b0 = null; obj._model.traverse((b) => { if (b.isBone && !b0) b0 = b; }); if (!b0) return; rig.joints[name] = { bone: b0.userData.rawBone }; }
+  else rig.joints[name] = { at: c.toArray(), parent: defaultParent(name, rig.family, rig.joints), pieces: [] };
+  jt.sel = name;
+  await setRig(obj, rig, '➕ Added');
+  updateJointTool(); jtSetMode('pivot');
+};
+$('jtAuto').onclick = async () => {
+  const obj = jtObj(); if (!obj) return;
+  if (!obj.data.rig) { toast('These joints are already the ones the app found'); return; }
+  if (!(await ask('Forget the joints you set and let the app find them again?', { yes: 'Find again' }))) return;
+  pushUndo(); delete obj.data.rig; jt.sel = null; jtSetMode(null);
+  await rebuildModelObj(obj); toast('🔄 ' + obj.scanLabel); updateJointTool();
+};
+
+// ready-made moves: the list changes with the body type of what is picked
+let presetKey = null;
+function refreshPresetGrid(chars = []) {
+  const fams = [...new Set(chars.map(familyOf))];
+  const fam = fams.length === 1 ? fams[0] : 'humanoid';
+  const key = fams.length > 1 ? 'mixed' : fam;
+  if (key === presetKey) return; presetKey = key;
+  const grid = $('presetGrid'); grid.innerHTML = '';
+  // with different body types picked together, show the moves they all share
+  const list = key === 'mixed' ? presetsFor('humanoid').filter((P) => fams.every((f) => presetsFor(f).some((q) => q.id === P.id))) : presetsFor(fam);
+  for (const P of list) {
+    const b = document.createElement('button'); b.innerHTML = `<b>${P.emoji}</b>${P.label}`; b.title = P.label + (P.loop ? ' (repeats)' : '');
+    b.onclick = () => presetOnSelection(P);
+    grid.appendChild(b);
+  }
+}
+refreshPresetGrid();
 for (const b of document.querySelectorAll('#repeatSeg button')) b.onclick = () => {
   state.repeat = +b.dataset.n; for (const x of document.querySelectorAll('#repeatSeg button')) x.classList.toggle('on', x === b);
 };
@@ -1726,6 +2020,12 @@ for (const b of document.querySelectorAll('#repeatSeg button')) b.onclick = () =
 // copy / paste / mirror pose
 let poseClip = null;
 const MIRROR = { armL: 'armR', armR: 'armL', forearmL: 'forearmR', forearmR: 'forearmL', legL: 'legR', legR: 'legL', shinL: 'shinR', shinR: 'shinL' };
+// left ↔ right for any joint name: armL ↔ armR, legFL ↔ legFR, leg2L ↔ leg2R, wingL ↔ wingR
+function mirrorName(name, have) {
+  if (MIRROR[name]) return MIRROR[name];
+  const m = name.replace(/L(\d*)$/, 'R$1') !== name ? name.replace(/L(\d*)$/, 'R$1') : name.replace(/R(\d*)$/, 'L$1');
+  return have && !have[m] ? name : m;
+}
 function copyPose() {
   const o = selObj(); if (!isCharacter(o) || multi.length) return;
   poseClip = {}; for (const name of Object.keys(o.joints)) if (name !== 'root') poseClip[name] = charQ(o, name).toArray();
@@ -1739,7 +2039,7 @@ function pastePose(mirror = false) {
   for (const o of list) {
     for (const name of Object.keys(o.joints)) {
       if (name === 'root') continue;
-      const src = mirror ? (MIRROR[name] || name) : name;
+      const src = mirror ? mirrorName(name, poseClip) : name;
       if (!poseClip[src]) continue;
       const q = new THREE.Quaternion().fromArray(poseClip[src]);
       if (mirror) { q.y = -q.y; q.z = -q.z; }
@@ -1959,7 +2259,7 @@ for (const [id, hand] of [['holdR', 'R'], ['holdL', 'L']]) {
   const sel = $(id); sel.innerHTML = '<option value="">— nothing —</option>' + ALL_ITEMS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
   sel.onchange = () => {
     const o = selObj(); if (!o || !isCharacter(o)) return;
-    pushUndo(); setHold(o, state.frame, hand === 'R' && o.type === 'mob' && o.quad ? 'mouth' : hand, sel.value || null);
+    pushUndo(); setHold(o, state.frame, hand === 'R' && mouthOnly(o) ? 'mouth' : hand, sel.value || null);
     toast(sel.value ? 'Holding it from frame ' + state.frame + ' on. Pick "nothing" on a later frame to put it away.' : 'Empty hand from frame ' + state.frame + '.');
   };
 }
@@ -1972,7 +2272,7 @@ $('btnClips').onclick = async () => {
 };
 $('addPixel').onclick = () => addAndPlace('pixel', {});
 $('addBlocky').onclick = () => addAndPlace('blocky', {});
-for (const m of ['dog', 'golem', 'villager']) $('add' + m[0].toUpperCase() + m.slice(1)).onclick = () => addAndPlace('mob', { mob: m });
+for (const m of ['dog', 'golem', 'villager', 'cat', 'horse', 'bird', 'chicken', 'fish', 'snake', 'spider', 'bee']) $('add' + m[0].toUpperCase() + m.slice(1)).onclick = () => addAndPlace('mob', { mob: m });
 $('addBlock').onclick = () => addAndPlace('block', { blockType: $('blockType').value, name: $('blockType').selectedOptions[0].text + ' block' });
 $('addUpload').onclick = () => $('fileUpload').click();
 $('fileUpload').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) handleFile(f); };
@@ -2514,7 +2814,7 @@ function describeScene() {
 const aiApi = {
   find: findObj,
   async add(a) {
-    const type = { minecraft: 'pixel', roblox: 'blocky', block: 'block', dog: 'mob', golem: 'mob', villager: 'mob', build: 'build' }[a.what];
+    const type = { minecraft: 'pixel', roblox: 'blocky', block: 'block', dog: 'mob', golem: 'mob', villager: 'mob', cat: 'mob', horse: 'mob', bird: 'mob', chicken: 'mob', fish: 'mob', snake: 'mob', spider: 'mob', bee: 'mob', build: 'build' }[a.what];
     if (!type) throw new Error('"what" must be minecraft, roblox, block, build, dog, golem or villager');
     if (type === 'build') { // many blocks as one thing: "blocks" like the ready-made worlds use
       const at = a.at || [0, 0], o = await addAndPlace('build', { name: a.name || 'Build', blocks: a.blocks || [], lights: a.lights }, new THREE.Vector3(at[0], a.y || 0, at[1]));
@@ -2543,8 +2843,8 @@ const aiApi = {
     tracksDirty = true;
   },
   move(o, id, frame, times, forward) {
-    const P = PRESETS.find((p) => p.id === id); if (!P) throw new Error('unknown move ' + id);
     if (!isCharacter(o)) throw new Error(o.name + ' is not a character');
+    const P = findPreset(familyOf(o), id); if (!P) throw new Error('unknown move ' + id + ' for a ' + familyOf(o) + ' (it can do: ' + presetsFor(familyOf(o)).map((p) => p.id).join(' ') + ')');
     applyPreset(o, P, { start: frame, times, forward });
   },
   path(o, frame, points, move, speed) {
@@ -2698,6 +2998,11 @@ window.blocky = {
   // a texture pack: { textureName: 'data:image/png;…' } (also 'name.top' / 'name.side' / 'name.front' / 'name.bottom')
   setTexturePack: (p) => { plantMats.clear(); return applyTexturePack(p); }, getTexturePack: () => texturePack,
   // where a thing is on the screen (for tools that click the page): blocky.where('Steve') → {x, y}
+  // where a point in the 3D world is on the screen: blocky.toScreen([x, y, z]) → {x, y}
+  toScreen(pt) {
+    const v = new THREE.Vector3(...pt).project(activeCam()); const r = canvas.getBoundingClientRect(), vr = viewRect();
+    return { x: Math.round(r.left + vr.x + (v.x + 1) / 2 * vr.w), y: Math.round(r.top + vr.y + (1 - v.y) / 2 * vr.h) };
+  },
   where(name) {
     const o = findObj(name); if (!o) return null;
     const v = new THREE.Box3().setFromObject(o.root).getCenter(new THREE.Vector3()); v.project(activeCam());

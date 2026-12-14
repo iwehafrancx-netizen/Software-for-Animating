@@ -11,13 +11,13 @@ Distances are in blocks (1 block = 1 unit). The ground is at height 0. A charact
 ADD THINGS
 {"do":"add","what":"minecraft","name":"Steve","at":[0,0],"turn":0}
 {"do":"add","what":"roblox","name":"Noob","at":[2,0]}
-{"do":"add","what":"dog","name":"Biscuit","at":[1,1]}           what: minecraft roblox block dog golem villager
+{"do":"add","what":"dog","name":"Biscuit","at":[1,1]}           what: minecraft roblox block dog golem villager cat horse bird chicken fish snake spider bee
 {"do":"add","what":"build","name":"Arrow","blocks":[[0,0,0,"planks",0.06,0.06,0.6]],"at":[0,0]}   many blocks as one thing ([x,y,z,texture,sx,sy,sz])
 {"do":"add","what":"block","block":"stone","at":[3,-2]}      block: grass dirt stone planks log sand brick leaves
 {"do":"wear","who":"Noob","items":["baconHair","shades"]}   items (the full list it wears): baconHair hair guestCap hood hardHat crown shades cape goldChain toolBelt
 {"do":"hold","who":"Steve","frame":30,"item":"diamond_sword","hand":"R","grip":"forward"}   "item":"none" = empty hand
    items: diamond_sword iron_sword wooden_sword diamond_pickaxe bow arrow stick bread cookie carrot potato emerald apple diamond iron_ingot banHammer laserSword plug wrapper
-   hand: R L mouth (a dog holds things in its mouth) · grip: forward up down
+   hand: R L mouth (animals hold things in the mouth) · grip: forward up down
 {"do":"delete","who":"Noob"}
 {"do":"clear"}                                                 remove everything and start empty
 
@@ -32,7 +32,10 @@ PLACE / POSE (saved on a frame)
 
 READY-MADE MOVES (start at "frame")
 {"do":"move","who":"Steve","move":"run","frame":0,"times":2,"forward":true}
-   moves: idle walk run jump dance wave cheer mine zombie sneak sit fall
+   moves (people, golem, villager): idle walk run jump dance wave cheer mine zombie sneak sit fall
+   four legs (dog cat horse): idle walk run jump sit lie wag sniff · birds (bird chicken): idle walk peck flap fly glide
+   fish: walk(=swim) run(=fast swim) idle(=float) jump(=leap) · snake: walk(=slither) idle(=sway) strike
+   spider: walk run idle jump(=pounce) · bee: walk fly idle flap
 {"do":"path","who":"Steve","frame":0,"points":[[0,0],[4,2],[6,6]],"move":"walk","speed":"normal"}
    walks/runs along the points, turning to follow them. move: walk run sneak zombie glide (glide = slide, for objects)
    speed: slow normal fast

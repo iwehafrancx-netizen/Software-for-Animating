@@ -232,3 +232,15 @@ This time the crack opens much bigger, and something huge steps through toward t
   - Lessons: a camera placed by "close shot in front of X" often ends up inside a house or behind another character; in a crowded village,
     set cameras by hand and check every shot with a snapshot. Hide/appear need a hold key first or a character slides across the map.
   - Honest length: the finished Part 1 is about 9 minutes, not the 16–17 first planned. Each section was kept tight rather than padded.
+
+- 14 Dec 2026: animals.
+  - Eight new built-in animals: cat, horse, bird, chicken, fish, snake, spider and bee. Each has a body type, and each body type has its own
+    ready-made moves (four legs: stand, walk, gallop, jump, sit, lie down, wag, sniff; birds: hop, peck, flap, fly, glide; fish: swim, fast swim,
+    float, leap; snake: slither, sway, strike; spider: crawl, run, wait, pounce; bee: crawl, fly, rest, buzz). The dog now uses the four-leg moves.
+  - Uploads: when a model is not a person, the scanner looks for an animal. It reads bone and piece names (front/back, left/right, leg, wing,
+    fin, tail…), or, for box models, where the pieces are (legs reach the ground, the head is the thicker end, flat side pieces are wings or fins).
+    One long smooth piece is cut into slices and becomes a snake. Tested with a rigged fox model and with box models of all the built-in animals.
+  - The joint tool lets you change the body type, turn the front, rename, move, add or remove joints and pick which pieces move with each one.
+    It is saved with the project.
+  - Limits: a model that is one solid piece with no skeleton can only be rigged as a snake (if it is long). Anything else needs separate pieces
+    or bones before joints can be added.

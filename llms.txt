@@ -5,8 +5,10 @@
 Main features:
 
 - Minecraft and Roblox style characters with elbows and knees
-- Upload .glb, .fbx or .obj models (auto-rigged) and .png skins
-- 12 ready-made moves
+- Upload .glb, .fbx or .obj models (auto-rigged as a person or an animal) and .png skins
+- Animals: dog, cat, horse, bird, chicken, fish, snake, spider, bee (plus golem and villager), each with moves for its body type
+- A joint tool to fix or add joints on uploaded models by clicking on them
+- 12 ready-made moves for people, and more for each animal body type
 - Walk along a drawn path
 - 18 face expressions and separate eye, brow and mouth parts
 - Auto talk and auto blink

@@ -45,6 +45,14 @@
       <button class="tile" id="addDog" title="Add a dog (a pet that walks on four legs)"><span class="ico">🐕</span>Dog</button>
       <button class="tile" id="addGolem" title="Add an iron golem (a big, strong village guard)"><span class="ico">🗿</span>Golem</button>
       <button class="tile" id="addVillager" title="Add a villager (big nose, arms folded)"><span class="ico">👃</span>Villager</button>
+      <button class="tile" id="addCat" title="Add a cat (four legs and a long tail)"><span class="ico">🐈</span>Cat</button>
+      <button class="tile" id="addHorse" title="Add a horse (four legs with knees, a long neck)"><span class="ico">🐎</span>Horse</button>
+      <button class="tile" id="addBird" title="Add a small bird that can hop, peck and fly"><span class="ico">🐦</span>Bird</button>
+      <button class="tile" id="addChicken" title="Add a chicken"><span class="ico">🐔</span>Chicken</button>
+      <button class="tile" id="addFish" title="Add a fish that swims"><span class="ico">🐟</span>Fish</button>
+      <button class="tile" id="addSnake" title="Add a snake with a bendy body"><span class="ico">🐍</span>Snake</button>
+      <button class="tile" id="addSpider" title="Add a spider (eight legs)"><span class="ico">🕷️</span>Spider</button>
+      <button class="tile" id="addBee" title="Add a bee (six legs and wings)"><span class="ico">🐝</span>Bee</button>
     </div>
     <label class="field">Block type
       <select id="blockType" title="Which block the Block button adds">
@@ -182,6 +190,7 @@
         </div>
         <div class="bm-sides"><span>its right</span><span>its left</span></div>
       </div>
+      <div id="jointChips" class="joint-chips" hidden title="Pick a part to move or turn"></div>
       <div class="row pose-tools" id="poseTools" hidden>
         <button id="copyPose" title="Copy this character's pose (Ctrl+C)">📋 Copy pose</button>
         <button id="pastePose" title="Paste the copied pose here (Ctrl+V)">📥 Paste</button>
@@ -314,6 +323,39 @@
           <label class="field row">Glow color <input type="color" id="glowColor" value="#ffd27a"></label>
           <label class="field">Brightness <input type="range" id="glowPower" min="0" max="5" step="0.1" value="1.5" title="How strong the glow is"></label>
           <label class="field row"><span>Light up things around it</span> <input type="checkbox" id="glowLight" checked title="A real light inside it, so the ground and things nearby light up too"></label>
+        </div>
+      </details>
+
+      <details id="secJoints" class="sec" hidden>
+        <summary>🦴 Joints: fix or add</summary>
+        <div class="tip" id="jtInfo">The app found these joints by itself. If one is wrong or missing, fix it here.</div>
+        <label class="field">Body type
+          <select id="jtFamily" title="Which kind of body this is: it picks which ready-made moves it gets">
+            <option value="humanoid">🧍 Person (2 arms, 2 legs)</option><option value="quad">🐕 Four legs</option><option value="bird">🐦 Bird</option>
+            <option value="fish">🐟 Fish</option><option value="snake">🐍 Snake</option><option value="spider">🕷️ Spider (8 legs)</option><option value="insect">🐝 Insect (6 legs)</option>
+          </select>
+        </label>
+        <div class="row jt-row">
+          <button id="jtTurn" title="If it walks sideways, turn which way is its front (a quarter turn)">↪️ Turn its front</button>
+          <button id="jtFlip" title="If it walks backwards, swap its front and back">↔️ Front ↔ back</button>
+        </div>
+        <div id="jtList" class="joint-chips" title="Click a joint to change it"></div>
+        <div id="jtEdit" hidden>
+          <label class="field">This joint is the… <select id="jtRole" title="Give the joint its job (its name decides how ready-made moves turn it)"></select></label>
+          <label class="field">It hangs on <select id="jtParent" title="When that part moves, this one moves with it"></select></label>
+          <div class="row jt-row">
+            <button id="jtPivot" title="Then click on the model where this part should bend">📍 Move bending point</button>
+            <button id="jtPieces" title="Then click the pieces of the model that move with this joint">🧩 Pick its pieces</button>
+            <button id="jtDelete" title="Remove this joint (its pieces go back to the body)">🗑️ Remove</button>
+          </div>
+        </div>
+        <div class="row jt-row">
+          <select id="jtNewRole" title="Which joint to add"></select>
+          <button id="jtAdd" title="Add this joint, then click on the model where it bends">➕ Add joint</button>
+        </div>
+        <div class="row jt-row">
+          <button id="jtDone" class="hidden-when-idle" hidden title="Stop clicking on the model">✅ Done clicking</button>
+          <button id="jtAuto" title="Forget the changes and let the app find the joints again">🔄 Find them again</button>
         </div>
       </details>
 

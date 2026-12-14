@@ -46,6 +46,7 @@ Each button also has a tooltip (`title`) in plain words, and the ids below are s
 | `addPixel` | Add a Minecraft-style character ("Minecraft guy") |
 | `addBlocky` | Add a Roblox-style character ("Roblox guy") |
 | `addBlock` | Add a block of the type chosen in `blockType` (grass, dirt, stone, planks, log, sand, brick, leaves) |
+| `addDog`, `addGolem`, `addVillager`, `addCat`, `addHorse`, `addBird`, `addChicken`, `addFish`, `addSnake`, `addSpider`, `addBee` | Add a built-in animal or mob. Each body type (person, four legs, bird, fish, snake, spider, insect) has its own ready-made moves |
 | `addUpload` | Upload a file: a `.glb`, `.fbx` or `.obj` model (scanned and rigged automatically), a `.png` Minecraft skin (makes a new Minecraft guy), or a sound |
 | `soundAdd` | Add music, a voice or any sound file at the red line |
 | `recordVoice` | Record from the microphone while the animation plays. Click again to stop |
@@ -249,7 +250,7 @@ A face is `{eyes, brows, mouth, look, eye, blush, tears, sweat, pic}`. The allow
 | `js/characters.js` | Minecraft and Roblox guy rigs, skins, face drawing hooks |
 | `js/faces.js` | Face parts, the 18 expressions, face painting |
 | `js/presets.js` | Ready-made moves as functions of time |
-| `js/scanner.js` | Recognises uploaded models (bones, named parts, loose boxes) and rigs them |
+| `js/scanner.js` | Recognises uploaded models (bones, named parts, loose boxes) and rigs them. People first; if it is not a person it looks for an animal (legs, wings, fins, tail; one long smooth piece becomes a snake) |
 | `js/sound.js` | Sound clips, playback, mixing and the beat finder |
 | `js/sfx.js` | Built-in sound effects, made with math |
 | `js/captions.js` | Words on the video |
@@ -275,3 +276,19 @@ The API key must stay on the server, never in the page.
 - Builds are things with `type: "build"`: many blocks that move as one (houses, trees…). `data.blocks` entries: `[x, y, z, texture]`, `[x, y, z, texture, sx, sy, sz]` or `["fill", x0, y0, z0, x1, y1, z1, texture, height]`; `data.lights`: `[[x, y, z, color, brightness, reach]]`. See `js/worlds.js`.
 - In the 3D view, clicking a face of a block that is already picked picks that face for texturing (Ctrl+click adds faces).
 
+
+
+## Animals and the joint tool
+
+- Built-in animals are in `js/mobs.js` (`CREATURES`). Each has a `body` type: `humanoid`, `quad`, `bird`, `fish`, `snake`, `spider` or `insect`.
+- Moves for each body type are in `js/presets.js` (`FAMILY_PRESETS`). Moves share ids where it makes sense (`idle`, `walk`, `run`, `jump`, `sit`…),
+  so `{"do":"move","move":"walk"}` works for every body type (a fish swims, a snake slithers). Unknown ids give an error that lists what that animal can do.
+- Joint names for animals: `body head neck tail tail2`, four legs `legFL legFR legBL legBR` (+ `shinFL`… for lower legs), birds `wingL wingR legL legR`,
+  fish `finL finR`, snakes `seg2`…`seg12`, spiders and insects `leg1L`…`leg4R` and `knee1L`… (lower legs), `abdomen`.
+- `#jointChips`: for animals, one button per part (instead of the person-shaped `#bodyMap`).
+- `#secJoints` (uploaded models only): the joint tool.
+  - `jtFamily` sets the body type; `jtTurn` / `jtFlip` turn which way is its front.
+  - `jtList` lists the joints. Clicking one shows `jtRole` (rename), `jtParent` (what it hangs on), `jtPivot` (then click on the model where it bends; with a skeleton it picks the nearest bone), `jtPieces` (then click pieces of the model to move them with this joint) and `jtDelete`.
+  - `jtNewRole` + `jtAdd` add a joint. `jtDone` stops waiting for clicks. `jtAuto` forgets the hand-set joints and scans again.
+  - Saved in the model's `data.rig`: `{ family, face, joints: { name: { at:[x,y,z], parent, pieces:["mesh:piece"], bone } } }`, used again every time the project opens.
+- `blocky.toScreen([x,y,z])` gives where a 3D point is on the screen (for tools that click the page).
