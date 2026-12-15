@@ -8,9 +8,11 @@ import { GLTFLoader } from '../lib/addons/loaders/GLTFLoader.js';
 import { FBXLoader } from '../lib/addons/loaders/FBXLoader.js';
 import { OBJLoader } from '../lib/addons/loaders/OBJLoader.js';
 import { tex, blockMaterials, TEXTURES, textureThumb, setTexturePack } from './textures.js';
+import { canvasTexture } from './textures.js';
 import { MC_BLOCKS } from './mcblocks.js';
-import { loadOfficialBlocks, officialSkin, playerSkin, villagerSkin, MOB_SKINS, PLAYER_SKINS, PROFESSIONS, BIOMES } from './mcpack.js';
+import { officialPicture, loadOfficialBlocks, officialSkin, playerSkin, villagerSkin, MOB_SKINS, PLAYER_SKINS, PROFESSIONS, BIOMES } from './mcpack.js';
 import { MOBS, buildMobRig } from './mobs.js';
+import { OFFICIAL_MOBS, loadOfficialModel, loadOverlay, buildOfficialMob } from './mcgeo.js';
 import { ACCESSORIES, dressUp, HAIR_COLORS } from './accessories.js';
 import { applyClothes, blankTemplate, OUTFITS, outfitPictures } from './roblox.js';
 import { makeItem, clearItemCache, ALL_ITEMS, BOX_ITEMS } from './items.js';
@@ -19,6 +21,7 @@ import { createSky } from './world.js';
 import { village, town } from './worlds.js';
 import { bigVillage } from './bigvillage.js';
 import { hugeVillage } from './hugevillage.js';
+import { robloxCity } from './robloxcity.js';
 import { buildPixelGuy, buildBlockyGuy, setPixelSkin, setBlockyColor, setShirtPicture, applyFace, composeSkin, colorKey } from './characters.js';
 import { EXPRESSIONS, EYES, BROWS, MOUTHS, DEFAULT_FACE, normalizeFace, expressionFace, matchExpression } from './faces.js';
 import { PRESETS, presetsFor, findPreset, FAMILY_LABEL } from './presets.js';
@@ -249,13 +252,39 @@ async function buildCharacter(obj) {
 }
 
 // animals and mobs (dog, iron golem, villager): box models with joints, see js/mobs.js
-function buildMob(obj) {
-  const rig = buildMobRig(obj);
+async function buildMob(obj) {
+  // the game's own model (fetched from the official sample pack) when there is one; the app's copy when offline
+  let rig = null;
+  if (obj.data.geo && OFFICIAL_MOBS[obj.data.geo] && obj.data.skin) {
+    try { rig = await officialMobRig(obj); } catch (e) { console.warn('official model not loaded, using the built-in one', e); }
+  }
+  obj.official = !!rig;
+  if (!rig) rig = buildMobRig(obj);
   const M = MOBS[obj.data.mob] || MOBS.dog;
   obj.root = rig.root; obj.kind = 'mob'; obj.family = M.body || (rig.J.legFL ? 'quad' : 'humanoid'); obj.quad = obj.family === 'quad';
   // bigger animals take longer steps: size moves by how high the body is (a cat = 1)
   if (M.shape) obj.k = Math.max(0.6, Math.min(2.2, rig.J.body.userData.abs.y / (10 / 16)));
   setupJoints(obj, rig.J);
+}
+
+const skinPics = new Map();
+function skinPicture(url) {
+  if (!skinPics.has(url)) skinPics.set(url, new Promise((res, rej) => {
+    const img = new Image();
+    img.onload = () => { const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; c.getContext('2d').drawImage(img, 0, 0); res(canvasTexture(c)); };
+    img.onerror = () => { skinPics.delete(url); rej(new Error('bad skin picture')); };
+    img.src = url;
+  }));
+  return skinPics.get(url);
+}
+async function officialMobRig(obj) {
+  const key = obj.data.geo, M = OFFICIAL_MOBS[key];
+  const [model, pic] = await Promise.all([loadOfficialModel(key), skinPicture(obj.data.skin)]);
+  let overlay = null, overlayPic = null;
+  if (M.overlay) {
+    try { overlay = await loadOverlay(key); const c = await officialPicture(M.overlay[2]); overlayPic = canvasTexture(c); } catch (e) { overlay = null; }
+  }
+  return buildOfficialMob(key, model, pic, overlay, overlayPic);
 }
 
 // general shapes (box, ball, cylinder…) in one plain color
@@ -393,6 +422,7 @@ function buildBuild(obj) {
     const plant = t[0] === '+';
     const mats = plant ? [plantMaterial(t.slice(1))] : blockMaterials(t), same = mats.every((m) => m === mats[0]);
     const mesh = new THREE.InstancedMesh(plant ? crossGeo : fitBox(...size), same ? mats[0] : mats, list.length); // one material = one draw, much faster
+    mesh.userData.tex = t;
     if (plant) mesh.userData.plant = true;
     if (/water|lava/i.test(t)) mesh.userData.liquid = true; // you can stand in these
     list.forEach(([x, y, z, sx, sy, sz, turn], i) => mesh.setMatrixAt(i, m4.compose(v.set(x, y, z), q.setFromAxisAngle(UP, (turn || 0) * Math.PI / 180), sc.set(sx, sy, sz))));
@@ -409,6 +439,116 @@ function buildBuild(obj) {
   markPick(obj.root, obj.id, obj.id + '/root');
   for (const m of obj.root.children) if (m.userData.flat) m.castShadow = false;
 }
+
+// ---- ⛏️ single blocks inside a build (break, place, take out, split) ----
+let blockPick = null; // { objId, t, c (centre, in the build), s (size), q (turn), n (side clicked) }
+const blockMark = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.02, 1.02, 1.02)), new THREE.LineBasicMaterial({ color: 0xffd23f, depthTest: false }));
+blockMark.renderOrder = 40; blockMark.userData.helper = true;
+function pickBlock(obj, hit) {
+  const m = hit.object, M = new THREE.Matrix4(); m.getMatrixAt(hit.instanceId, M);
+  const c = new THREE.Vector3(), q = new THREE.Quaternion(), sz = new THREE.Vector3(); M.decompose(c, q, sz);
+  const n = hit.face ? hit.face.normal.clone().applyQuaternion(q) : new THREE.Vector3(0, 1, 0);
+  blockPick = { objId: obj.id, t: m.userData.tex, c, s: sz, q, n: new THREE.Vector3(Math.round(n.x), Math.round(n.y), Math.round(n.z)) };
+  blockMark.position.copy(c); blockMark.quaternion.copy(q); blockMark.scale.copy(sz);
+  obj.root.add(blockMark);
+}
+function clearBlockPick() { blockPick = null; if (blockMark.parent) blockMark.parent.remove(blockMark); }
+const bkName = (t) => (t[0] === '+' ? t.slice(1) : t).replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+function updateBlockUI(obj) {
+  const has = blockPick && blockPick.objId === obj.id;
+  $('bkTip').innerHTML = has ? '🟨 Picked: one <b>' + bkName(blockPick.t) + '</b> block. Break it, place a block on the side you clicked, or take it out to animate it on its own.'
+    : 'This build is made of single blocks, like in Minecraft. Click any block of it in the 3D view to pick just that block.';
+  for (const id of ['bkBreak', 'bkPlace', 'bkTake']) $(id).disabled = !has;
+  if (!$('bkType').options.length) for (const o of $('blockType').options) $('bkType').appendChild(new Option(o.textContent, o.value));
+  if (has && blockPick.t[0] !== '+' && [...$('bkType').options].some((o) => o.value === blockPick.t)) $('bkType').value = blockPick.t;
+}
+// every entry as one block: [x, bottom y, z, texture, size x, size y, size z, turn]
+function flatBlocks(list) {
+  const out = [];
+  for (const e of list || []) {
+    if (e[0] !== 'fill') { out.push(e); continue; }
+    const [, x0, y0, z0, x1, y1, z1, t, h] = e;
+    for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x++) for (let y = Math.min(y0, y1); y <= Math.max(y0, y1); y++) for (let z = Math.min(z0, z1); z <= Math.max(z0, z1); z++) out.push([x, y, z, t, 1, h || 1, 1]);
+  }
+  return out;
+}
+const near = (a, b) => Math.abs(a - b) < 1e-3;
+function findBlock(list, p) {
+  return list.findIndex((e) => e[3] === p.t && near(e[0], p.c.x) && near(e[1] + (e[5] || 1) / 2, p.c.y) && near(e[2], p.c.z));
+}
+function rebuildBuild(obj) {
+  const pose = pack(obj.root), wasPicked = selected && selected.objId === obj.id;
+  clearBlockPick(); scene.remove(obj.root);
+  buildBuild(obj); unpack(obj.root, pose);
+  if (obj.data.faces || obj.data.glow) applyLook(obj);
+  scene.add(obj.root); obj.root.updateMatrixWorld(true);
+  if (wasPicked) selectNode(obj.joints.root);
+  tracksDirty = true; evaluate(state.frame); changed();
+}
+function breakBlock() {
+  const obj = blockPick && objectById(blockPick.objId); if (!obj) return;
+  const list = flatBlocks(obj.data.blocks), i = findBlock(list, blockPick);
+  if (i < 0) { toast('Could not find that block'); return; }
+  pushUndo(); const t = blockPick.t;
+  list.splice(i, 1); obj.data = { ...obj.data, blocks: list };
+  rebuildBuild(obj); toast('⛏️ Broke one ' + bkName(t) + ' block');
+}
+function placeBlock() {
+  const obj = blockPick && objectById(blockPick.objId); if (!obj) return;
+  const t = $('bkType').value, n = blockPick.n, c = blockPick.c, s = blockPick.s;
+  // the new block sits right against the side that was clicked
+  const x = Math.round(c.x + n.x * (s.x / 2 + 0.5)), z = Math.round(c.z + n.z * (s.z / 2 + 0.5));
+  const y = n.y ? Math.round(c.y + n.y * (s.y / 2 + 0.5) - 0.5) : Math.round(c.y - s.y / 2);
+  const list = flatBlocks(obj.data.blocks);
+  if (list.some((e) => e[0] === x && e[2] === z && near(e[1], y) && (e[4] || 1) === 1)) { toast('There is already a block there'); return; }
+  pushUndo(); list.push([x, y, z, t]); obj.data = { ...obj.data, blocks: list };
+  rebuildBuild(obj); toast('➕ Placed a ' + bkName(t) + ' block');
+}
+async function takeOutBlock() {
+  const obj = blockPick && objectById(blockPick.objId); if (!obj) return;
+  if (blockPick.t[0] === '+') { toast('Plants stay in the build: use ⛏️ Break to remove them'); return; }
+  const p = blockPick, list = flatBlocks(obj.data.blocks), i = findBlock(list, p);
+  if (i < 0) return;
+  pushUndo();
+  list.splice(i, 1); obj.data = { ...obj.data, blocks: list };
+  obj.root.updateMatrixWorld(true);
+  const at = obj.root.localToWorld(p.c.clone().add(new THREE.Vector3(0, -p.s.y / 2, 0)));
+  rebuildBuild(obj);
+  const b = await addObject('block', { blockType: p.t, name: bkName(p.t) + ' block' }, null, false);
+  b.root.position.copy(at); b.root.quaternion.copy(obj.root.quaternion).multiply(p.q); b.root.scale.copy(p.s);
+  for (const pp of b.parts) restPose.set(pp.nodeId, pack(nodes.get(pp.nodeId)));
+  for (const k of keys.values()) k[b.joints.root] = pack(b.root);
+  selectNode(b.joints.root); tracksDirty = true; changed();
+  toast('✋ The block is on its own now: move it and save poses to animate it');
+}
+async function splitBuild() {
+  const obj = selObj(); if (!obj || obj.type !== 'build') return;
+  const list = flatBlocks(obj.data.blocks), solid = list.filter((e) => e[3][0] !== '+');
+  if (solid.length > 600 && !await ask('This build has ' + solid.length + ' blocks. Splitting it makes ' + solid.length + ' separate things, which can make the app slow. Split anyway?', { yes: 'Split', title: 'Split into blocks' })) return;
+  pushUndo(); obj.root.updateMatrixWorld(true);
+  const gid = 'g' + Date.now().toString(36), gname = obj.name;
+  const made = [];
+  for (const e of solid) {
+    const [x, y, z, t, sx = 1, sy = 1, sz = 1, turn = 0] = e;
+    const b = await addObject('block', { blockType: t, name: bkName(t) + ' block', group: gid, groupName: gname }, null, false);
+    b.root.position.copy(obj.root.localToWorld(new THREE.Vector3(x, y, z)));
+    b.root.quaternion.copy(obj.root.quaternion).multiply(new THREE.Quaternion().setFromAxisAngle(UP, turn * Math.PI / 180));
+    b.root.scale.set(sx, sy, sz).multiply(obj.root.scale);
+    restPose.set(b.joints.root, pack(b.root));
+    for (const k of keys.values()) k[b.joints.root] = pack(b.root);
+    made.push(b);
+  }
+  const plants = list.filter((e) => e[3][0] === '+');
+  if (plants.length) { obj.data = { ...obj.data, blocks: plants, group: gid, groupName: gname }; rebuildBuild(obj); }
+  else removeObject(obj);
+  selectMany(made.map((b) => b.id).concat(plants.length ? [obj.id] : []));
+  tracksDirty = true; changed();
+  toast('🧱 Split into ' + made.length + ' blocks. Click once for the whole thing, click again for one block.');
+}
+$('bkBreak').onclick = breakBlock;
+$('bkPlace').onclick = placeBlock;
+$('bkTake').onclick = () => takeOutBlock();
+$('bkSplit').onclick = () => splitBuild();
 
 // ---- lights: invisible in the video, only their light shows ----
 // brightness is the light's size (so it can be animated with keyframes like moving things)
@@ -621,7 +761,7 @@ async function addObject(type, data = {}, id = null, select = true) {
   if (type === 'shape') { obj.name = data.name || SHAPE_NAMES[data.shape] || 'Shape'; buildShape(obj); }
   if (type === 'model') { obj.name = data.name || 'Model'; await buildModel(obj); }
   if (type === 'armature') { obj.name = data.name || (RIG_TYPES[data.rigType] || RIG_TYPES.humanoid).label + ' bones'; buildArmatureObj(obj); }
-  if (type === 'mob') { obj.data.mob = obj.data.mob || 'dog'; obj.name = data.name || MOBS[obj.data.mob].label; buildMob(obj); }
+  if (type === 'mob') { obj.data.mob = obj.data.mob || 'dog'; obj.name = data.name || MOBS[obj.data.mob].label; await buildMob(obj); }
   if (type === 'build') { obj.name = data.name || 'Build'; buildBuild(obj); }
   if (type === 'light') { obj.name = data.name || (obj.data.kind === 'spot' ? 'Spotlight' : 'Lamp light'); buildLight(obj); }
   obj.data.name = obj.name;
@@ -1054,6 +1194,8 @@ async function restoreObjects(u) {
       for (const k of ['points', 'rigType', 'mirror']) o.data[k] = r.data[k];
       await rebuildModelObj(o, false);
     }
+    // blocks broken, placed or taken out of a build
+    if (o.type === 'build' && o.data.blocks !== r.data.blocks) { o.data.blocks = r.data.blocks; rebuildBuild(o); }
     if (o.type === 'model' && ['rig', 'armature', 'asObject', 'model', 'format', 'sculpted'].some((k) => o.data[k] !== r.data[k])) {
       for (const k of ['rig', 'armature', 'asObject', 'model', 'format', 'sculpted']) { if (r.data[k] !== undefined) o.data[k] = r.data[k]; else delete o.data[k]; }
       await rebuildModelObj(o, false);
@@ -1219,6 +1361,11 @@ canvas.addEventListener('pointerup', (e) => {
     const insideAlready = selected && !multi.length && them.includes(selected.objId);
     if (!wholeGroupPicked && !insideAlready && them.length > 1) { selectMany(them); return; }
   }
+  // a build: remember which single block was clicked (for ⛏️ Break / ➕ Place / ✋ Take out)
+  if (obj && obj.type === 'build' && hit.instanceId != null) {
+    pickBlock(obj, hit);
+    if (selected && !multi.length && selected.objId === obj.id) { updateSelUI(); return; }
+  } else clearBlockPick();
   if (nodeId === '@near') { const j = nearestJoint(obj, hit.point); nodeId = (!j || j === 'body') ? obj.joints.root : obj.joints[j]; }
   if (nodeId === '@skin') { const j = boneAtFace(hit.object, hit.face); nodeId = (!j || j === 'body') ? obj.joints.root : obj.joints[j]; }
   if (obj && selected && !multi.length && selected.nodeId === nodeId && nodeId === obj.joints.root && obj.joints.body) nodeId = obj.joints.body;
@@ -1364,7 +1511,7 @@ function resize() {
 let editorOn = true;
 // things only for making the animation (bones, lights' bulbs, the camera…) are hidden in the video
 function editorStuff(on) {
-  editorOn = on; editorOnly.visible = on; camGizmo.visible = on; gizmoHelper.visible = on; for (const b of bulbs) b.visible = on;
+  editorOn = on; editorOnly.visible = on; camGizmo.visible = on; blockMark.visible = on; gizmoHelper.visible = on; for (const b of bulbs) b.visible = on;
   for (const o of objects) if (o.type === 'armature') o.root.visible = on;
   refreshBones();
 }
@@ -1989,6 +2136,8 @@ function updateSelUI() {
   $('secLook').hidden = cam || many || (obj && ['light', 'block', 'build'].includes(obj.type));
   const lightOnly = !many && obj && obj.type === 'light';
   $('secLight').hidden = !lightOnly; if (lightOnly) updateLightUI();
+  const oneBuild = !many && !cam && obj && obj.type === 'build';
+  $('secBlocks').hidden = !oneBuild; if (oneBuild) updateBlockUI(obj); else clearBlockPick();
   $('secTex').hidden = cam || !texTargets().length || list.some((o) => o.type !== 'block' && o.type !== 'model' && o.type !== 'shape');
   if (!$('secTex').hidden) updateTexUI();
   $('secGlow').hidden = cam || !list.some((o) => o.type !== 'light');
@@ -2663,9 +2812,10 @@ const _cv = new THREE.Vector3(), _cq = new THREE.Quaternion(), _up = new THREE.V
 function updateControls() {
   const on = ctl.show && editorOn && !rw.obj && !rendering;
   ctlGroup.visible = on; if (!on) return;
-  const live = new Set();
+  const live = new Set(), picked = new Set(selObjs().map((o) => o.id));
+  // like Blender: only the character (or armature) you have clicked shows its controls
   for (const o of objects) {
-    const ok = o.joints && isCharacter(o) && o.type !== 'armature' && o.kind !== 'object' && isShown(o.root) && Object.keys(o.joints).length > 1;
+    const ok = picked.has(o.id) && o.joints && isCharacter(o) && o.kind !== 'object' && isShown(o.root) && Object.keys(o.joints).length > 1;
     if (!ok) continue;
     live.add(o.id);
     const sig = Object.keys(o.joints).join(',') + '|' + o.root.uuid;
@@ -3264,10 +3414,11 @@ $('addPerson').onclick = () => addPerson();
 $('addShape').onclick = () => addAndPlace('shape', { shape: $('shapeType').value, color: $('shapeColor').value });
 $('addSculpt').onclick = () => openSculpt();
 $('addBlocky').onclick = () => addAndPlace('blocky', {});
-const REAL_SKIN = { dog: 'Wolf', golem: 'Iron golem', villager: 'Villager' };
+const REAL_SKIN = { dog: 'Wolf', golem: 'Iron golem', villager: 'Villager', cat: 'Tabby cat', chicken: 'Chicken', spider: 'Spider' };
 for (const m of ['dog', 'golem', 'villager', 'cat', 'horse', 'bird', 'chicken', 'fish', 'snake', 'spider', 'bee']) $('add' + m[0].toUpperCase() + m.slice(1)).onclick = async () => {
   if (state.mode === 'general' && ANIMALS[m]) return addRealAnimal(m);
-  const real = realTexOn && REAL_SKIN[m] && MOB_SKINS.find((x) => x.label === REAL_SKIN[m]);
+  // in Minecraft mode the game's own mob is used (its real model and skin), as long as there is internet
+  const real = (realTexOn || state.mode === 'minecraft') && REAL_SKIN[m] && MOB_SKINS.find((x) => x.label === REAL_SKIN[m]);
   if (real) return addMobSkin(real);
   return addAndPlace('mob', { mob: m });
 };
@@ -3303,7 +3454,7 @@ async function addRealAnimal(m, pos = null) {
 async function addMobSkin(entry) {
   let skin = null;
   try { skin = (await officialSkin(entry)).url; } catch (e) { toast('🌐 No internet: ' + entry.label + ' gets plain colours. You can still animate it.'); }
-  return addAndPlace('mob', { mob: entry.mob, name: entry.label, skin: skin || undefined });
+  return addAndPlace('mob', { mob: entry.mob, geo: entry.geo, name: entry.label, skin: skin || undefined });
 }
 // the Minecraft guy's official skins (Steve, Alex, Zombie…): on the picked guy, or a new one
 async function usePlayerSkin(entry, onto) {
@@ -3723,7 +3874,7 @@ async function buildWorld(make, label, noQuestion = false) {
       const e = who.startsWith('job:') ? villagerSkin(who.slice(4), 'plains') : MOB_SKINS.find((m) => m.label === who);
       if (!e) return { mob: who, name: MOBS[who] ? MOBS[who].label : who };
       const skin = await Promise.race([officialSkin(e).then((s) => s.url), new Promise((res) => setTimeout(() => res(null), 12000))]).catch(() => null);
-      return { mob: e.mob, name: e.label, skin: skin || undefined };
+      return { mob: e.mob, geo: skin ? e.geo : undefined, name: e.label, skin: skin || undefined };
     }));
     for (let i = 0; i < w.mobs.length; i++) {
       const [, at, turn] = w.mobs[i], d = skins[i];
@@ -3734,6 +3885,17 @@ async function buildWorld(make, label, noQuestion = false) {
       for (const k of keys.values()) k[o.joints.root] = pack(o.root);
     }
   }
+  // the people that come with the world (Roblox guys in their outfits)
+  if (w.people && w.people.length) {
+    toast('🏗️ Adding the people…');
+    for (const [name, at, turn, outfit] of w.people) {
+      const o = await addObject('blocky', { name, ...(outfitPictures(outfit) || {}) }, null, false);
+      o.root.position.fromArray(at); o.root.rotation.y = turn || 0;
+      for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
+      for (const k of keys.values()) k[o.joints.root] = pack(o.root);
+    }
+  }
+  showPlaces(w.places);
   setSkyTime(w.time, { save: true });
   editCam.position.fromArray(w.camera.edit); orbit.target.fromArray(w.camera.target); orbit.update();
   shotCam.position.fromArray(w.camera.shot); shotCam.lookAt(new THREE.Vector3(...w.camera.look));
@@ -3745,6 +3907,20 @@ $('worldVillage').onclick = () => buildWorld(village, 'Block village');
 $('worldTown').onclick = () => buildWorld(town, 'Obby town');
 $('worldBig').onclick = () => buildWorld(bigVillage, 'Big village');
 $('worldHuge').onclick = () => buildWorld(hugeVillage, 'Huge village');
+$('worldCity').onclick = () => buildWorld(robloxCity, 'Brick City');
+// 📍 Go to: jump the working view to a place of the world (inside a building…)
+let worldPlaces = [];
+function showPlaces(list) {
+  worldPlaces = list || [];
+  const sel = $('placeGo'); sel.innerHTML = '<option value="">📍 Go to…</option>' + worldPlaces.map((p, i) => `<option value="${i}">${p.name}</option>`).join('');
+  sel.hidden = !worldPlaces.length;
+}
+$('placeGo').onchange = (e) => {
+  const p = worldPlaces[+e.target.value]; e.target.value = ''; if (!p) return;
+  if (state.view !== 'free') setView('free');
+  editCam.position.fromArray(p.cam); orbit.target.fromArray(p.look); orbit.update();
+  toast('📍 ' + p.name);
+};
 $('addLamp').onclick = () => addLight('lamp');
 $('addSpot').onclick = () => addLight('spot');
 $('viewFree').onclick = () => setView('free');
@@ -3782,6 +3958,7 @@ function serialize() {
     keys: [...keys],
     sounds: sound.toJSON(), texts,
     texturePack: Object.keys(texturePack).length ? texturePack : undefined,
+    places: worldPlaces.length ? worldPlaces : undefined,
     realTextures: realTexOn || undefined,
     editCam: { p: editCam.position.toArray(), t: (orbit.object === editCam ? orbit.target : freeTarget).toArray() },
   };
@@ -3794,6 +3971,7 @@ async function load(p) {
   Object.assign(state, { fps: p.fps || 30, seconds: p.seconds || 5, ease: p.ease || 'smooth', autoKey: p.autoKey !== false });
   nextId = p.nextId || 1;
   plantMats.clear();
+  showPlaces(p.places);
   if (!!p.realTextures !== realTexOn) { realTexOn = !!p.realTextures; $('realTex').checked = realTexOn; officialPack = null; if (realTexOn) { try { officialPack = await loadOfficialBlocks(); $('realTexState').textContent = '(on)'; } catch (e) { $('realTexState').textContent = '(no internet)'; } } else $('realTexState').textContent = ''; }
   await useTexturePack(p.texturePack);
   for (const o of p.objects || []) { try { await addObject(o.type, o.data, o.id, false); } catch (e) { console.error('Could not load', o.type, e); } }
@@ -4028,7 +4206,7 @@ const aiApi = {
   },
   world(name) {
     const n = String(name).toLowerCase();
-    const [make, label] = n.startsWith('t') ? [town, 'Obby town'] : n.startsWith('h') ? [hugeVillage, 'Huge village'] : n.startsWith('b') ? [bigVillage, 'Big village'] : [village, 'Block village'];
+    const [make, label] = n.startsWith('c') || n.startsWith('br') ? [robloxCity, 'Brick City'] : n.startsWith('t') ? [town, 'Obby town'] : n.startsWith('h') ? [hugeVillage, 'Huge village'] : n.startsWith('b') ? [bigVillage, 'Big village'] : [village, 'Block village'];
     return buildWorld(make, label, true);
   },
   light(kind, at, brightness, color) { return addLight(kind === 'spot' ? 'spot' : 'lamp').then((o) => { if (at) o.root.position.set(at[0], at[1] ?? 2.5, at[2] ?? 0); if (brightness != null) o.root.scale.setScalar(Math.max(0.005, brightness / 3)); if (color) { o.data.color = color; updateLightLook(o); } for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId))); for (const k of keys.values()) k[o.joints.root] = pack(o.root); tracksDirty = true; return o; }); },
@@ -4171,17 +4349,15 @@ async function generalStarter() {
   editCam.position.set(4, 3, 6); orbit.target.set(0, 1, 0); orbit.update();
 }
 $('stNewMinecraft').onclick = () => freshProject(async () => {
+  await setRealTextures(true, true); // the game's own block pictures (falls back to the app's own when offline)
   const a = await addObject('pixel', { name: 'Steve' }, null, false); a.root.position.set(-0.8, 0, 0);
-  const b = await addObject('mob', { mob: 'villager', name: 'Villager' }, null, false); b.root.position.set(0.8, 0, 0);
+  // the game's own villager (real model and skin) when there is internet; the app's copy otherwise
+  const ve = villagerSkin('farmer', 'plains');
+  const vskin = await Promise.race([officialSkin(ve).then((s) => s.url), new Promise((res) => setTimeout(() => res(null), 12000))]).catch(() => null);
+  const b = await addObject('mob', { mob: 'villager', name: 'Villager', geo: vskin ? 'villager' : undefined, skin: vskin || undefined }, null, false); b.root.position.set(0.8, 0, 0);
   for (const o of objects) for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
   await buildWorld(village, 'Block village', true);
 }, 'minecraft').catch(() => null).then((r) => r !== null && toast('▦ Minecraft animation: everything Minecraft is in ➕ Add on the left'));
-$('stNewHuge').onclick = () => freshProject(async () => {
-  const a = await addObject('pixel', { name: 'Steve' }, null, false); a.root.position.set(-0.8, 0, 0);
-  for (const o of objects) for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
-  await setRealTextures(true, true);
-  await buildWorld(hugeVillage, 'Huge village', true);
-}, 'minecraft').catch(() => null).then((r) => r !== null && toast('🏰 The huge village is ready. Click any house, villager or animal to move or animate it.'));
 $('stNewRoblox').onclick = () => freshProject(async () => {
   const a = await addObject('blocky', { name: 'Noob' }, null, false); a.root.position.set(-0.8, 0, 0);
   const b = await addObject('blocky', { name: 'Guest' }, null, false); b.root.position.set(0.8, 0, 0);

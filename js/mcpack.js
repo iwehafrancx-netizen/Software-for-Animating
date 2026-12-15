@@ -98,24 +98,32 @@ export const BIOMES = ['plains', 'desert', 'jungle', 'savanna', 'snow', 'swamp',
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
 const E = 'entity/';
 
-// every mob skin the picker shows: [group, label, mob model, layers…] (layers are drawn on top of each other)
+// every mob skin the picker shows: [group, label, mob model, official model, layers…] (layers are drawn on top of each other).
+// The texture names are the ones the game uses today (pig_v3, cow_v2…), and the official model gives the exact shape.
 export const MOB_SKINS = [
-  ['Animals', 'Cow', 'cow', 'cow/cow.png'], ['Animals', 'Mooshroom', 'cow', 'cow/mooshroom.png'], ['Animals', 'Brown mooshroom', 'cow', 'cow/brown_mooshroom.png'],
-  ['Animals', 'Pig', 'pig', 'pig/pig.png'], ['Animals', 'Sheep', 'sheep', 'sheep/sheep.tga'], ['Animals', 'Chicken', 'mcChicken', 'chicken.png'],
-  ['Animals', 'Wolf', 'dog', 'wolf/wolf.png'], ['Animals', 'Tame wolf', 'dog', 'wolf/wolf_tame.tga'], ['Animals', 'Angry wolf', 'dog', 'wolf/wolf_angry.png'],
-  ...['ashen', 'black', 'chestnut', 'rusty', 'snowy', 'spotted', 'striped', 'woods'].map((v) => ['Animals', cap(v) + ' wolf', 'dog', 'wolf/wolf_' + v + '.png']),
-  ...[['tabby', 'Tabby cat'], ['tuxedo', 'Tuxedo cat'], ['red', 'Ginger cat'], ['siamese', 'Siamese cat'], ['britishshorthair', 'British shorthair'], ['calico', 'Calico cat'],
-    ['persian', 'Persian cat'], ['ragdoll', 'Ragdoll cat'], ['white', 'White cat'], ['jellie', 'Jellie cat'], ['allblackcat', 'All-black cat'], ['ocelot', 'Ocelot']]
-    .map(([f, l]) => ['Animals', l, 'mcCat', 'cat/' + f + '.png']),
-  ['Monsters', 'Zombie', 'zombie', 'zombie/zombie.png'], ['Monsters', 'Husk', 'zombie', 'zombie/husk.png'], ['Monsters', 'Zombified piglin', 'zombie', 'pig/pigzombie.png'],
-  ['Monsters', 'Skeleton', 'skeleton', 'skeleton/skeleton.png'], ['Monsters', 'Stray', 'skeleton', 'skeleton/stray.png'], ['Monsters', 'Wither skeleton', 'skeleton', 'skeleton/wither_skeleton.png'],
-  ['Monsters', 'Bogged', 'skeleton', 'skeleton/bogged.png'], ['Monsters', 'Creeper', 'creeper', 'creeper/creeper.png'], ['Monsters', 'Spider', 'mcSpider', 'spider/spider.tga'],
-  ['Monsters', 'Cave spider', 'mcSpider', 'spider/cave_spider.tga'], ['Monsters', 'Enderman', 'enderman', 'enderman/enderman.tga'], ['Monsters', 'Witch', 'witch', 'witch.png'],
-  ['Monsters', 'Pillager', 'villager', 'pillager.png'], ['Monsters', 'Vindicator', 'villager', 'vindicator.png'], ['Monsters', 'Evoker', 'villager', 'illager/evoker.png'],
-  ['Village', 'Villager', 'villager', 'villager2/villager.png', 'villager2/biomes/biome_plains.png'],
-  ['Village', 'Wandering trader', 'villager', 'wandering_trader.png'], ['Village', 'Iron golem', 'golem', 'iron_golem.png'], ['Village', 'Snow golem', 'snowGolem', 'snow_golem.png'],
-  ['Village', 'Zombie villager', 'villager', 'zombie_villager2/zombie-villager.png', 'zombie_villager2/biomes/biome-plains-zombie.png'],
-].map(([group, label, mob, ...layers]) => ({ group, label, mob, layers: layers.map((l) => E + l), opaque: mob === 'sheep' }));
+  ['Animals', 'Pig', 'pig', 'pig', 'pig/pig_v3.png'], ['Animals', 'Warm pig', 'pig', 'pig', 'pig/pig_warm.png'], ['Animals', 'Cold pig', 'pig', 'pig', 'pig/pig_cold.png'],
+  ['Animals', 'Cow', 'cow', 'cow', 'cow/cow_v2.png'],
+  ['Animals', 'Mooshroom', 'cow', 'mooshroom', 'cow/mooshroom_v2.png'], ['Animals', 'Brown mooshroom', 'cow', 'mooshroom', 'cow/brown_mooshroom_v2.png'],
+  ['Animals', 'Sheep', 'sheep', 'sheep', 'sheep/sheep.tga'],
+  ['Animals', 'Chicken', 'mcChicken', 'chicken', 'chicken/chicken.png'], ['Animals', 'Warm chicken', 'mcChicken', 'chicken', 'chicken/chicken_warm.png'], ['Animals', 'Cold chicken', 'mcChicken', 'chicken', 'chicken/chicken_cold.png'],
+  ['Animals', 'Wolf', 'dog', 'wolf', 'wolf/wolf.png'], ['Animals', 'Tame wolf', 'dog', 'wolf', 'wolf/wolf_tame.tga'], ['Animals', 'Angry wolf', 'dog', 'wolf', 'wolf/wolf_angry.png'],
+  ...['ashen', 'black', 'chestnut', 'rusty', 'snowy', 'spotted', 'striped', 'woods'].map((v) => ['Animals', cap(v) + ' wolf', 'dog', 'wolf', 'wolf/wolf_' + v + '.png']),
+  ...[['tabby', 'Tabby cat'], ['tuxedo', 'Tuxedo cat'], ['redtabby', 'Ginger cat'], ['siamesecat', 'Siamese cat'], ['britishshorthair', 'British shorthair'], ['calico', 'Calico cat'],
+    ['persian', 'Persian cat'], ['ragdoll', 'Ragdoll cat'], ['white', 'White cat'], ['jellie', 'Jellie cat'], ['allblackcat', 'All-black cat']]
+    .map(([f, l]) => ['Animals', l, 'mcCat', 'cat', 'cat/' + f + '.png']),
+  ['Animals', 'Ocelot', 'mcCat', 'ocelot', 'cat/ocelot.png'],
+  ['Monsters', 'Zombie', 'zombie', 'zombie', 'zombie/zombie.png'], ['Monsters', 'Husk', 'zombie', 'husk', 'zombie/husk.png'], ['Monsters', 'Drowned', 'zombie', 'drowned', 'zombie/drowned.tga'],
+  ['Monsters', 'Zombified piglin', 'zombie', 'zombiePiglin', 'piglin/zombie_piglin.png'],
+  ['Monsters', 'Skeleton', 'skeleton', 'skeleton', 'skeleton/skeleton.png'], ['Monsters', 'Stray', 'skeleton', 'stray', 'skeleton/stray.png'],
+  ['Monsters', 'Wither skeleton', 'skeleton', 'witherSkeleton', 'skeleton/wither_skeleton.png'], ['Monsters', 'Bogged', 'skeleton', 'bogged', 'skeleton/bogged.png'],
+  ['Monsters', 'Creeper', 'creeper', 'creeper', 'creeper/creeper.png'], ['Monsters', 'Spider', 'mcSpider', 'spider', 'spider/spider.tga'],
+  ['Monsters', 'Cave spider', 'mcSpider', 'spider', 'spider/cave_spider.tga'], ['Monsters', 'Enderman', 'enderman', 'enderman', 'enderman/enderman.tga'],
+  ['Monsters', 'Witch', 'witch', 'witch', 'witch.png'],
+  ['Monsters', 'Pillager', 'zombie', 'pillager', 'pillager.png'], ['Monsters', 'Vindicator', 'villager', 'vindicator', 'vindicator.png'], ['Monsters', 'Evoker', 'villager', 'evoker', 'illager/evoker.png'],
+  ['Village', 'Villager', 'villager', 'villager', 'villager2/villager.png', 'villager2/biomes/biome_plains.png'],
+  ['Village', 'Wandering trader', 'villager', 'villager', 'wandering_trader.png'], ['Village', 'Iron golem', 'golem', 'ironGolem', 'iron_golem.png'], ['Village', 'Snow golem', 'snowGolem', 'snowGolem', 'snow_golem.png'],
+  ['Village', 'Zombie villager', 'zombie', 'zombieVillager', 'zombie_villager2/zombie-villager.png', 'zombie_villager2/biomes/biome-plains-zombie.png'],
+].map(([group, label, mob, geo, ...layers]) => ({ group, label, mob, geo, layers: layers.map((l) => E + l), opaque: mob === 'sheep' }));
 // (the sheep picture uses its see-through channel as a colour mask for the wool, not for holes, so it is drawn fully solid)
 
 // a villager (or zombie villager) of a place and a job
@@ -124,7 +132,7 @@ export function villagerSkin(job, biome = 'plains', zombie = false) {
     ? [E + 'zombie_villager2/zombie-villager.png', E + 'zombie_villager2/biomes/biome-' + biome + '-zombie.png']
     : [E + 'villager2/villager.png', E + 'villager2/biomes/biome_' + biome + '.png'];
   if (job && job !== 'unskilled') layers.push(E + (zombie ? 'zombie_villager2' : 'villager2') + '/professions/' + (job === 'mason' ? 'stonemason' : job) + '.tga');
-  return { label: (zombie ? 'Zombie ' : '') + cap(job || 'villager') + (zombie ? '' : ' villager'), mob: 'villager', layers };
+  return { label: (zombie ? 'Zombie ' : '') + cap(job || 'villager') + (zombie ? '' : ' villager'), mob: zombie ? 'zombie' : 'villager', geo: zombie ? 'zombieVillager' : 'villager', layers };
 }
 
 // skins for the Minecraft guy (the 64×64 player layout; old 64×32 ones are widened)

@@ -807,36 +807,37 @@ export function boneChain(type, pts) {
 }
 
 // the look of a bone, like in Blender: a long diamond from the joint to the next one
-const BONE_GEO = (() => {
-  const w = 0.1, y = 0.14;
-  const v = [0, 0, 0, w, y, 0, 0, y, w, -w, y, 0, 0, y, -w, 0, 1, 0];
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
-  g.setIndex([0, 2, 1, 0, 3, 2, 0, 4, 3, 0, 1, 4, 5, 1, 2, 5, 2, 3, 5, 3, 4, 5, 4, 1]);
-  g.computeVertexNormals(); return g;
-})();
-const BONE_EDGES = new THREE.EdgesGeometry(BONE_GEO);
-const JOINT_GEO = new THREE.SphereGeometry(1, 12, 8);
+// the look of a bone: a thin stick from the joint to the next one, like a matchstick (Blender's "Stick" look),
+// with a small round end the same thickness, so joints do not look different from the bones
+const STICK_GEO = new THREE.CylinderGeometry(1, 1, 1, 8, 1).translate(0, 0.5, 0);
+const JOINT_GEO = new THREE.SphereGeometry(1, 10, 8);
+const PICK_GEO = new THREE.CylinderGeometry(1, 1, 1, 6, 1).translate(0, 0.5, 0);
 export const boneMats = {
-  fill: new THREE.MeshBasicMaterial({ color: 0xc9d8f2, transparent: true, opacity: 0.7, depthTest: false, depthWrite: false }),
+  fill: new THREE.MeshBasicMaterial({ color: 0xe8eef8, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false }),
+  pick: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthTest: false, depthWrite: false }),
   edge: new THREE.LineBasicMaterial({ color: 0x1c2333, transparent: true, opacity: 0.9, depthTest: false }),
-  joint: new THREE.MeshBasicMaterial({ color: 0xdfe6f3, transparent: true, opacity: 0.85, depthTest: false, depthWrite: false }),
+  joint: new THREE.MeshBasicMaterial({ color: 0xe8eef8, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false }),
 };
 // own: true for an armature object (always shown in the editor); false for the bones inside a rigged model (shown on request)
 export function addBoneShapes(bones, segs, own) {
   const up = new THREE.Vector3(0, 1, 0);
+  // one thickness for the whole rig (from its size), so every stick looks the same
+  const lens = segs.map((s) => s.b.distanceTo(s.a)).filter((l) => l > 1e-5).sort((a, b) => a - b);
+  const r = Math.max(0.002, (lens[Math.floor(lens.length / 2)] || 0.2) * 0.045);
   for (const s of segs) {
     const b = bones[s.name]; if (!b) continue;
     const d = s.b.clone().sub(s.a); let len = d.length();
-    if (len < 1e-5) { d.set(0, 1, 0); len = 0.05; }
+    if (len < 1e-5) { d.set(0, 1, 0); len = r * 4; }
     b.userData.tip = d.clone();
     const g = new THREE.Group(); g.userData.boneShape = true; g.userData.ownBones = own; g.name = 'bone-shape';
-    const fill = new THREE.Mesh(BONE_GEO, boneMats.fill); fill.userData.boneShape = true;
-    const edge = new THREE.LineSegments(BONE_EDGES, boneMats.edge);
-    const ball = new THREE.Mesh(JOINT_GEO, boneMats.joint); ball.scale.setScalar(0.075 * len * 0.9); ball.userData.boneShape = true;
-    const holder = new THREE.Group(); holder.quaternion.setFromUnitVectors(up, d.clone().normalize()); holder.scale.setScalar(len);
-    holder.add(fill, edge); g.add(holder, ball);
-    for (const m of [fill, edge, ball]) { m.renderOrder = 30; m.castShadow = false; m.receiveShadow = false; }
+    const holder = new THREE.Group(); holder.quaternion.setFromUnitVectors(up, d.clone().normalize());
+    const stick = new THREE.Mesh(STICK_GEO, boneMats.fill); stick.scale.set(r, len, r); stick.userData.boneShape = true;
+    // a fatter see-through stick, only there so the thin one is easy to click
+    const pick = new THREE.Mesh(PICK_GEO, boneMats.pick); pick.scale.set(r * 4, len, r * 4); pick.userData.boneShape = true;
+    holder.add(stick, pick);
+    const ball = new THREE.Mesh(JOINT_GEO, boneMats.joint); ball.scale.setScalar(r * 1.6); ball.userData.boneShape = true;
+    g.add(holder, ball);
+    for (const m of [stick, pick, ball]) { m.renderOrder = 30; m.castShadow = false; m.receiveShadow = false; }
     g.visible = own;
     b.add(g);
   }

@@ -155,6 +155,7 @@
     <div class="world-grid">
       <button class="tile" id="worldVillage" data-for="minecraft" title="A blocky village: houses, trees, a well, a farm, lamps and paths"><span class="ico">🏡</span>Block village</button>
       <button class="tile" id="worldTown" data-for="roblox" title="A bright plastic town: an obby course, spawn pad, shop and colorful buildings"><span class="ico">🏙️</span>Obby town</button>
+      <button class="tile" id="worldCity" data-for="roblox" title="Brick City: a big Roblox city with streets, cars and about 15 buildings you can walk into (pizza place, café, arcade, cinema, school, hospital, police and fire stations, bank, gym, shops, supermarket, apartments, an obby tower), all furnished, with people inside and a park"><span class="ico">🌆</span>Brick City</button>
       <button class="tile" id="worldBig" data-for="minecraft" title="A big village like the blocky game's own: houses you can walk into, a blacksmith, library, farm, well and bell"><span class="ico">🏘️</span>Big village</button>
       <button class="tile" id="worldHuge" data-for="minecraft" title="A huge village with everything: a plaza with a fountain and market, about 40 buildings (a house for every villager job, homes, a tavern), a temple, farms and a barn, animal pens and a stable, a pond with a dock, a river and bridge, a watchtower, villagers and animals"><span class="ico">🏰</span>Huge village</button>
     </div>
@@ -168,6 +169,7 @@
         <button id="viewShot" title="See exactly what the video camera films">🎥 <span class="lbl">Camera view</span></button>
       </div>
       <button id="camHere" class="green" title="Move the video camera to where you are looking now">📍 <span class="lbl">Put camera here</span></button>
+      <select id="placeGo" hidden title="Jump the view to a place in this world (inside a building, the park…)"><option value="">📍 Go to…</option></select>
       <button id="camCut" title="Camera cut: on this frame the video jumps straight to the view you see now (no gliding). Move the red line first.">✂️ <span class="lbl">Cut to here</span></button>
       <label class="small" title="Show a small window with what the camera films"><input type="checkbox" id="pipToggle" checked> <span class="lbl">Camera preview</span></label>
       <label class="small" title="Show the armature (the bones) inside rigged characters, to see them and edit them (Tab)"><input type="checkbox" id="bonesToggle"> <span class="lbl">🦴 Armature</span></label>
@@ -358,6 +360,18 @@
         <label class="field row">Color <input type="color" id="lightColor" value="#ffd9a0" title="Color of the light"></label>
         <label class="field">How far it reaches <input type="range" id="lightRange" min="2" max="40" step="1" value="14" title="How far the light reaches"></label>
         <p class="tip">The light itself is invisible in the video: only its light shows. Move it with ✋ Move. A spotlight shines where the cone points: aim it with 🔄 Turn. Darker skies make lights look stronger.</p>
+      </details>
+
+      <details id="secBlocks" class="sec" open>
+        <summary>⛏️ Blocks</summary>
+        <p class="tip" id="bkTip">This build is made of single blocks, like in Minecraft. Click any block of it in the 3D view to pick just that block.</p>
+        <div class="row wrap">
+          <button id="bkBreak" title="Take this one block away (like breaking it in Minecraft)">⛏️ Break</button>
+          <button id="bkPlace" title="Put a new block on the side of the block you clicked">➕ Place</button>
+          <button id="bkTake" title="Take this block out so it can be moved and animated on its own">✋ Take out</button>
+        </div>
+        <label class="field">Block to place <select id="bkType" title="Which block ➕ Place puts down"></select></label>
+        <button id="bkSplit" class="wide" title="Every block becomes its own thing (all in one group: click once for the whole build, again for one block)">🧱 Split into separate blocks</button>
       </details>
 
       <details id="secTex" class="sec" open>
@@ -699,7 +713,6 @@
         <button class="start-item" id="stNewStarter" title="Two rigged people, ready to pose and animate"><span class="ico">🧍</span><span><b>Animation with characters</b><small>Two characters ready to pose</small></span></button>
         <div class="start-group">Game styles</div>
         <button class="start-item" id="stNewMinecraft" title="Minecraft-style animation: blocky characters, mobs, blocks and a village"><span class="ico">▦</span><span><b>Minecraft animation</b><small>Blocky characters, mobs, a village</small></span></button>
-        <button class="start-item" id="stNewHuge" title="A huge Minecraft village with everything a big village has, its villagers and animals, and the real Minecraft textures (needs internet; without it, look-alikes)"><span class="ico">🏰</span><span><b>Huge Minecraft village</b><small>40 buildings, farms, villagers, real textures</small></span></button>
         <button class="start-item" id="stNewRoblox" title="Roblox-style animation: Roblox characters, plastic parts and an obby town"><span class="ico">◧</span><span><b>Roblox animation</b><small>Roblox characters, an obby town</small></span></button>
         <div class="start-group">Make</div>
         <button class="start-item" id="stSculpt" title="Shape your own model from clay"><span class="ico">✋</span><span><b>Sculpt</b><small>Make your own models</small></span></button>

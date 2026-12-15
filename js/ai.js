@@ -71,7 +71,7 @@ SCENE
 {"do":"length","seconds":10}
 {"do":"sky","time":"sunset"}                 time of day: sunrise morning day afternoon sunset night (or hours, 0–24)
 {"do":"sky","time":"night","frame":150}     with a frame: the sky changes during the video (add one at frame 0 too)
-{"do":"world","name":"village"}             builds a whole ready-made place: village (blocky houses, trees, farm), big (a big village with houses you can walk into, doors, chests, blacksmith, library, farm, well, bell) town (bright plastic town with an obby) or huge (a very big Minecraft village: 40 houses, temple, market, farms, pens, river, villagers and animals)
+{"do":"world","name":"village"}             builds a whole ready-made place: village (blocky houses, trees, farm), big (a big village with houses you can walk into, doors, chests, blacksmith, library, farm, well, bell) town (bright plastic town with an obby), city (Brick City: a big Roblox city with streets, cars, a park and about 15 furnished buildings to walk into, with people) or huge (a very big Minecraft village: 40 houses, temple, market, farms, pens, river, villagers and animals)
 
 LIGHTS AND LOOKS
 {"do":"light","kind":"lamp","at":[2,3,0],"brightness":4,"color":"#ffcc88"}   kind: lamp or spot (spot shines down). Invisible in the video, only the light shows
