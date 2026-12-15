@@ -252,27 +252,8 @@ export function buildArmature(holder, model, arm) {
   const toHolder = model.matrix.clone();
   const pts = {};
   for (const [id, v] of Object.entries(arm.points)) if (v) pts[id] = new THREE.Vector3().fromArray(v).applyMatrix4(toHolder);
-  // the bones (parents first). A bone whose point was skipped is left out; its children hang on the next one up
-  const defs = allBones(arm.type).filter(([, h]) => pts[h]);
-  const have = new Set(defs.map((d) => d[0]));
-  const parentOf = (name) => { let d = defs.find((x) => x[0] === name), par = d && d[3]; while (par && !have.has(par)) { const pd = allBones(arm.type).find((x) => x[0] === par); par = pd ? pd[3] : null; } return par; };
-  const base = new THREE.Bone(); base.name = 'rig-base'; holder.add(base);
-  const bones = { }, segs = [];
-  const order = []; const placed = new Set();
-  while (order.length < defs.length) {
-    const before = order.length;
-    for (const d of defs) if (!placed.has(d[0]) && (!parentOf(d[0]) || placed.has(parentOf(d[0])))) { order.push(d); placed.add(d[0]); }
-    if (order.length === before) break;
-  }
-  for (const [name, h, tips] of order) {
-    const b = new THREE.Bone(); b.name = name; b.userData.joint = name;
-    const par = parentOf(name), pb = par ? bones[par] : base;
-    const parentPos = par ? pts[defs.find((x) => x[0] === par)[1]] : new THREE.Vector3();
-    b.position.copy(pts[h]).sub(parentPos);
-    pb.add(b); bones[name] = b;
-    const tip = tips.map((t) => pts[t]).find(Boolean);
-    segs.push({ name, a: pts[h].clone(), b: tip ? tip.clone() : pts[h].clone() });
-  }
+  const { base, bones, order, segs } = boneChain(arm.type, pts);
+  holder.add(base);
   const list = [base, ...order.map((d) => bones[d[0]])];
   holder.updateMatrixWorld(true);
   const skeleton = new THREE.Skeleton(list);
@@ -293,6 +274,7 @@ export function buildArmature(holder, model, arm) {
   holder.remove(model);
   holder.updateMatrixWorld(true);
   for (const sm of out) sm.bind(skeleton);
+  addBoneShapes(bones, segs, false);
   return { joints: bones, meshes: out, base };
 }
 
@@ -395,4 +377,77 @@ export function buildMannequin(color = '#d9b48f', accent = '#3d4250') {
   skin.name = 'Mannequin'; shoes.name = 'Shoes';
   const grp = new THREE.Group(); grp.add(skin, shoes);
   return grp;
+}
+
+// ---- bones on their own (an armature you can see, move and later join to things) ----
+// pts: { pointId: Vector3 } in the space the bones will live in. The bones point nowhere (no turn) when standing still,
+// so a bone's tip is simply "tip − head" in its own space.
+export function boneChain(type, pts) {
+  const all = allBones(type);
+  const defs = all.filter(([, h]) => pts[h]);
+  const have = new Set(defs.map((d) => d[0]));
+  const parentOf = (name) => { let d = defs.find((x) => x[0] === name), par = d && d[3]; while (par && !have.has(par)) { const pd = all.find((x) => x[0] === par); par = pd ? pd[3] : null; } return par; };
+  const base = new THREE.Bone(); base.name = 'rig-base';
+  const bones = {}, segs = [], order = [], placed = new Set();
+  while (order.length < defs.length) {
+    const before = order.length;
+    for (const d of defs) if (!placed.has(d[0]) && (!parentOf(d[0]) || placed.has(parentOf(d[0])))) { order.push(d); placed.add(d[0]); }
+    if (order.length === before) break;
+  }
+  for (const [name, h, tips] of order) {
+    const b = new THREE.Bone(); b.name = name; b.userData.joint = name;
+    const par = parentOf(name), pb = par ? bones[par] : base;
+    const parentPos = par ? pts[defs.find((x) => x[0] === par)[1]] : new THREE.Vector3();
+    b.position.copy(pts[h]).sub(parentPos);
+    pb.add(b); bones[name] = b;
+    const tip = tips.map((t) => pts[t]).find(Boolean);
+    segs.push({ name, a: pts[h].clone(), b: tip ? tip.clone() : pts[h].clone() });
+  }
+  return { base, bones, order, segs };
+}
+
+// the look of a bone, like in Blender: a long diamond from the joint to the next one
+const BONE_GEO = (() => {
+  const w = 0.1, y = 0.14;
+  const v = [0, 0, 0, w, y, 0, 0, y, w, -w, y, 0, 0, y, -w, 0, 1, 0];
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+  g.setIndex([0, 2, 1, 0, 3, 2, 0, 4, 3, 0, 1, 4, 5, 1, 2, 5, 2, 3, 5, 3, 4, 5, 4, 1]);
+  g.computeVertexNormals(); return g;
+})();
+const BONE_EDGES = new THREE.EdgesGeometry(BONE_GEO);
+const JOINT_GEO = new THREE.SphereGeometry(1, 12, 8);
+export const boneMats = {
+  fill: new THREE.MeshBasicMaterial({ color: 0xc9d8f2, transparent: true, opacity: 0.7, depthTest: false, depthWrite: false }),
+  edge: new THREE.LineBasicMaterial({ color: 0x1c2333, transparent: true, opacity: 0.9, depthTest: false }),
+  joint: new THREE.MeshBasicMaterial({ color: 0xdfe6f3, transparent: true, opacity: 0.85, depthTest: false, depthWrite: false }),
+};
+// own: true for an armature object (always shown in the editor); false for the bones inside a rigged model (shown on request)
+export function addBoneShapes(bones, segs, own) {
+  const up = new THREE.Vector3(0, 1, 0);
+  for (const s of segs) {
+    const b = bones[s.name]; if (!b) continue;
+    const d = s.b.clone().sub(s.a); let len = d.length();
+    if (len < 1e-5) { d.set(0, 1, 0); len = 0.05; }
+    b.userData.tip = d.clone();
+    const g = new THREE.Group(); g.userData.boneShape = true; g.userData.ownBones = own; g.name = 'bone-shape';
+    const fill = new THREE.Mesh(BONE_GEO, boneMats.fill); fill.userData.boneShape = true;
+    const edge = new THREE.LineSegments(BONE_EDGES, boneMats.edge);
+    const ball = new THREE.Mesh(JOINT_GEO, boneMats.joint); ball.scale.setScalar(0.075 * len * 0.9); ball.userData.boneShape = true;
+    const holder = new THREE.Group(); holder.quaternion.setFromUnitVectors(up, d.clone().normalize()); holder.scale.setScalar(len);
+    holder.add(fill, edge); g.add(holder, ball);
+    for (const m of [fill, edge, ball]) { m.renderOrder = 30; m.castShadow = false; m.receiveShadow = false; }
+    g.visible = own;
+    b.add(g);
+  }
+}
+
+// where the points of a new armature go when it is not inside anything: a usual size for that body type
+const DEFAULT_BOX = { humanoid: [0.6, 1.8, 0.3], quad: [0.5, 1.0, 1.4], bird: [0.5, 0.7, 0.7], fish: [0.3, 0.5, 1.2], snake: [0.25, 0.25, 2.2], spider: [1.2, 0.5, 1.0], insect: [0.8, 0.5, 0.9] };
+export function defaultPoints(type) {
+  if (type === 'humanoid') return Object.fromEntries(Object.entries(MANNEQUIN_POINTS).map(([k, v]) => [k, v && v.slice()]));
+  const [x, y, z] = DEFAULT_BOX[type] || [1, 1, 1];
+  const box = new THREE.Box3(new THREE.Vector3(-x / 2, 0, -z / 2), new THREE.Vector3(x / 2, y, z / 2));
+  const fit = autoFit(type, new Float32Array(0), box);
+  return Object.fromEntries(Object.entries(fit).map(([k, v]) => [k, v.toArray().map((n) => +n.toFixed(4))]));
 }

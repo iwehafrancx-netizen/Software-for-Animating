@@ -541,3 +541,11 @@ body[data-mode=roblox] [data-for]:not([data-for~=roblox]) { display: none !impor
   #topbar .workspaces { display: none; }
   #modeSel { max-width: 84px; padding: 4px 4px; font-size: 12px; }
 }
+/* bones (armatures) */
+.arm-box { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 4px; }
+.arm-box .row { display: flex; gap: 6px; } .arm-box .row button { flex: 1; }
+.arm-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+@media (max-width: 520px) { .arm-choices { grid-template-columns: 1fr; } }
+.tl-len { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--soft); white-space: nowrap; }
+.tl-len input { width: 62px; min-height: 30px; padding: 3px 6px; }
+@media (max-width: 760px) { #tlMore { display: none; } .tl-len input { width: 52px; } }

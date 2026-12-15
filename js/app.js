@@ -29,7 +29,7 @@ import { ask, tell, saveFile, initDialog, dialogOpen } from './dialog.js';
 import * as cloud from './cloud.js';
 import { createSculpt, geoToJSON, geoFromJSON } from './sculpt.js';
 import { startTour, tourIsOpen } from './tour.js';
-import { RIG_TYPES, RIG_ORDER, allPoints, allBones, isLeft, twin, autoFit, buildArmature, boneAtFace, buildMannequin, MANNEQUIN_POINTS } from './armature.js';
+import { RIG_TYPES, RIG_ORDER, allPoints, allBones, isLeft, twin, autoFit, buildArmature, boneAtFace, buildMannequin, MANNEQUIN_POINTS, boneChain, addBoneShapes, defaultPoints } from './armature.js';
 
 const $ = (id) => document.getElementById(id);
 const VIDEO_ASPECT = 16 / 9;
@@ -164,7 +164,7 @@ function markPick(root, objId, nodeId) {
   root.traverse((m) => { if (m.isMesh) { m.userData.pick = { objId, nodeId }; m.castShadow = true; m.receiveShadow = true; } });
 }
 const objectById = (id) => objects.find((o) => o.id === id);
-const isCharacter = (o) => !!o && (o.type === 'pixel' || o.type === 'blocky' || o.type === 'mob' || (o.type === 'model' && o.kind !== 'object'));
+const isCharacter = (o) => !!o && (o.type === 'pixel' || o.type === 'blocky' || o.type === 'mob' || o.type === 'armature' || (o.type === 'model' && o.kind !== 'object'));
 const hasFace = (o) => !!o && (o.type === 'pixel' || o.type === 'blocky');
 
 const JOINT_LABEL = {
@@ -423,12 +423,27 @@ async function loadModelFile(data) {
 }
 async function loadModelRaw(data) {
   if (data.builtin === 'mannequin') return buildMannequin(data.color, data.accent);
+  if (data.builtin === 'combo') return comboModel(data);
   const fmt = data.format || 'glb';
   const buf = dataURLToBuffer(data.model);
   if (fmt === 'fbx') return new FBXLoader().parse(buf, '');
   if (fmt === 'obj') return new OBJLoader().parse(new TextDecoder().decode(buf));
   const gltf = await new Promise((res, rej) => new GLTFLoader().parse(buf, '', res, rej));
   return gltf.scene;
+}
+// things joined to bones (Ctrl+G): the pieces of several things in one model, each where it was
+// data.parts: [{ type: 'model' | 'shape' | 'block', data, m: [16 numbers: where it sits, in the bones' space] }]
+async function comboModel(data) {
+  const g = new THREE.Group();
+  for (const p of data.parts || []) {
+    let c = null;
+    if (p.type === 'model') c = await loadModelFile(p.data);
+    else if (p.type === 'shape') c = new THREE.Mesh((SHAPE_GEOS[p.data.shape] || SHAPE_GEOS.cube)(), new THREE.MeshStandardMaterial({ color: p.data.color || '#8a9bb5', roughness: 0.6 }));
+    else if (p.type === 'block') c = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), blockMaterials(p.data.blockType));
+    if (!c) continue;
+    const wrap = new THREE.Group(); wrap.matrixAutoUpdate = false; wrap.matrix.fromArray(p.m); wrap.add(c); g.add(wrap);
+  }
+  return g;
 }
 // sculpted pieces are kept in the model's own space: { meshes: { m0: geometry, m3: { removed: true }, add1: { …, color } } }
 function applySculpted(model, patch) {
@@ -489,6 +504,7 @@ async function buildModel(obj) {
     obj.scanLabel = RIG_TYPES[arm.type].icon + ' ' + RIG_TYPES[arm.type].label + ' rig · ' + Object.keys(r.joints).length + ' bones';
     setupJoints(obj, { root: obj.root, ...r.joints }, 'near');
     markPick(obj.root, obj.id, '@skin');
+    markBoneShapes(obj, r.joints);
     return;
   }
   const rig = obj.data.rig;
@@ -529,6 +545,7 @@ async function addObject(type, data = {}, id = null, select = true) {
   if (type === 'block') { obj.name = data.name || 'Block'; buildBlock(obj); }
   if (type === 'shape') { obj.name = data.name || SHAPE_NAMES[data.shape] || 'Shape'; buildShape(obj); }
   if (type === 'model') { obj.name = data.name || 'Model'; await buildModel(obj); }
+  if (type === 'armature') { obj.name = data.name || (RIG_TYPES[data.rigType] || RIG_TYPES.humanoid).label + ' bones'; buildArmatureObj(obj); }
   if (type === 'mob') { obj.data.mob = obj.data.mob || 'dog'; obj.name = data.name || MOBS[obj.data.mob].label; buildMob(obj); }
   if (type === 'build') { obj.name = data.name || 'Build'; buildBuild(obj); }
   if (type === 'light') { obj.name = data.name || (obj.data.kind === 'spot' ? 'Spotlight' : 'Lamp light'); buildLight(obj); }
@@ -602,7 +619,28 @@ function rebuildTracks() {
   tracksDirty = false;
 }
 
-const _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion();
+const _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion(), _q0 = new THREE.Quaternion(), _q3 = new THREE.Quaternion();
+// a smooth curve (Hermite) from pose i-1 to pose i, using the poses on both sides to set the speed
+function curveBetween(o, list, i, t) {
+  const a = list[i - 1], b = list[i], z = list[Math.max(0, i - 2)], w = list[Math.min(list.length - 1, i + 1)];
+  const fa = a[0], fb = b[0], span = fb - fa;
+  const t2 = t * t, t3 = t2 * t, h00 = 2 * t3 - 3 * t2 + 1, h10 = t3 - 2 * t2 + t, h01 = -2 * t3 + 3 * t2, h11 = t3 - t2;
+  const A = a[1], B = b[1], Z = z === a ? A : z[1], W = w === b ? B : w[1];
+  const dz = z === a ? 1 : fb - z[0], dw = w === b ? 1 : w[0] - fa;
+  const val = (k, Ak, Bk, Zk, Wk) => {
+    const m1 = z === a ? 0 : (Bk - Zk) / dz * span, m2 = w === b ? 0 : (Wk - Ak) / dw * span;
+    return h00 * Ak + h10 * m1 + h01 * Bk + h11 * m2;
+  };
+  o.position.set(val(0, A[0], B[0], Z[0], W[0]), val(1, A[1], B[1], Z[1], W[1]), val(2, A[2], B[2], Z[2], W[2]));
+  o.scale.set(val(7, A[7], B[7], Z[7], W[7]), val(8, A[8], B[8], Z[8], W[8]), val(9, A[9], B[9], Z[9], W[9]));
+  // turning: the same curve on the four numbers of the turn (all on the same side), then made a proper turn again
+  _qa.fromArray(A, 3); _qb.fromArray(B, 3); _q0.fromArray(Z, 3); _q3.fromArray(W, 3);
+  if (_qa.dot(_qb) < 0) _qb.set(-_qb.x, -_qb.y, -_qb.z, -_qb.w);
+  if (_q0.dot(_qa) < 0) _q0.set(-_q0.x, -_q0.y, -_q0.z, -_q0.w);
+  if (_q3.dot(_qb) < 0) _q3.set(-_q3.x, -_q3.y, -_q3.z, -_q3.w);
+  const c = ['x', 'y', 'z', 'w'].map((k) => val(0, _qa[k], _qb[k], _q0[k], _q3[k]));
+  o.quaternion.set(c[0], c[1], c[2], c[3]).normalize();
+}
 function evaluate(frame) {
   if (tracksDirty) rebuildTracks();
   for (const [id, list] of tracks) {
@@ -613,6 +651,8 @@ function evaluate(frame) {
     if (frame >= b[0]) { unpack(o, b[1]); continue; }
     let t = (frame - a[0]) / (b[0] - a[0]);
     const A = a[1], B = b[1];
+    // "Extra smooth": a curve through the poses before and after, so the movement never stops and starts suddenly at a pose
+    if (state.ease === 'curve' && A[10] !== 1 && list.length > 2) { curveBetween(o, list, i, t); continue; }
     if (state.ease === 'smooth' && A[10] !== 1) t = t * t * (3 - 2 * t);
     o.position.set(A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t, A[2] + (B[2] - A[2]) * t);
     _qa.fromArray(A, 3); _qb.fromArray(B, 3); o.quaternion.slerpQuaternions(_qa, _qb, t);
@@ -638,7 +678,7 @@ function setFrame(f) {
   evaluate(state.frame); updateTimelineUI();
 }
 function ensureLength(endFrame) {
-  if (endFrame > totalFrames() - 1) { state.seconds = Math.ceil((endFrame + 1) / state.fps); $('seconds').value = state.seconds; drawTicks(); }
+  if (endFrame > totalFrames() - 1) { state.seconds = Math.ceil((endFrame + 1) / state.fps); syncLen(); drawTicks(); }
 }
 
 // ===========================================================================
@@ -932,6 +972,10 @@ async function restoreObjects(u) {
     for (const k of ['faces', 'glow', 'color', 'range']) if (o.data[k] !== r.data[k]) { o.data[k] = r.data[k]; look = true; }
     if (look) { if (o.type === 'light') updateLightLook(o); else applyLook(o); }
     // joints changed with the joint tool
+    if (o.type === 'armature' && ['points', 'rigType', 'mirror'].some((k) => o.data[k] !== r.data[k])) {
+      for (const k of ['points', 'rigType', 'mirror']) o.data[k] = r.data[k];
+      await rebuildModelObj(o, false);
+    }
     if (o.type === 'model' && ['rig', 'armature', 'asObject', 'model', 'format', 'sculpted'].some((k) => o.data[k] !== r.data[k])) {
       for (const k of ['rig', 'armature', 'asObject', 'model', 'format', 'sculpted']) { if (r.data[k] !== undefined) o.data[k] = r.data[k]; else delete o.data[k]; }
       await rebuildModelObj(o, false);
@@ -949,7 +993,7 @@ function restore(u) {
   if (u.texts) { texts.length = 0; texts.push(...JSON.parse(u.texts)); }
   if (u.groups) for (const [id, g, gn] of u.groups) { const o = objectById(id); if (!o) continue; if (g) { o.data.group = g; o.data.groupName = gn; } else { delete o.data.group; delete o.data.groupName; } }
   if (u.clips) for (const [id, start, volume, kind] of u.clips) { const c = sound.byId(id); if (c) { c.start = start; c.volume = volume; c.kind = kind; } }
-  state.seconds = u.seconds; $('seconds').value = u.seconds; drawTicks();
+  state.seconds = u.seconds; syncLen(); drawTicks();
   tracksDirty = true;
   selKeys.clear(); const still = keyFramesShown(); for (const f of u.picked || []) if (still.has(f)) selKeys.add(f); // picks come back too
   tracksDirty = true; drawKeyDots(); evaluate(state.frame); updateSelUI(); updateFaceUI(); updateClipUI(); updateTextUI(); drawPath(); changed();
@@ -1070,7 +1114,8 @@ canvas.addEventListener('pointerup', (e) => {
   }
   const targets = [];
   scene.traverse((o) => { if (o.isMesh && o.userData.pick && isShown(o)) { if (o.isSkinnedMesh) o.boundingSphere = null; targets.push(o); } });
-  const hit = raycaster.intersectObjects(targets, false)[0];
+  const hits = raycaster.intersectObjects(targets, false);
+  const hit = hits.find((h) => h.object.userData.boneShape) || hits[0]; // bones are seen through things, so they are clicked first
   if (!hit) { if (!e.shiftKey) selectNode(null); return; }
   let { objId, nodeId } = hit.object.userData.pick;
   const obj = objectById(objId);
@@ -1222,7 +1267,13 @@ function resize() {
   if (canvas.width !== Math.floor(w * pr) || canvas.height !== Math.floor(h * pr)) renderer.setSize(w, h, false);
   editCam.aspect = w / Math.max(1, h); editCam.updateProjectionMatrix();
 }
-function editorStuff(on) { editorOnly.visible = on; camGizmo.visible = on; gizmoHelper.visible = on; for (const b of bulbs) b.visible = on; }
+let editorOn = true;
+// things only for making the animation (bones, lights' bulbs, the camera…) are hidden in the video
+function editorStuff(on) {
+  editorOn = on; editorOnly.visible = on; camGizmo.visible = on; gizmoHelper.visible = on; for (const b of bulbs) b.visible = on;
+  for (const o of objects) if (o.type === 'armature') o.root.visible = on;
+  refreshBones();
+}
 function renderShot(x, y, w, h) {
   const H = canvas.clientHeight;
   renderer.setScissorTest(true);
@@ -1406,6 +1457,8 @@ function loop(now) {
       if (f >= totalFrames()) { f = 0; sound.play(0); }
       setFrame(f);
     }
+    // the screen shows the moment between two frames too, so playing looks smooth on any screen
+    if (state.playing) evaluate(Math.min(totalFrames() - 1, state.frame + Math.min(0.999, playAcc * state.fps)));
   }
   if (document.body.classList.contains('sculpting')) return;
   if (!rendering) { const undo = state.playing ? addBreath(state.frame) : null; draw(); if (undo) undo(); }
@@ -1427,7 +1480,7 @@ function drawTicks() {
   const width = Math.max(100, $('trackIn').getBoundingClientRect().width);
   const ppf = width / total; // pixels per frame
   // the smallest step (in frames) that leaves room for a label
-  const steps = [1, 2, 5, 10, 15, fps, fps * 2, fps * 5, fps * 10, fps * 30, fps * 60];
+  const steps = [1, 2, 5, 10, 15, fps, fps * 2, fps * 5, fps * 10, fps * 30, fps * 60, fps * 300, fps * 600];
   const step = steps.find((s) => s * ppf >= 56) || steps[steps.length - 1];
   const minor = [1, 2, 5, 10, 15, fps].find((s) => s * ppf >= 9 && step % s === 0 && s < step);
   const label = (f) => (f % fps === 0 ? (f / fps) + 's' : step < fps && ppf > 6 ? String(f) : (f / fps).toFixed(1) + 's');
@@ -1719,10 +1772,19 @@ $('fps').onchange = (e) => {
   state.fps = nu; tracksDirty = true;
   drawTicks(); drawKeyDots(); setFrame(Math.round(state.frame * nu / old)); changed();
 };
-$('seconds').onchange = (e) => {
-  state.seconds = Math.max(1, Math.min(300, Math.round(+e.target.value || 5))); e.target.value = state.seconds;
+// how long the animation is: in ⚙️ and right on the timeline (up to one hour)
+const MAX_SECONDS = 3600;
+function syncLen() { $('seconds').value = state.seconds; $('tlLen').value = state.seconds; }
+function setLength(sec) {
+  const keysEnd = Math.max(0, ...keys.keys());
+  const want = Math.max(1, Math.min(MAX_SECONDS, Math.round(+sec || 5)));
+  if (want * state.fps < keysEnd) toast('⚠️ Poses after ' + want + 's are kept, but hidden until you make it longer again');
+  state.seconds = want; syncLen();
   drawTicks(); drawKeyDots(); setFrame(state.frame); changed();
-};
+}
+$('seconds').onchange = (e) => setLength(e.target.value);
+$('tlLen').onchange = (e) => setLength(e.target.value);
+$('tlMore').onclick = () => { pushUndo(); setLength(state.seconds + 10); toast('⏱ The animation is now ' + state.seconds + ' seconds long'); };
 $('btnSettings').onclick = () => { $('settingsPop').hidden = !$('settingsPop').hidden; };
 // ---- layout helpers: Big view, phone tabs, closing the settings box ----
 function showTab(which) {
@@ -1774,6 +1836,7 @@ function firstKeyHint() { if (!keyHint) { keyHint = true; toast('🟡 Pose saved
 // ===========================================================================
 function updateSelUI() {
   const any = !!selected || multi.length > 0;
+  if (!any) refreshBones();
   $('selNone').hidden = any; $('selBox').hidden = !any;
   updateHint();
   if (!any) return;
@@ -1784,7 +1847,11 @@ function updateSelUI() {
   const chars = list.filter(isCharacter);
   const gid = many && list[0].data.group;
   const oneGroup = gid && list.every((o) => o.data.group === gid) && objects.filter((o) => o.data.group === gid).length === list.length;
-  $('btnGroup').hidden = !many || oneGroup;
+  const withBones = many && list.some((o) => o.type === 'armature');
+  $('btnGroup').hidden = !many || oneGroup || withBones;
+  $('btnBind').hidden = !withBones;
+  $('armBox').hidden = !(obj && obj.type === 'armature');
+  refreshBones();
   $('btnUngroup').hidden = !list.some((o) => o.data.group);
   if (oneGroup) {
     $('selName').textContent = `🔗 ${groupName(gid)} (${list.length} things)`;
@@ -1935,7 +2002,7 @@ async function rebuildModelObj(obj, pick = true) {
   selectNode(null); // let go of the move arrows before the old parts go away
   scene.remove(obj.root);
   for (const p of obj.parts) { nodes.delete(p.nodeId); restPose.delete(p.nodeId); }
-  await buildModel(obj);
+  if (obj.type === 'armature') buildArmatureObj(obj); else await buildModel(obj);
   unpack(obj.root, pose); if (rootRest) restPose.set(obj.joints.root, rootRest);
   if (obj.data.faces || obj.data.glow) applyLook(obj);
   scene.add(obj.root);
@@ -1966,12 +2033,12 @@ const rwMats = {
 };
 const rwLineMat = new THREE.LineBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true, opacity: 0.85 });
 const xray = new THREE.MeshStandardMaterial({ color: 0x8fa3c0, transparent: true, opacity: 0.38, depthWrite: false, side: THREE.DoubleSide, roughness: 0.8 });
-const rigHolder = (obj) => obj._model.parent;
+const rigHolder = (obj) => (obj.type === 'armature' ? obj.root : obj._model.parent);
 
 // the steps: "which way is front", then each point (left side only while Mirror is on)
 function rwSteps() {
   const ids = Object.keys(RIG_TYPES[rw.type].points);
-  const out = ['@face'];
+  const out = rw.isArm ? [] : ['@face'];
   for (const id of ids) { out.push(id); if (!rw.mirror && isLeft(id)) out.push(twin(id)); }
   return out;
 }
@@ -2001,7 +2068,7 @@ async function startRig(obj, type, { fresh = false } = {}) {
   delete obj.data.asObject;
   await rebuildModelObj(obj, false);
   selectNode(null); gizmo.detach(); gizmoHelper.visible = false;
-  Object.assign(rw, { obj, type, fresh, mirror: !old || old.mirror !== false, step: 0, pts: new Map(), skipped: new Set(), prevArm: fresh ? null : obj.data.armature, hidden: [],
+  Object.assign(rw, { obj, isArm: false, xrayed: [], type, fresh, mirror: !old || old.mirror !== false, step: 0, pts: new Map(), skipped: new Set(), prevArm: fresh ? null : obj.data.armature, hidden: [],
     cam: { p: editCam.position.clone(), t: orbit.target.clone() } });
   for (const o of objects) if (o !== obj && o.root.visible) { o.root.visible = false; rw.hidden.push(o); }
   rwPrepare(old);
@@ -2066,14 +2133,14 @@ function rwDraw() {
 }
 function rwShow() {
   const T = RIG_TYPES[rw.type], steps = rwSteps(), cur = steps[rw.step];
-  $('rpTitle').textContent = T.icon + ' ' + T.label + ' rig';
+  $('rpTitle').textContent = T.icon + ' ' + T.label + (rw.isArm ? ' bones' : ' rig');
   $('rpStep').textContent = 'Step ' + (rw.step + 1) + ' of ' + steps.length;
   $('rpBar').style.width = ((rw.step + 1) / steps.length * 100) + '%';
   const face = cur === '@face', pt = face ? null : rwPoint(cur);
   $('rpLabel').textContent = face ? 'Which way is the front?' : pt.label;
   $('rpHint').textContent = face
     ? (T.view === 'front' ? 'The model should look at you, with its left hand on your right. If it does not, turn it.' : T.view === 'side' ? 'You see the model from its left side: its head should point to the left of the screen. If it does not, turn it.' : 'The head should point towards you. If it does not, turn it.')
-    : pt.hint + ' Click on the model there, or drag the red dot.';
+    : pt.hint + (rw.isArm ? ' Click inside an object to put it there, or drag the red dot.' : ' Click on the model there, or drag the red dot.');
   $('rpFace').hidden = !face;
   $('rpSkip').hidden = face || !pt.optional;
   $('rpSkip').textContent = pt && rw.skipped.has(cur) ? 'Put it back' : 'It has none';
@@ -2109,6 +2176,7 @@ function rwTag() {
 }
 async function finishRig() {
   const obj = rw.obj; if (!obj) return;
+  if (rw.isArm) { await finishBoneEdit(); return; }
   const pts = {};
   for (const pt of allPoints(rw.type)) {
     const v = rw.pts.get(pt.id);
@@ -2128,11 +2196,15 @@ function endRig() {
   const obj = rw.obj;
   for (const o of rw.hidden) o.root.visible = true;
   if (obj && obj._model) obj._model.traverse((m) => { if (m.isMesh && m.userData.realMat) { m.material = m.userData.realMat; delete m.userData.realMat; } });
+  for (const m of rw.xrayed || []) if (m.userData.realMat) { m.material = m.userData.realMat; delete m.userData.realMat; }
+  rw.xrayed = [];
+  if (obj && obj.type === 'armature') { obj.root.traverse((m) => { if (m.name === 'bone-shape') m.visible = true; }); tracksDirty = true; evaluate(state.frame); }
   rwGroup.clear(); $('rigPanel').hidden = true; $('rpTag').hidden = true; document.body.classList.remove('rigging');
   editCam.position.copy(rw.cam.p); orbit.target.copy(rw.cam.t); orbit.update();
 }
 async function cancelRig() {
   const obj = rw.obj; if (!obj) return;
+  if (rw.isArm) { endRig(); rw.obj = null; rw.isArm = false; selectNode(obj.joints.root); toast('Bones left as they were'); return; }
   endRig(); rw.obj = null;
   if (rw.prevArm && rw.prevArm.points) obj.data = { ...obj.data, armature: { ...rw.prevArm, editing: undefined } };
   else { obj.data = { ...obj.data, asObject: true }; delete obj.data.armature; }
@@ -2172,9 +2244,10 @@ canvas.addEventListener('pointerup', (e) => {
   if (moved > 6) return;
   const cur = rwSteps()[rw.step]; if (cur === '@face') return;
   rayFrom(e);
-  const list = []; rw.obj._model.traverse((m) => { if (m.isMesh) list.push(m); });
+  const list = []; if (rw.isArm) list.push(...rw.xrayed.filter(isShown)); else rw.obj._model.traverse((m) => { if (m.isMesh) list.push(m); });
+  for (const m of list) if (m.isSkinnedMesh) m.boundingSphere = null;
   const hits = raycaster.intersectObjects(list, false);
-  if (!hits.length) { toast('Click on the model itself'); return; }
+  if (!hits.length) { toast(rw.isArm ? 'Drag the red dot, or click inside an object to put it there' : 'Click on the model itself'); return; }
   // inside the body: halfway between where the click goes in and where it comes out
   const a = hits[0].point, b = hits.find((x) => x.distance > hits[0].distance + rw.H * 0.004);
   rwSet(cur, b ? a.clone().lerp(b.point, 0.5) : a);
@@ -2197,13 +2270,216 @@ $('rpMirror').onchange = (e) => {
   if (rw.mirror) for (const pt of allPoints(rw.type)) if (pt.mirrorOf && rw.pts.has(pt.mirrorOf)) rw.pts.set(pt.id, rwMirrorOf(rw.pts.get(pt.mirrorOf)));
   const steps = rwSteps(); rw.step = Math.max(0, steps.indexOf(cur) >= 0 ? steps.indexOf(cur) : steps.indexOf(cur.replace(/R$/, 'L'))); rwShow();
 };
-$('rpAuto').onclick = () => { rwPrepare(null); rwShow(); toast('Points placed again by the app'); };
+$('rpAuto').onclick = () => {
+  if (rw.isArm) { boneAuto(); return; }
+  rwPrepare(null); rwShow(); toast('Points placed again by the app');
+};
 $('rpTurnL').onclick = () => rwTurn(Math.PI / 2);
 $('rpTurnR').onclick = () => rwTurn(-Math.PI / 2);
 $('rpTurn180').onclick = () => rwTurn(Math.PI);
 $('rpCancel').onclick = cancelRig;
 $('rpDone').onclick = finishRig;
 $('rpView').onclick = rwView;
+
+// ===========================================================================
+// Armatures as things of their own (like Blender): add bones, see them, move them,
+// then join them to things: click the bones, Shift+click the things, Ctrl+G
+// ===========================================================================
+function buildArmatureObj(obj) {
+  const type = RIG_TYPES[obj.data.rigType] ? obj.data.rigType : 'humanoid';
+  if (obj.data.rigType !== type || !obj.data.points) obj.data = { ...obj.data, rigType: type, points: obj.data.points || defaultPoints(type) };
+  const pts = {}; for (const [id, v] of Object.entries(obj.data.points)) if (v) pts[id] = new THREE.Vector3().fromArray(v);
+  const { base, bones, segs } = boneChain(type, pts);
+  obj.root = new THREE.Group(); obj.root.add(base);
+  addBoneShapes(bones, segs, true);
+  obj.kind = 'armature'; obj.family = type; obj.quad = type === 'quad'; obj.F = new THREE.Quaternion(); obj.armature = true;
+  obj.k = pts.body && (type === 'quad' || type === 'bird') ? Math.max(0.6, Math.min(2.2, pts.body.y / 0.9)) : 1;
+  obj.scanLabel = '🦴 ' + RIG_TYPES[type].label + ' bones · ' + Object.keys(bones).length + ' bones (not seen in the video)';
+  setupJoints(obj, { root: obj.root, ...bones });
+  obj.root.traverse((m) => { m.castShadow = false; m.receiveShadow = false; });
+  obj.root.visible = editorOn;
+}
+// the bones inside a rigged model: each bone shape picks its own bone
+function markBoneShapes(obj, joints) {
+  for (const [name, b] of Object.entries(joints)) for (const c of b.children) if (c.name === 'bone-shape') {
+    markPick(c, obj.id, obj.joints[name]); c.traverse((m) => { m.castShadow = false; m.receiveShadow = false; });
+  }
+}
+// bones inside models show for the picked model, or for all of them with the 🦴 Bones switch
+const boneView = { all: false };
+function refreshBones() {
+  const ids = new Set(multi.length ? multi : selected ? [selected.objId] : []);
+  for (const o of objects) if (o.type === 'model' && o.armature) {
+    const show = editorOn && !rw.obj && (boneView.all || ids.has(o.id));
+    o.root.traverse((m) => { if (m.name === 'bone-shape') m.visible = show; });
+  }
+}
+// a thing's points (sampled), in the space of a matrix (inv: world → that space)
+function objVerts(o, inv) {
+  const out = [], v = new THREE.Vector3(); let total = 0;
+  o.root.updateMatrixWorld(true);
+  o.root.traverse((m) => { if (m.isMesh && !m.userData.boneShape) total += m.geometry.attributes.position.count; });
+  const step = Math.max(1, Math.floor(total / 60000));
+  o.root.traverse((m) => {
+    if (!m.isMesh || m.userData.boneShape) return;
+    const P = m.geometry.attributes.position;
+    for (let i = 0; i < P.count; i += step) { v.fromBufferAttribute(P, i); if (m.isSkinnedMesh) m.applyBoneTransform(i, v); v.applyMatrix4(m.matrixWorld).applyMatrix4(inv); out.push(v.x, v.y, v.z); }
+  });
+  return new Float32Array(out);
+}
+const canHoldBones = (o) => o && ['model', 'shape', 'block'].includes(o.type);
+// bone points that fit a thing. frame: where the bones are (world matrix); without it, the bones stand on the thing's floor, in its middle
+function fitPointsTo(target, type, frame = null) {
+  if (!frame) {
+    const box = new THREE.Box3().setFromObject(target.root), c = box.getCenter(new THREE.Vector3());
+    frame = new THREE.Matrix4().compose(new THREE.Vector3(c.x, box.min.y, c.z), target.root.getWorldQuaternion(new THREE.Quaternion()), new THREE.Vector3(1, 1, 1));
+  }
+  const verts = objVerts(target, frame.clone().invert());
+  const box = new THREE.Box3(); for (let i = 0; i < verts.length; i += 3) box.expandByPoint(new THREE.Vector3(verts[i], verts[i + 1], verts[i + 2]));
+  const fit = autoFit(type, verts, box);
+  return { points: Object.fromEntries(Object.entries(fit).map(([k, v]) => [k, v.toArray().map((n) => +n.toFixed(4))])), frame };
+}
+async function addArmature(type) {
+  const picked = selObjs(), target = picked.length === 1 && canHoldBones(picked[0]) ? picked[0] : null;
+  pushUndo();
+  const data = { rigType: type, mirror: true };
+  let frame = null;
+  if (target) { const f = fitPointsTo(target, type); data.points = f.points; frame = f.frame; data.name = RIG_TYPES[type].label + ' bones (' + target.name + ')'; }
+  const obj = await addObject('armature', data, null, false);
+  if (frame) frame.decompose(obj.root.position, obj.root.quaternion, obj.root.scale); else obj.root.position.copy(spawnSpot());
+  for (const p of obj.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
+  for (const k of keys.values()) for (const p of obj.parts) k[p.nodeId] = pack(nodes.get(p.nodeId));
+  tracksDirty = true; changed();
+  startBoneEdit(obj, true);
+  toast(target ? '🦴 Bones put inside ' + target.name + '. Fix any point, press Done, then join them (Ctrl+G).' : '🦴 Bones added. Move them into your object, fix the points, press Done.');
+  return obj;
+}
+// moving the bone points: the same steps as rigging a model, but the other things stay in view (see-through)
+function startBoneEdit(obj, fresh = false) {
+  if (rw.obj) return;
+  stop(); setView('free'); jtSetMode(null);
+  if (!fresh) pushUndo();
+  selectNode(null); gizmo.detach(); gizmoHelper.visible = false;
+  // the bones as they stand (not posed)
+  for (const p of obj.parts) { const r = restPose.get(p.nodeId); if (r && p.nodeId !== obj.joints.root) unpack(nodes.get(p.nodeId), r); }
+  obj.root.updateMatrixWorld(true);
+  Object.assign(rw, { obj, isArm: true, xrayed: [], type: obj.data.rigType, fresh, mirror: obj.data.mirror !== false, step: 0, pts: new Map(), skipped: new Set(), prevArm: null, hidden: [],
+    cam: { p: editCam.position.clone(), t: orbit.target.clone() } });
+  for (const o of objects) {
+    if (o === obj || o.type === 'light' || o.type === 'armature') continue;
+    o.root.traverse((m) => { if (m.isMesh && !m.userData.boneShape && !m.userData.realMat) { m.userData.realMat = m.material; m.material = xray; rw.xrayed.push(m); } });
+  }
+  obj.root.traverse((m) => { if (m.name === 'bone-shape') m.visible = false; });
+  refreshBones();
+  for (const pt of allPoints(rw.type)) {
+    const v = obj.data.points[pt.id];
+    if (v) rw.pts.set(pt.id, obj.root.localToWorld(new THREE.Vector3().fromArray(v))); else if (v === null) rw.skipped.add(pt.id);
+  }
+  const box = new THREE.Box3(); for (const v of rw.pts.values()) box.expandByPoint(obj.root.worldToLocal(v.clone()));
+  rw.box = box; const sz = box.getSize(new THREE.Vector3()).multiply(obj.root.getWorldScale(new THREE.Vector3()));
+  rw.H = Math.max(sz.x, sz.y, sz.z, 0.3);
+  rwView();
+  $('rigPanel').hidden = false; document.body.classList.add('rigging');
+  rwShow();
+}
+// "Place again": fit the bones to the thing they are in
+function boneAuto() {
+  const obj = rw.obj, body = rw.pts.get('body') || obj.root.getWorldPosition(new THREE.Vector3());
+  let best = null, bestD = Infinity;
+  for (const o of objects) {
+    if (!canHoldBones(o)) continue;
+    const b = new THREE.Box3(); o.root.traverse((m) => { if (m.isMesh && !m.userData.boneShape) b.expandByObject(m); });
+    if (b.isEmpty()) continue;
+    const d = b.distanceToPoint(body); if (d < bestD) { bestD = d; best = o; }
+  }
+  let pts;
+  if (best && bestD < rw.H) pts = fitPointsTo(best, rw.type, obj.root.matrixWorld.clone()).points;
+  else pts = defaultPoints(rw.type);
+  rw.pts.clear(); rw.skipped.clear();
+  for (const [id, v] of Object.entries(pts)) if (v) rw.pts.set(id, obj.root.localToWorld(new THREE.Vector3().fromArray(v)));
+  rwShow();
+  toast(best && bestD < rw.H ? '📐 Bones fitted to ' + best.name : 'Bones put back to their usual places (move them into an object to fit them to it)');
+}
+async function finishBoneEdit() {
+  const obj = rw.obj, pts = {};
+  for (const pt of allPoints(rw.type)) {
+    const v = rw.pts.get(pt.id);
+    pts[pt.id] = !v || rw.skipped.has(pt.id) ? null : obj.root.worldToLocal(v.clone()).toArray().map((x) => +x.toFixed(5));
+  }
+  if (!pts.body) { tell('The middle of the body is needed. Please place it.'); return; }
+  const fresh = rw.fresh;
+  endRig(); rw.obj = null; rw.isArm = false;
+  obj.data = { ...obj.data, points: pts, mirror: rw.mirror };
+  await rebuildModelObj(obj, true);
+  toast(fresh ? '✅ Bones ready. To join them to an object: click the bones, Shift+click the object, press Ctrl+G (or 🦴 Bind to bones).' : '✅ Bones moved');
+}
+// join bones and things: one model, tied to the bones with automatic weights
+async function bindToBones() {
+  const list = selObjs(), arm = list.find((o) => o.type === 'armature'), others = list.filter((o) => o !== arm && o.type !== 'armature');
+  if (!arm || !others.length) { toast('🦴 Click the bones, Shift+click the thing(s) to join, then press Ctrl+G'); return; }
+  const bad = others.filter((o) => !canHoldBones(o));
+  if (bad.length) { tell('These cannot be joined to bones: ' + bad.map((o) => o.name).join(', ') + '.\nCharacters and animals already have their own bones. Bones can be joined to uploaded models, sculpts, people, shapes and blocks.'); return; }
+  toast('🦴 Joining… working out which part follows which bone'); await new Promise((r) => setTimeout(r, 40));
+  // the bones standing normally (not posed), so their points are where they were placed
+  for (const p of arm.parts) { const r = restPose.get(p.nodeId); if (r && p.nodeId !== arm.joints.root) unpack(nodes.get(p.nodeId), r); }
+  arm.root.updateMatrixWorld(true);
+  const Wa = arm.root.matrixWorld.clone(), inv = Wa.clone().invert(), parts = [];
+  for (const o of others) {
+    o.root.updateMatrixWorld(true);
+    if (o.type === 'model') {
+      const holder = o.root.children[0]; holder.updateMatrixWorld(true); o._model.updateMatrix();
+      const d = { ...o.data }; for (const k of ['armature', 'rig', 'asObject', 'name', 'group', 'groupName', 'path', 'faceKeys', 'faces', 'glow']) delete d[k];
+      parts.push({ type: 'model', data: d, m: inv.clone().multiply(holder.matrixWorld).multiply(o._model.matrix).toArray() });
+    } else {
+      const mesh = o.root.children[0];
+      parts.push({ type: o.type, data: o.type === 'shape' ? { shape: o.data.shape, color: o.data.color } : { blockType: o.data.blockType }, m: inv.clone().multiply(mesh.matrixWorld).toArray() });
+    }
+  }
+  pushUndo();
+  const name = others.length === 1 ? others[0].name : 'Joined model';
+  const obj = await addObject('model', { builtin: 'combo', parts, name, armature: { type: arm.data.rigType, face: 0, points: arm.data.points, mirror: arm.data.mirror !== false } }, null, false);
+  // put it exactly where the pieces were
+  const holder = obj.root.children[0], k = holder.scale.x, mp = obj._model.position;
+  Wa.clone().multiply(new THREE.Matrix4().makeTranslation(-mp.x, -mp.y, -mp.z)).multiply(new THREE.Matrix4().makeScale(1 / k, 1 / k, 1 / k)).decompose(obj.root.position, obj.root.quaternion, obj.root.scale);
+  for (const p of obj.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
+  for (const o of [arm, ...others]) removeObject(o);
+  selectNode(obj.joints.root);
+  if ($('secMoves')) $('secMoves').open = true;
+  toast('✅ Joined! ' + name + ' now bends with its bones (automatic weights). Pick a move, or click a part to pose it.');
+  return obj;
+}
+// a rigged model's bones as a thing of their own again (to move them freely, or use them for something else)
+function bonesOut(o) {
+  const arm = o.data.armature; if (!arm || !arm.points) return;
+  const holder = o.root.children[0]; holder.updateMatrixWorld(true); o._model.updateMatrix();
+  const W = holder.matrixWorld.clone().multiply(o._model.matrix);
+  const pos = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3(); W.decompose(pos, q, sc);
+  const k = sc.x;
+  pushUndo();
+  const pts = Object.fromEntries(Object.entries(arm.points).map(([id, v]) => [id, v ? v.map((n) => +(n * k).toFixed(5)) : null]));
+  return addObject('armature', { rigType: arm.type, points: pts, mirror: arm.mirror !== false, name: RIG_TYPES[arm.type].label + ' bones (copy)' }, null, true).then((a) => {
+    a.root.position.copy(pos).add(new THREE.Vector3(1.2, 0, 0)); a.root.quaternion.copy(q);
+    for (const p of a.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
+    changed(); toast('🦴 A copy of the bones was put next to ' + o.name);
+  });
+}
+$('btnBind').onclick = () => bindToBones();
+$('armEdit').onclick = () => { const o = selObj(); if (o && o.type === 'armature') startBoneEdit(o); };
+$('armFit').onclick = () => { const o = selObj(); if (o && o.type === 'armature') { startBoneEdit(o); boneAuto(); } };
+$('bonesToggle').onchange = (e) => { boneView.all = e.target.checked; refreshBones(); };
+$('addBones').onclick = () => {
+  const box = $('armChoices'); box.innerHTML = '';
+  for (const t of RIG_ORDER) {
+    const b = document.createElement('button'); b.className = 'start-item';
+    b.innerHTML = `<span class="ico">${RIG_TYPES[t].icon}</span><span><b>${RIG_TYPES[t].label}</b><small>${RIG_TYPES[t].long}</small></span>`;
+    b.onclick = () => { $('armModal').hidden = true; addArmature(t); };
+    box.appendChild(b);
+  }
+  const o = selObjs().length === 1 ? selObjs()[0] : null;
+  $('armFor').textContent = canHoldBones(o) ? 'The bones will be put inside "' + o.name + '" and fitted to it.' : 'Tip: pick an object first and the bones are put inside it, fitted to its shape.';
+  $('armModal').hidden = false;
+};
+$('armCancel').onclick = () => { $('armModal').hidden = true; };
 
 // ---- the 🦴 Rig box in the right panel ----
 $('rigType').innerHTML = RIG_ORDER.map((t) => `<option value="${t}">${RIG_TYPES[t].icon} ${RIG_TYPES[t].long}</option>`).join('');
@@ -2220,6 +2496,7 @@ function updateRigBox(obj) {
 $('rigSculpt').onclick = () => { const o = jtObj(); if (o) sculptModel(o); };
 $('rigStart').onclick = () => { const o = jtObj(); if (o) startRig(o, $('rigType').value, { fresh: !(o.data.armature && o.data.armature.points) }); };
 $('rigEdit').onclick = () => { const o = jtObj(); if (o && o.data.armature) startRig(o, o.data.armature.type); };
+$('rigBonesOut').onclick = () => { const o = jtObj(); if (o && o.data.armature && o.data.armature.points) bonesOut(o); };
 $('rigRemove').onclick = async () => {
   const o = jtObj(); if (!o) return;
   if (!await ask('Take the rig out? The model becomes an object again, and its moves are removed.', { yes: 'Remove rig', danger: true })) return;
@@ -2562,6 +2839,7 @@ function groupMembers(o) { return o && o.data.group ? objects.filter((x) => x.da
 function groupName(gid) { const o = objects.find((x) => x.data.group === gid); return (o && o.data.groupName) || 'Group'; }
 function groupPicked() {
   const list = selObjs();
+  if (list.length > 1 && list.some((o) => o.type === 'armature')) { bindToBones(); return; } // bones + things: join them
   if (list.length < 2) { toast('🔗 Pick 2 or more things first (Shift+click them), then press Ctrl+G'); return; }
   pushUndo();
   const used = new Set(objects.map((o) => o.data.groupName).filter(Boolean));
@@ -3096,7 +3374,7 @@ async function load(p) {
   if (!(p.pose && p.pose.sky)) skyNode.position.x = 12; shownTime = null;
   ground.visible = p.ground !== false; $('showGround').checked = ground.visible;
   if (p.editCam) { editCam.position.fromArray(p.editCam.p); orbit.target.fromArray(p.editCam.t); orbit.update(); }
-  $('fps').value = state.fps; $('seconds').value = state.seconds; $('ease').value = state.ease; $('autoKey').checked = state.autoKey;
+  $('fps').value = state.fps; syncLen(); $('ease').value = state.ease; $('autoKey').checked = state.autoKey;
   tracksDirty = true; drawTicks(); drawKeyDots(); updateSoundUI(); refreshFollowList(); setFrame(p.frame || 0);
 }
 let saveTimer = null;
@@ -3295,7 +3573,7 @@ const aiApi = {
     if (a.lookAt) shotCam.quaternion.copy(lookQuat(shotCam.position, new THREE.Vector3(...a.lookAt)));
     ensureLength(frame); saveKey(frame, ['camera']);
   },
-  length(s) { state.seconds = Math.max(1, Math.min(300, Math.round(s))); $('seconds').value = state.seconds; drawTicks(); },
+  length(s) { state.seconds = Math.max(1, Math.min(MAX_SECONDS, Math.round(s))); syncLen(); drawTicks(); },
   // the time of day: a number of hours (12 = midday, 0 = midnight) or 'sunrise' | 'day' | 'sunset' | 'night'
   sky(t, frame) {
     const want = typeof t === 'number' ? t : { sunrise: 6.4, morning: 9, day: 12, midday: 12, afternoon: 15.5, sunset: 17.6, evening: 19, night: 0, midnight: 0 }[String(t).toLowerCase()] ?? 12;

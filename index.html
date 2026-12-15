@@ -53,6 +53,7 @@
       <button class="tile" id="addPixel" data-for="minecraft" title="Add a Minecraft-style character"><span class="ico">🟩</span>Minecraft guy</button>
       <button class="tile" id="addBlocky" data-for="roblox" title="Add a Roblox-style character"><span class="ico">🟨</span>Roblox guy</button>
       <button class="tile" id="addBlock" data-for="minecraft roblox" title="Add a block of the type chosen below"><span class="ico">🧱</span>Block</button>
+      <button class="tile" id="addBones" title="Add bones (an armature). Put them inside an object, then click the bones, Shift+click the object and press Ctrl+G to join them"><span class="ico">🦴</span>Bones</button>
       <button class="tile" id="addUpload" title="Upload a 3D model (.glb .fbx .obj) or a Minecraft skin (.png)"><span class="ico">📦</span>Upload</button>
       <button class="tile" id="addLamp" title="Add a lamp light: it lights up everything around it (it is invisible in the video, only its light shows)"><span class="ico">💡</span>Lamp light</button>
       <button class="tile" id="addSpot" title="Add a spotlight: a beam of light you can aim with 🔄 Turn (invisible in the video, only its light shows)"><span class="ico">🔦</span>Spotlight</button>
@@ -165,6 +166,7 @@
       </div>
       <button id="camHere" class="green" title="Move the video camera to where you are looking now">📍 <span class="lbl">Put camera here</span></button>
       <label class="small" title="Show a small window with what the camera films"><input type="checkbox" id="pipToggle" checked> <span class="lbl">Camera preview</span></label>
+      <label class="small" title="Show the bones inside every rigged model (the picked one always shows them)"><input type="checkbox" id="bonesToggle"> <span class="lbl">🦴 Bones</span></label>
       <span class="spacer"></span>
       <button id="viewHome" title="Lost? Bring the view back so you see your whole scene (H)">⌂ <span class="lbl">Home view</span></button>
       <button id="btnBig" title="Big view: hide the side panels to make the 3D view bigger (Tab)">⛶ <span class="lbl">Big view</span></button>
@@ -222,6 +224,13 @@
       <div class="sel-head">
         <div id="selName" class="selname"></div>
         <div id="selKind" class="tip"></div>
+      </div>
+      <div id="armBox" class="arm-box" hidden>
+        <div class="row">
+          <button id="armEdit" class="green" title="Move the bone points (the other things become see-through)">✏️ Move the bones</button>
+          <button id="armFit" title="Fit the bones to the object they are inside">📐 Fit to object</button>
+        </div>
+        <p class="tip">To join: Shift+click the object these bones are in, then press <b>Ctrl+G</b> (or 🦴 Bind to bones). The bones are not seen in the video.</p>
       </div>
 
       <div id="bodyMap" hidden>
@@ -388,6 +397,7 @@
           <div class="row jt-row" id="rigEditRow" hidden>
             <button id="rigEdit" title="Open the rig steps again and move any bone point">✏️ Move the bones</button>
             <button id="rigRemove" title="Take the rig out: the model becomes an object again">Remove rig</button>
+            <button id="rigBonesOut" title="Put a copy of these bones next to the model, as a thing of its own">🦴 Copy bones out</button>
           </div>
         </div>
         <div id="jtOld">
@@ -448,6 +458,7 @@
       </details>
 
       <div class="row wrap actions" id="actions">
+        <button id="btnBind" hidden class="green" title="Join the picked bones to the picked things: they will bend with the bones (Ctrl+G)">🦴 Bind to bones</button>
         <button id="btnGroup" hidden title="Join the picked things into a group that is picked and moved together (Ctrl+G)">🔗 Group</button>
         <button id="btnUngroup" hidden title="Split the group up again (Ctrl+Shift+G)">✂️ Ungroup</button>
         <button id="btnDuplicate" title="Make a copy (Ctrl+D)">➕ Copy</button>
@@ -474,6 +485,8 @@
       <button id="tLast" title="Go to the end">⏭</button>
     </div>
     <div id="frameLabel">Frame 0</div>
+    <label class="tl-len" title="How long the whole animation is, in seconds (up to 3600 = one hour)">⏱ <input type="number" id="tlLen" min="1" max="3600" step="1" value="5"> s</label>
+    <button id="tlMore" title="Make the animation 10 seconds longer">+10s</button>
     <div class="seg">
       <button id="keySave" class="green" title="Remember how the picked thing looks on this frame">📸 <span class="lbl">Save pose</span></button>
       <button id="keyDelete" title="Forget the saved pose on this frame">❌ <span class="lbl">Remove pose</span></button>
@@ -496,12 +509,12 @@
     <button id="tlToggle" title="Hide or show the timeline to see the 3D view bigger">▾</button>
   </div>
   <div id="settingsPop" hidden>
-    <label class="small">Length of the animation <span><input type="number" id="seconds" min="1" max="300" value="5" step="1" title="How long the animation is, in seconds"> seconds</span></label>
+    <label class="small">Length of the animation <span><input type="number" id="seconds" min="1" max="3600" value="5" step="1" title="How long the animation is, in seconds"> seconds</span></label>
     <label class="small">Frames per second
       <select id="fps" title="Frames per second (30 is normal for YouTube)"><option>24</option><option selected>30</option><option>60</option></select>
     </label>
     <label class="small">In-between moves
-      <select id="ease" title="Smooth = slow in and out, Straight = even speed"><option value="smooth">Smooth</option><option value="linear">Straight</option></select>
+      <select id="ease" title="How it moves between your poses. Smooth = slows down at each pose. Extra smooth = one flowing curve through all the poses. Straight = even speed"><option value="smooth">Smooth</option><option value="curve">Extra smooth (curves)</option><option value="linear">Straight</option></select>
     </label>
     <button id="btnClips" title="Look through the whole animation for bodies going into walls, blocks or each other">🔍 Check for clipping</button>
     <button id="setTour" title="A short walk through the app, one part at a time">🧭 How to use the app (tour)</button>
@@ -736,6 +749,16 @@
       <button id="upCancel" class="wide">Cancel</button>
       <button id="upGo" class="wide green">Continue</button>
     </div>
+  </div>
+</div>
+
+<div id="armModal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="armTitle">
+  <div class="modal-box">
+    <h2 id="armTitle">🦴 Add bones</h2>
+    <p class="soft" id="armFor"></p>
+    <div id="armChoices" class="arm-choices"></div>
+    <p class="tip">After that: click the bones, hold <b>Shift</b> and click the object (or several), then press <b>Ctrl+G</b> or <b>🦴 Bind to bones</b>. The object then bends with the bones.</p>
+    <button id="armCancel" class="wide">Cancel</button>
   </div>
 </div>
 
