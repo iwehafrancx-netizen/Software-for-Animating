@@ -1,0 +1,15 @@
+Real animals used in General mode. All are CC0 (public domain): free to use, change and share, no credit needed.
+We list the makers anyway, with thanks. Collected from the CC0 catalogue at https://github.com/oosawak/cc0-monsters
+(glb versions converted there from the OpenGameArt originals).
+
+cat.glb      "Simple cat" by Puffolotti          https://opengameart.org/content/simple-cat
+horse.glb    "Rigged horse" by Iconoclast         https://opengameart.org/content/rigged-horse
+bird.glb     "Raven" by Teh_Bucket                https://opengameart.org/content/raven-0
+chicken.glb  "Chicken animated" by Snabisch       https://opengameart.org/content/chicken-animated
+fish.glb     "Fish animated" (rudd) by XaosXV (Čestmír Dammer)  https://opengameart.org/content/fish-animated
+fish.jpg     the fish's colours, from the same page (CC0, made smaller)
+snake.glb    "Cobra" by VWolfdog                  https://opengameart.org/content/cobra-0
+spider.glb   "Pixispider"                         https://opengameart.org/content/pixispider
+bee.glb      "3D hornet/wasp" by kooow            https://opengameart.org/content/3d-hornetwasp
+
+The app colours the plain ones (horse, raven, cobra, spider, bee) and places their bones by itself.

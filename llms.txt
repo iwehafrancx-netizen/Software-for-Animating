@@ -5,7 +5,10 @@
 Main features:
 
 - Three styles: General, Minecraft, Roblox (project field `mode`)
-- Rigs placed step by step: person, four legs, bird, fish, snake, spider, insect; the model is bound to real bones and gets that type's moves
+- Add rig (like Blender metarigs): person with no fingers, 2 or 5 fingers, or an animal (four legs, bird, fish, snake, spider, insect). Bones are placed for you and moved freely by hand (Tab); click the rig, Shift+click the model, Ctrl+G binds it with automatic weights
+- 🦴 Armature and 🎯 Controls ticks: bones are hidden until asked for; Rigify-like rings and IK boxes for posing hands and feet
+- Real animals in General mode (cat, horse, raven, chicken, fish, cobra, spider, bee; CC0 models), rigged automatically
+- Camera cuts: the video jumps to a new view on a frame (✂️ Cut to here, or {"do":"camera",...,"cut":true})
 - Bones you can see, edit and add (Bones tile); bind with Shift-select + Ctrl+G
 - Timeline length box (⏱, +10s) up to one hour; extra smooth curves
 - Real Minecraft textures and mob skins loaded at run time from Mojang's official bedrock-samples pack; about 260 blocks; 54 mob skins

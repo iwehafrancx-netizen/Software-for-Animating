@@ -53,7 +53,7 @@
       <button class="tile" id="addPixel" data-for="minecraft" title="Add a Minecraft-style character"><span class="ico">🟩</span>Minecraft guy</button>
       <button class="tile" id="addBlocky" data-for="roblox" title="Add a Roblox-style character"><span class="ico">🟨</span>Roblox guy</button>
       <button class="tile" id="addBlock" data-for="minecraft roblox" title="Add a block of the type chosen below"><span class="ico">🧱</span>Block</button>
-      <button class="tile" id="addBones" title="Add bones (an armature). Put them inside an object, then click the bones, Shift+click the object and press Ctrl+G to join them"><span class="ico">🦴</span>Bones</button>
+      <button class="tile" id="addBones" title="Add a rig (armature): a human with no fingers, 2 or 5 fingers, or an animal. Pick a model first to put the rig inside it. Then click the rig, Shift+click the model and press Ctrl+G to join them"><span class="ico">🦴</span>Add rig</button>
       <button class="tile" id="addUpload" title="Upload a 3D model (.glb .fbx .obj) or a Minecraft skin (.png)"><span class="ico">📦</span>Upload</button>
       <button class="tile" id="addLamp" title="Add a lamp light: it lights up everything around it (it is invisible in the video, only its light shows)"><span class="ico">💡</span>Lamp light</button>
       <button class="tile" id="addSpot" title="Add a spotlight: a beam of light you can aim with 🔄 Turn (invisible in the video, only its light shows)"><span class="ico">🔦</span>Spotlight</button>
@@ -168,8 +168,10 @@
         <button id="viewShot" title="See exactly what the video camera films">🎥 <span class="lbl">Camera view</span></button>
       </div>
       <button id="camHere" class="green" title="Move the video camera to where you are looking now">📍 <span class="lbl">Put camera here</span></button>
+      <button id="camCut" title="Camera cut: on this frame the video jumps straight to the view you see now (no gliding). Move the red line first.">✂️ <span class="lbl">Cut to here</span></button>
       <label class="small" title="Show a small window with what the camera films"><input type="checkbox" id="pipToggle" checked> <span class="lbl">Camera preview</span></label>
-      <label class="small" title="Show the bones inside every rigged model (the picked one always shows them)"><input type="checkbox" id="bonesToggle"> <span class="lbl">🦴 Bones</span></label>
+      <label class="small" title="Show the armature (the bones) inside rigged characters, to see them and edit them (Tab)"><input type="checkbox" id="bonesToggle"> <span class="lbl">🦴 Armature</span></label>
+      <label class="small" title="Show the controls around rigged characters: drag a box to move a hand or foot, click a ring to turn that part"><input type="checkbox" id="ctlToggle" checked> <span class="lbl">🎯 Controls</span></label>
       <span class="spacer"></span>
       <button id="viewHome" title="Lost? Bring the view back so you see your whole scene (H)">⌂ <span class="lbl">Home view</span></button>
       <button id="btnBig" title="Big view: hide the side panels to make the 3D view bigger (Tab)">⛶ <span class="lbl">Big view</span></button>
@@ -187,28 +189,28 @@
       <button id="lostPill" hidden title="Bring the view back to your scene (H)">⌂ Lost in space? Go back to the scene</button>
       <div id="toast" role="status"></div>
       <div id="rpTag" class="rp-tag" hidden></div>
-      <section id="rigPanel" class="rig-panel" hidden aria-label="Rig steps">
+      <section id="rigPanel" class="rig-panel" hidden aria-label="Edit bones">
         <div class="rp-head"><b id="rpTitle">Rig</b><span id="rpStep"></span></div>
-        <div class="rp-prog"><div id="rpBar"></div></div>
+        <div class="rp-prog" hidden><div id="rpBar"></div></div>
         <h3 id="rpLabel"></h3>
         <p id="rpHint"></p>
-        <div id="rpFace" class="rp-row">
+        <div class="field small" id="rpFaceLbl"></div><div id="rpFace" class="rp-row" title="If the model faces the wrong way, turn it so it looks at you">
           <button id="rpTurnL" title="Turn the model a quarter to the left">⟲ Turn left</button>
           <button id="rpTurnR" title="Turn the model a quarter to the right">⟳ Turn right</button>
           <button id="rpTurn180" title="Turn the model around">↻ Turn around</button>
         </div>
         <div class="rp-row">
-          <button id="rpBack" title="The step before (← key)">◀ Back</button>
+          <button id="rpBack" hidden>◀</button>
           <button id="rpSkip" title="This model does not have this part">It has none</button>
-          <button id="rpNext" class="primary" title="The next step (Enter or → key)">Next ▶</button>
+          <button id="rpNext" hidden>▶</button>
         </div>
         <label class="rp-check" title="Place the left side and the right side follows, like in a mirror"><input type="checkbox" id="rpMirror" checked> Mirror left and right</label>
-        <div id="rpList" class="rp-list" aria-label="All steps"></div>
+        <details class="rp-more"><summary>Find a joint by name</summary><div id="rpList" class="rp-list" aria-label="All joints"></div></details>
         <div class="rp-row">
           <button id="rpView" title="Look at the model straight on again">⌂ View</button>
-          <button id="rpAuto" title="Let the app place all the points again">↺ Auto-place</button>
-          <button id="rpCancel" title="Stop without rigging (Esc)">Cancel</button>
-          <button id="rpDone" class="green" title="Tie the model to the bones now">✔ Done</button>
+          <button id="rpAuto" title="Let the app fit all the bones to the model again">↺ Fit again</button>
+          <button id="rpCancel" title="Leave the bones as they were (Esc)">Cancel</button>
+          <button id="rpDone" class="green" title="Finished: the body is joined to the bones with automatic weights (Enter or Tab)">✔ Done</button>
         </div>
       </section>
       <div id="dropHint" hidden>Drop your model, skin or sound here 📦</div>
@@ -774,10 +776,10 @@
 
 <div id="armModal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="armTitle">
   <div class="modal-box">
-    <h2 id="armTitle">🦴 Add bones</h2>
+    <h2 id="armTitle">🦴 Add rig</h2>
     <p class="soft" id="armFor"></p>
     <div id="armChoices" class="arm-choices"></div>
-    <p class="tip">After that: click the bones, hold <b>Shift</b> and click the object (or several), then press <b>Ctrl+G</b> or <b>🦴 Bind to bones</b>. The object then bends with the bones.</p>
+    <p class="tip">Then drag the dots to put the joints inside the body and press <b>✔ Done</b>. To join: click the rig, hold <b>Shift</b> and click the model, then press <b>Ctrl+G</b> (or Ctrl+P). The body then bends with the bones (automatic weights).</p>
     <button id="armCancel" class="wide">Cancel</button>
   </div>
 </div>

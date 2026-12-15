@@ -50,7 +50,8 @@ Each button also has a tooltip (`title`) in plain words, and the ids below are s
 | `addPixel` | Add a Minecraft-style character ("Minecraft guy") |
 | `addBlocky` | Add a Roblox-style character ("Roblox guy") |
 | `addBlock` | Add a block of the type chosen in `blockType` (grass, dirt, stone, planks, log, sand, brick, leaves) |
-| `addDog`, `addGolem`, `addVillager`, `addCat`, `addHorse`, `addBird`, `addChicken`, `addFish`, `addSnake`, `addSpider`, `addBee` | Add a built-in animal or mob. Each body type (person, four legs, bird, fish, snake, spider, insect) has its own ready-made moves |
+| `addDog`, `addGolem`, `addVillager`, `addCat`, `addHorse`, `addBird`, `addChicken`, `addFish`, `addSnake`, `addSpider`, `addBee` | Add an animal. In General mode Cat, Horse, Bird, Chicken, Fish, Snake, Spider and Bee are real 3D models (`models/animals/`, CC0), rigged by the app as they are added; in Minecraft and Roblox modes they are blocky mobs. Each body type has its own ready-made moves |
+| `addBones` | 🦴 Add rig: asks person (no fingers, 2 fingers, 5 fingers) or animal. With a model picked, the rig is fitted inside it. Then click the rig, Shift+click the model, Ctrl+G (or Ctrl+P) binds with automatic weights. Tab edits the bones of the picked rig or rigged model (Enter/Tab = done, Esc = cancel) |
 | `addUpload` | Upload a file: a `.glb`, `.fbx` or `.obj` model (scanned and rigged automatically), a `.png` Minecraft skin (makes a new Minecraft guy), or a sound |
 | `soundAdd` | Add music, a voice or any sound file at the red line |
 | `recordVoice` | Record from the microphone while the animation plays. Click again to stop |
@@ -71,6 +72,9 @@ Each button also has a tooltip (`title`) in plain words, and the ids below are s
 | `viewFree` | 👀 Look around. Free view for setting up the scene |
 | `viewShot` | 🎥 Camera view. Exactly what the video shows. A dashed box marks the Shorts/TikTok area |
 | `camHere` | 📍 Put camera here. Moves the video camera to the current view |
+| `camCut` | ✂️ Cut to here. A camera cut on the current frame: the video keeps the old view until this frame, then jumps to the current view (no gliding). Cut keys have `pose[10] = 3` and show a ✂ on the timeline |
+| `bonesToggle` | 🦴 Armature: show the bones inside rigged characters (hidden by default, also when a character is clicked) |
+| `ctlToggle` | 🎯 Controls: Rigify-like rings, root arrows and IK boxes around rigged characters. Drag a box at a hand or foot and the limb bends to reach it |
 | `pipToggle` | Show or hide the small camera-preview window (`pip`). Clicking `pip` switches to Camera view |
 | `pathBar` | Shown while drawing a path: `pathUndo2` removes the last point, `pathDone` finishes |
 
@@ -357,3 +361,12 @@ Shows by itself on the first visit (then `localStorage['blocky-tour-done'] = '1'
 ## Skin editor tools
 
 - `#skinTools`: paint, fill, erase, pick, `side` (paint a whole side), `clean` (clean one side: see-through on the outer layer, one plain colour on the base layer), `aim` (pick the side a picture goes on). `#skinLock` keeps a stroke inside the side where it started.
+
+
+## Rigs, controls and helpers for scripts
+
+- `{"do":"add","what":"person"}` adds the smooth Person (a 5-finger-ready human rig). In General mode `what` cat/horse/bird/chicken/fish/snake/spider/bee adds the real animal (`"real": false` gives the blocky one).
+- `blocky.reach(obj, 'handL' | 'handR' | 'footL' | 'footR' | ..., [x, y, z])` bends the arm or leg so the hand or foot reaches that point (two-bone IK) and saves a key.
+- `blocky.controls(obj)` lists the controls of a rigged character (root arrows, IK boxes, rings).
+- `blocky.lookFrom([x, y, z], [x, y, z])` moves the working view (not the video camera).
+- Automatic weights (`js/armature.js`, `weigh`): each skin point takes the nearest bones it can "see" from inside the body, left skin never follows right bones, the skin where left meets right follows the middle bone, small separate pieces (hair strands, a tail) follow one bone chain, then the weights are smoothed over the skin.

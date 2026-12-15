@@ -8,7 +8,10 @@ Not made by or connected to Mojang, Microsoft or Roblox.
 
 - **Three styles:** General (any kind of animation, with smooth people and shapes), Minecraft and Roblox. Pick one on the start screen or at the top; the ➕ Add panel changes with it.
 - **Start screen:** Empty animation, Animation with characters, Minecraft animation (with a village), Roblox animation (with an obby town), Sculpt, and Open.
-- **🦴 Rigs you place yourself:** pick a skeleton (person, four legs, bird, fish, snake, spider, insect). The app makes a first guess, then you place each bone point on the model, one step at a time, with a mirror for left and right. Press Done and the model is bound to the bones and gets that body type's ready-made moves. You can move the bones again or take the rig out later.
+- **🦴 Add rig (like Blender's metarigs, but simpler):** ➕ Add → 🦴 Add rig, then pick a person (no fingers, 2 fingers or 5 fingers) or an animal (four legs, bird, fish, snake, spider, insect). If a model is picked, the rig is placed inside it for you. Move any bone point by hand (Tab edits the bones; the mirror copies left to right). Then click the rig, Shift+click the model and press **Ctrl+G** (or Ctrl+P): the app ties the model to the bones with automatic weights, so each part of the skin follows the right bone (the hand no longer pulls the chest along).
+- **🦴 Armature and 🎯 Controls ticks:** clicking a character does not show its bones. Tick 🦴 Armature to see and edit them. Tick 🎯 Controls for rings and arrows around the body (like Blender's Rigify): drag a box at a hand or foot and the arm or leg bends to follow it; click a ring to turn that part.
+- **🐾 Real animals (General mode):** Cat, Horse, Bird (a raven), Chicken, Fish, Snake (a cobra), Spider and Bee are real 3D models, rigged by the app when you add them, with their own ready-made moves. In Minecraft and Roblox modes these buttons still give blocky animals.
+- **✂️ Camera cuts:** move the red line, look at the new view and press ✂️ Cut to here. The video jumps to that view on that frame instead of gliding there.
 - **🦴 Bones you can see and edit:** the ➕ Bones tile adds a skeleton you can see. Pick its bones to move them, add new ones, then pick the bones, hold **Shift**, click a model and press **Ctrl+G** to join them (automatic weights). "Copy bones out" shows the bones inside a model that is already rigged.
 - **⏱ Longer, smoother timeline:** type the length in seconds in the ⏱ box on the timeline (or press **+10s**), up to one hour. ⚙️ has "Extra smooth (curves)" for softer in-betweens.
 - **⛏️ Real Minecraft look:** switch on "Real Minecraft textures" and the blocks and skins come from Mojang's official sample pack, loaded in your browser when you use the app (nothing of theirs is stored in this app). About 260 blocks: wool, concrete, terracotta, glass, every wood, stone, ores, nature, Nether, End and village blocks. Without internet the app's own drawn look is used.
@@ -103,7 +106,8 @@ Then open http://localhost:8000 (double-clicking `index.html` won't work, becaus
 | `js/characters.js` | The Minecraft guy and Roblox guy rigs, skins, face pictures |
 | `js/presets.js` | The ready-made moves |
 | `js/scanner.js` | Reads uploaded models and finds their joints by itself |
-| `js/armature.js` | The rig types, the first guess for bone points, binding a model to its bones, the smooth Person |
+| `js/armature.js` | The rig types (people with 0, 2 or 5 fingers, animals), placing bone points by reading the model's shape, automatic weights, the smooth Person |
+| `models/animals/` | The real animals for General mode (all CC0, see `models/animals/CREDITS.txt`) |
 | `js/sculpt.js` | The sculpt workspace (also used to sculpt models from the scene) |
 | `js/tour.js` | The guided tour |
 | `js/cloud.js` | Online saving (Supabase) |

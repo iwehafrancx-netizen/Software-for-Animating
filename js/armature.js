@@ -23,21 +23,26 @@ const L = (id) => id.replace(/L$/, 'R');
 
 export const RIG_TYPES = {
   humanoid: {
-    label: 'Person', long: 'Person (2 arms, 2 legs)', icon: '🧍', units: 'height', view: 'front',
+    label: 'Human', long: 'Human, no fingers', icon: '🧍', units: 'height', view: 'front', family: 'humanoid',
     points: {
       body: p('Hips', [0, 0.52, 0], 'The middle of the body, just above where the legs start. The body bends here.'),
+      chest: p('Chest', [0, 0.7, 0], 'The middle of the chest. The upper body bends here.', { optional: true }),
       head: p('Neck', [0, 0.84, 0], 'Where the neck meets the shoulders. The head turns here.'),
       headTop: p('Top of the head', [0, 1, 0], 'The very top of the head.'),
+      shoulderL: p('Left collarbone', [0.025, 0.81, 0], 'Near the neck, where the collarbone starts.', { optional: true }),
       armL: p('Left shoulder', [0.11, 0.81, 0], 'Where the arm meets the body. (The character\'s left: on your right when it faces you.)'),
       forearmL: p('Left elbow', [0.15, 0.63, 0], 'Where the arm bends.'),
       handL: p('Left wrist', [0.17, 0.47, 0], 'Where the hand starts.'),
+      handEndL: p('Left fingertips', [0.18, 0.37, 0], 'The end of the hand, at the tips of the fingers.', { optional: true }),
       legL: p('Left hip', [0.06, 0.5, 0], 'Where the leg meets the body.'),
       shinL: p('Left knee', [0.065, 0.27, 0], 'Where the leg bends.'),
       footL: p('Left ankle', [0.065, 0.04, 0], 'Where the foot starts.'),
+      toeL: p('Left toes', [0.065, 0.01, 0.07], 'The front of the foot.', { optional: true }),
     },
-    bones: [['body', 'body', ['head'], null], ['head', 'head', ['headTop'], 'body'],
-      ['armL', 'armL', ['forearmL'], 'body'], ['forearmL', 'forearmL', ['handL'], 'armL'],
-      ['legL', 'legL', ['shinL'], null], ['shinL', 'shinL', ['footL'], 'legL']],
+    bones: [['body', 'body', ['chest', 'head'], null], ['chest', 'chest', ['head'], 'body'], ['head', 'head', ['headTop'], 'chest'],
+      ['shoulderL', 'shoulderL', ['armL'], 'chest'], ['armL', 'armL', ['forearmL'], 'shoulderL'], ['forearmL', 'forearmL', ['handL'], 'armL'],
+      ['handL', 'handL', ['fingers1L', 'index1L', 'handEndL'], 'forearmL'],
+      ['legL', 'legL', ['shinL'], null], ['shinL', 'shinL', ['footL'], 'legL'], ['footL', 'footL', ['toeL'], 'shinL']],
   },
   quad: {
     label: 'Four legs', long: 'Four-legged animal (dog, horse, cat…)', icon: '🐕', view: 'side',
@@ -147,7 +152,88 @@ export const RIG_TYPES = {
       ...[1, 2, 3].flatMap((i) => [['leg' + i + 'L', 'leg' + i + 'L', ['knee' + i + 'L'], 'body'], ['knee' + i + 'L', 'knee' + i + 'L', ['foot' + i + 'L'], 'leg' + i + 'L']])],
   },
 };
-export const RIG_ORDER = ['humanoid', 'quad', 'bird', 'fish', 'snake', 'spider', 'insect'];
+
+// people with fingers, like Blender's human metarigs: the same body plus a mitten hand (2 fingers) or 5 fingers
+const FINGERS5 = ['thumb', 'index', 'middle', 'ring', 'pinky'];
+const FINGER_NAME = { thumb: 'thumb', index: 'pointing finger', middle: 'middle finger', ring: 'ring finger', pinky: 'little finger', fingers: 'fingers' };
+function withFingers(names, label, long) {
+  const H = RIG_TYPES.humanoid, points = { ...H.points }, bones = [...H.bones];
+  for (const f of names) {
+    const n = f === 'thumb' || f === 'fingers' && names.length === 2 ? 2 : 3; // joints in the finger
+    for (let k = 1; k <= n + 1; k++) {
+      const id = f + (k > n ? 'Tip' : k) + 'L';
+      points[id] = p('Left ' + FINGER_NAME[f] + (k > n ? ' tip' : ' ' + k), [0.18, 0.4, 0], k === 1 ? 'Where the ' + FINGER_NAME[f] + ' starts.' : k > n ? 'The tip of the ' + FINGER_NAME[f] + '.' : 'Where the ' + FINGER_NAME[f] + ' bends.', { optional: true, finger: true });
+      if (k <= n) bones.push([f + k + 'L', f + k + 'L', [f + (k === n ? 'Tip' : k + 1) + 'L'], k === 1 ? 'handL' : f + (k - 1) + 'L']);
+    }
+  }
+  return { ...H, label, long, points, bones, fingers: names };
+}
+RIG_TYPES.humanoid2 = withFingers(['thumb', 'fingers'], 'Human, 2 fingers', 'Human with a thumb and a mitten hand');
+RIG_TYPES.humanoid5 = withFingers(FINGERS5, 'Human, 5 fingers', 'Human with 5 fingers on each hand');
+RIG_TYPES.humanoid2.icon = '✌️'; RIG_TYPES.humanoid5.icon = '🖐️';
+export const RIG_ORDER = ['humanoid', 'humanoid2', 'humanoid5', 'quad', 'bird', 'fish', 'snake', 'spider', 'insect'];
+// which family of ready-made moves a rig type uses
+export const rigFamily = (type) => (RIG_TYPES[type] && RIG_TYPES[type].family) || type;
+
+// ---- hands and feet: the small points worked out from the big ones ----
+// W: wrist, E: fingertips (Vector3). The hand points along W→E; fingers spread towards the front (+z).
+export function handPoints(type, side, W, E) {
+  const T = RIG_TYPES[type], out = {}; if (!T || !T.fingers) return out;
+  const f = E.clone().sub(W); const h = f.length() || 0.01; f.normalize();
+  const z = new THREE.Vector3(0, 0, 1);
+  let spread = z.clone().addScaledVector(f, -f.dot(z));
+  if (spread.lengthSq() < 1e-4) spread.set(0, 1, 0).addScaledVector(f, -f.y);
+  spread.normalize();
+  const n = f.clone().cross(spread).normalize();
+  const S = side, P = (id, v) => { out[id + S] = v; };
+  const chain = (name, base, dir, lens) => { let v = base.clone(); P(name + 1, v.clone()); lens.forEach((L, i) => { v = v.clone().addScaledVector(dir, L * h); P(name + (i === lens.length - 1 ? 'Tip' : i + 2), v.clone()); }); };
+  const thumbBase = W.clone().addScaledVector(f, 0.12 * h).addScaledVector(spread, 0.2 * h).addScaledVector(n, 0.04 * h);
+  const thumbDir = f.clone().multiplyScalar(0.55).addScaledVector(spread, 0.8).normalize();
+  if (T.fingers.length === 2) {
+    chain('thumb', thumbBase, thumbDir, [0.22, 0.18]);
+    chain('fingers', W.clone().addScaledVector(f, 0.45 * h), f, [0.22, 0.17, 0.16]);
+  } else {
+    chain('thumb', thumbBase, thumbDir, [0.2, 0.15, 0.13]);
+    const spots = { index: [0.19, 0.95], middle: [0.06, 1], ring: [-0.07, 0.95], pinky: [-0.19, 0.78] };
+    for (const [name, [s, k]] of Object.entries(spots)) {
+      const base = W.clone().addScaledVector(f, (0.45 - (1 - k) * 0.1) * h).addScaledVector(spread, s * h);
+      const tip = E.clone().addScaledVector(spread, s * 1.15 * h).addScaledVector(f, -(1 - k) * 0.5 * h);
+      const dir = tip.clone().sub(base); const L = dir.length() / h; dir.normalize();
+      chain(name, base, dir, [0.42 * L, 0.32 * L, 0.26 * L]);
+    }
+  }
+  return out;
+}
+// fill in the points that come from others (chest, collarbones, fingertips, toes, fingers) when they are missing.
+// force: put them again even if they are there (after the main points were found on a model)
+export function derivePoints(type, pts, H, force = false) {
+  const T = RIG_TYPES[type]; if (!T || T.family !== 'humanoid') return pts;
+  const need = (id) => force || !pts[id];
+  if (pts.body && pts.head && need('chest')) pts.chest = pts.body.clone().lerp(pts.head, 0.55);
+  for (const S of ['L', 'R']) {
+    const arm = pts['arm' + S], fore = pts['forearm' + S], W = pts['hand' + S];
+    if (arm && pts.head && need('shoulder' + S)) pts['shoulder' + S] = new THREE.Vector3(pts.head.x + (arm.x - pts.head.x) * 0.25, arm.y - 0.005 * H, arm.z);
+    if (W && fore && need('handEnd' + S)) pts['handEnd' + S] = W.clone().addScaledVector(W.clone().sub(fore).normalize(), 0.105 * H);
+    const foot = pts['foot' + S];
+    if (foot && need('toe' + S)) pts['toe' + S] = new THREE.Vector3(foot.x, foot.y - 0.03 * H * 0.9, foot.z + 0.075 * H);
+    if (T.fingers && W && pts['handEnd' + S]) {
+      const hp = handPoints(type, S, W, pts['handEnd' + S]);
+      for (const [id, v] of Object.entries(hp)) if (need(id) || force) pts[id] = v;
+    }
+  }
+  if (pts.toeL && pts.toeL.y < 0) pts.toeL.y = 0;
+  if (pts.toeR && pts.toeR.y < 0) pts.toeR.y = 0;
+  return pts;
+}
+// points that move along when a point is dragged (the hand carries its fingers, the ankle carries the toes)
+export function carriedPoints(type, id) {
+  const T = RIG_TYPES[type]; if (!T || T.family !== 'humanoid') return [];
+  const m = id.match(/^(hand|foot)(L|R)$/); if (!m) return [];
+  const S = m[2];
+  if (m[1] === 'foot') return ['toe' + S];
+  return Object.keys(allPointsMap(type)).filter((k) => k.endsWith(S) && (k === 'handEnd' + S || (T.points[k.slice(0, -1) + 'L'] && T.points[k.slice(0, -1) + 'L'].finger)));
+}
+const allPointsMap = (type) => Object.fromEntries(allPoints(type).map((x) => [x.id, x]));
 
 // left points get a right twin (armL → armR); "Left" in a label becomes "Right"
 export const isLeft = (id) => /L$/.test(id) && id !== 'L';
@@ -186,13 +272,19 @@ export function autoFit(type, verts, box) {
   // a few helpers that look at the model's own points
   const slice = (y0, y1, test = () => true) => { const r = []; for (let i = 0; i < n; i++) { const y = verts[i * 3 + 1]; if (y >= y0 && y <= y1 && test(verts[i * 3], verts[i * 3 + 2])) r.push(i); } return r; };
   const mean = (ids, k) => ids.reduce((s, i) => s + verts[i * 3 + k], 0) / Math.max(1, ids.length);
-  if (type === 'humanoid' && n > 20) {
+  if (T.family === 'humanoid' && n > 20) {
     const y0 = box.min.y;
     // the legs: where the gap between them ends (the crotch)
+    // going down from the belly: the first height where the middle is empty and stays mostly empty below (the gap between the legs)
     let crotch = 0.47 * H;
-    for (let f = 0.2; f < 0.62; f += 0.01) {
-      const mid = slice(y0 + f * H, y0 + (f + 0.01) * H, (x) => Math.abs(x - c.x) < 0.015 * H);
-      if (mid.length > 2) { crotch = f * H; break; }
+    const empty = (f) => { // true: a gap in the middle; null: too few points here to tell
+      const all = slice(y0 + f * H, y0 + (f + 0.01) * H); if (all.length < 6) return null;
+      return all.filter((i) => Math.abs(verts[i * 3] - c.x) < 0.004 * H).length <= 1;
+    };
+    for (let f = 0.62; f > 0.2; f -= 0.01) {
+      if (empty(f) !== true) continue;
+      let gaps = 0, n = 0; for (let g = f - 0.01; g > Math.max(0.05, f - 0.16); g -= 0.01) { const e = empty(g); if (e === null) continue; n++; if (e) gaps++; }
+      if (n >= 3 && gaps / n >= 0.7) { crotch = (f + 0.01) * H; break; }
     }
     const side = (s) => (x) => (x - c.x) * s > 0.01 * H;
     for (const s of [1, -1]) {
@@ -240,7 +332,130 @@ export function autoFit(type, verts, box) {
       if (near.length > 2) v.x = (Math.min(...near.map((i) => verts[i * 3])) + Math.max(...near.map((i) => verts[i * 3]))) / 2;
     }
   }
+  if (T.family === 'humanoid') derivePoints(type, out, H, true);
+  else if (n > 20) fitAnimal(type, verts, box, out);
   return out;
+}
+
+// animals: read the shape so the bones land in the right places by themselves
+// (the model faces +z: the nose is the front tip, the tail the back tip, the feet the lowest points)
+function fitAnimal(type, verts, box, out) {
+  const n = verts.length / 3, size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+  const y0 = box.min.y, H = size.y || 1, L = size.z || 1, Wd = size.x || 1;
+  const X = (i) => verts[i * 3], Y = (i) => verts[i * 3 + 1], Z = (i) => verts[i * 3 + 2];
+  const pick = (test) => { const r = []; for (let i = 0; i < n; i++) if (test(X(i), Y(i), Z(i))) r.push(i); return r; };
+  const stat = (ids, f) => { let lo = Infinity, hi = -Infinity, s = 0; for (const i of ids) { const v = f(i); if (v < lo) lo = v; if (v > hi) hi = v; s += v; } return { lo, hi, mid: (lo + hi) / 2, mean: s / Math.max(1, ids.length) }; };
+  // the belly: the lowest point of the body in the middle (below it are only legs)
+  const core = pick((x, y, z) => Math.abs(z - c.z) < L * 0.08 && Math.abs(x - c.x) < Wd * 0.2);
+  const legged = type === 'quad' || type === 'bird' || type === 'spider' || type === 'insect';
+  let belly = y0;
+  if (legged && core.length > 3) { const ys = core.map(Y).sort((a, b) => a - b); belly = ys[Math.floor(ys.length * 0.03)]; if (belly < y0 + H * 0.08) belly = y0; }
+  // the tips: nose / mouth / beak in front, tail at the back
+  const tip = (front) => {
+    const ids = pick((x, y) => Math.abs(x - c.x) < Wd * 0.25 && y > belly - 1e-6);
+    if (!ids.length) return null;
+    const zz = stat(ids, Z), edge = front ? zz.hi : zz.lo, band = L * 0.03;
+    const near = ids.filter((i) => Math.abs(Z(i) - edge) < band);
+    return new THREE.Vector3(stat(near, X).mean, stat(near, Y).mean, edge);
+  };
+  const nose = tip(true), back = tip(false);
+  const frontKey = { quad: 'headEnd', bird: 'headEnd', fish: 'headEnd', snake: 'headEnd', spider: 'headEnd', insect: 'headEnd' }[type];
+  const backKey = { quad: 'tailEnd', bird: 'tailEnd', fish: 'tailEnd', snake: 'tailEnd', spider: 'abdEnd', insect: 'abdEnd' }[type];
+  if (nose && out[frontKey]) out[frontKey].copy(nose);
+  if (back && out[backKey]) out[backKey].copy(back);
+  // points on the middle line: the middle (top to bottom, left to right) of the body at that length
+  const slab = (z, w, above) => pick((x, y, zz) => Math.abs(zz - z) < w && Math.abs(x - c.x) < Wd * 0.3 && y >= above);
+  for (const [id, v] of Object.entries(out)) {
+    if (id === frontKey || id === backKey || /[LR]$/.test(id)) continue;
+    const ids = slab(v.z, L * 0.025, legged ? belly : -Infinity);
+    if (ids.length < 3) continue;
+    const yy = stat(ids, Y), xx = stat(ids, X);
+    v.y = id === 'tail' || id === 'tail2' ? yy.mid : yy.lo + (yy.hi - yy.lo) * (type === 'quad' && id === 'body' ? 0.62 : 0.5);
+    v.x = xx.mid;
+  }
+  // legs: what touches the ground, in each corner (or row) of the body
+  const ground = pick((x, y) => y < y0 + H * 0.07);
+  const legAt = (foot, top, ids, sfx, names) => {
+    const [legN, kneeN, footN] = names;
+    if (!out[footN]) return;
+    out[footN].copy(foot);
+    const topY = Math.max(top.y, foot.y + H * 0.2);
+    out[legN].set(top.x, topY, top.z);
+    // the knee: the middle of the leg halfway down
+    const ky = (topY + foot.y) / 2, kz = (top.z + foot.z) / 2, kx = (top.x + foot.x) / 2;
+    const near = ids.filter((i) => Math.abs(Y(i) - ky) < H * 0.04 && Math.abs(Z(i) - kz) < L * 0.12 && Math.abs(X(i) - kx) < Wd * 0.2);
+    out[kneeN].set(near.length > 2 ? stat(near, X).mean : kx, ky, near.length > 2 ? stat(near, Z).mean : kz);
+  };
+  if (type === 'quad' || type === 'bird') {
+    const rows = type === 'quad' ? ['F', 'B'] : [''];
+    for (const fb of rows) for (const s of [1, -1]) {
+      const inQ = (x, z) => (x - c.x) * s > Wd * 0.02 && (fb === 'F' ? z > c.z : fb === 'B' ? z < c.z : true);
+      const g = ground.filter((i) => inQ(X(i), Z(i)));
+      if (g.length < 3) continue;
+      const fx = stat(g, X).mean, fz = stat(g, Z).mean, sfx = fb + (s > 0 ? 'L' : 'R');
+      // going up the leg: where it suddenly gets much wider, the body starts (that is where the leg joins)
+      const quadIds = pick((x, y, z) => inQ(x, z) && Math.abs(z - fz) < L * 0.14);
+      const width = (y) => { const r = quadIds.filter((i) => Math.abs(Y(i) - y) < H * 0.015); return r.length > 2 ? stat(r, Z) : null; };
+      const w0s = []; for (let f = 0.08; f <= 0.2; f += 0.02) { const w = width(y0 + f * H); if (w) w0s.push(w.hi - w.lo); }
+      const w0 = w0s.length ? w0s.sort((a, b) => a - b)[Math.floor(w0s.length / 4)] : L * 0.06;
+      let joinY = belly > y0 ? belly : y0 + H * 0.55;
+      for (let f = 0.2; f < 0.85; f += 0.02) { const w = width(y0 + f * H); if (w && w.hi - w.lo > Math.max(w0 * 2.6, L * 0.14)) { joinY = y0 + f * H; break; } }
+      const legIds = pick((x, y, z) => inQ(x, z) && y < joinY + H * 0.1);
+      const topIds = legIds.filter((i) => Math.abs(Y(i) - joinY) < H * 0.04 && Math.abs(Z(i) - fz) < L * 0.15);
+      // the hip / shoulder sits inside the body, about a third of the way up from the belly to the back
+      const bodyHere = pick((x, y, z) => Math.abs(z - fz) < L * 0.05 && Math.abs(x - c.x) < Wd * 0.3 && y > joinY);
+      const backY = bodyHere.length > 2 ? stat(bodyHere, Y).hi : joinY;
+      const top = new THREE.Vector3(topIds.length > 2 ? stat(topIds, X).mean : fx, joinY + (type === 'quad' ? (backY - joinY) * 0.4 : 0), topIds.length > 2 ? stat(topIds, Z).mean : fz);
+      legAt(new THREE.Vector3(fx, y0 + H * 0.02, fz), top, legIds, sfx, type === 'quad' ? ['leg' + sfx, 'shin' + sfx, 'foot' + sfx] : ['leg' + sfx, 'shin' + sfx, 'foot' + sfx]);
+    }
+  }
+  if (type === 'quad' && out.tail && out.tailEnd && out.body) {
+    // the tail: everything behind the back feet; its tip is the point farthest from the hips, and the bones follow it
+    const backFeet = ground.filter((i) => Z(i) < c.z);
+    if (backFeet.length) {
+      const rearZ = stat(backFeet, Z).lo - L * 0.03, hips = out.body;
+      const tailIds = pick((x, y, z) => z < rearZ && y > y0 + H * 0.04 && Math.abs(x - c.x) < Wd * 0.3);
+      if (tailIds.length > 8) {
+        let tipI = tailIds[0], rootI = tailIds[0], dt = -1, dr = Infinity; const v = new THREE.Vector3();
+        for (const i of tailIds) { v.set(X(i), Y(i), Z(i)); const d = v.distanceTo(hips); if (d > dt) { dt = d; tipI = i; } if (d < dr) { dr = d; rootI = i; } }
+        const root = new THREE.Vector3(X(rootI), Y(rootI), Z(rootI)), tipP = new THREE.Vector3(X(tipI), Y(tipI), Z(tipI)), span = root.distanceTo(tipP);
+        if (span > L * 0.08) {
+          const along = (f) => { const ids = tailIds.filter((i) => Math.abs(v.set(X(i), Y(i), Z(i)).distanceTo(root) - span * f) < span * 0.08); return ids.length > 2 ? new THREE.Vector3(stat(ids, X).mean, stat(ids, Y).mean, stat(ids, Z).mean) : root.clone().lerp(tipP, f); };
+          out.tail.copy(root.clone().lerp(hips, 0.15)); out.tail2.copy(along(0.5)); out.tailEnd.copy(tipP);
+        }
+      }
+    }
+  }
+  if (type === 'spider' || type === 'insect') {
+    const k = type === 'spider' ? 4 : 3;
+    for (const s of [1, -1]) {
+      const g = ground.filter((i) => (X(i) - c.x) * s > Wd * 0.08).sort((a, b) => Z(b) - Z(a));
+      if (g.length < k * 3) continue;
+      for (let j = 0; j < k; j++) {
+        const part = g.slice(Math.floor(g.length * j / k), Math.floor(g.length * (j + 1) / k));
+        const sfx = s > 0 ? 'L' : 'R', foot = new THREE.Vector3(stat(part, X).mean, y0 + H * 0.02, stat(part, Z).mean);
+        const st = out['leg' + (j + 1) + sfx]; if (!st) continue;
+        st.set(c.x + s * Wd * 0.06, belly + H * 0.12, out.body ? out.body.z + (foot.z - out.body.z) * 0.25 : foot.z);
+        out['foot' + (j + 1) + sfx].copy(foot);
+        // the knee: the highest bit of leg between the body and the foot
+        const kx = st.x + (foot.x - st.x) * 0.5, kz = st.z + (foot.z - st.z) * 0.5;
+        const col = pick((x, y, z) => Math.abs(x - kx) < Wd * 0.06 && Math.abs(z - kz) < L * 0.06);
+        out['knee' + (j + 1) + sfx].set(kx, col.length > 2 ? stat(col, Y).hi - H * 0.03 : st.y + H * 0.15, kz);
+      }
+    }
+  }
+  if (type === 'bird') {
+    // the wings: the farthest points to each side
+    for (const s of [1, -1]) {
+      const sfx = s > 0 ? 'L' : 'R'; if (!out['wingTip' + sfx]) continue;
+      const ids = pick((x, y) => (x - c.x) * s > Wd * 0.25 && y > belly);
+      if (ids.length < 3) continue;
+      let far = ids[0]; for (const i of ids) if ((X(i) - c.x) * s > (X(far) - c.x) * s) far = i;
+      out['wingTip' + sfx].set(X(far), Y(far), Z(far));
+      const root = pick((x, y, z) => Math.abs((x - c.x) * s - Wd * 0.12) < Wd * 0.05 && y > belly);
+      if (root.length > 2) out['wing' + sfx].set(c.x + s * Wd * 0.1, stat(root, Y).mid, stat(root, Z).mean);
+    }
+  }
 }
 
 // ---- tie a model to its bones ----
@@ -252,6 +467,11 @@ export function buildArmature(holder, model, arm) {
   const toHolder = model.matrix.clone();
   const pts = {};
   for (const [id, v] of Object.entries(arm.points)) if (v) pts[id] = new THREE.Vector3().fromArray(v).applyMatrix4(toHolder);
+  // older rigs: add the newer points (chest, collarbones, hands, toes) worked out from the others
+  if (RIG_TYPES[arm.type].family === 'humanoid') {
+    const missing = Object.keys(arm.points).length && !('chest' in arm.points);
+    if (missing) derivePoints(arm.type, pts, new THREE.Box3().setFromPoints(Object.values(pts)).getSize(new THREE.Vector3()).y || 1);
+  }
   const { base, bones, order, segs } = boneChain(arm.type, pts);
   holder.add(base);
   const list = [base, ...order.map((d) => bones[d[0]])];
@@ -264,9 +484,10 @@ export function buildArmature(holder, model, arm) {
   const out = [];
   const segIndex = new Map(order.map((d, i) => [d[0], i + 1]));
   const size = new THREE.Box3().setFromPoints(Object.values(pts)).getSize(new THREE.Vector3()).length() || 1;
+  let total = 0; for (const m of meshes) total += m.geometry.attributes.position.count;
   for (const m of meshes) {
     const g = bakeGeometry(m, holderInv);
-    weigh(g, segs, segIndex, size);
+    weigh(g, segs, segIndex, size, total);
     const sm = new THREE.SkinnedMesh(g, m.material);
     sm.name = m.name; sm.castShadow = true; sm.receiveShadow = true; sm.frustumCulled = false;
     holder.add(sm); out.push(sm);
@@ -297,31 +518,208 @@ function bakeGeometry(m, holderInv) {
   return g;
 }
 
-// automatic weights: each point of the model follows the bones closest to it
-function weigh(g, segs, segIndex, size) {
-  const P = g.attributes.position, n = P.count;
-  const si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
-  const ab = new THREE.Vector3(), ap = new THREE.Vector3(), v = new THREE.Vector3();
-  const eps = size * 0.004;
-  const dist = new Float64Array(segs.length);
+// automatic weights, like Blender's "With Automatic Weights" (bone heat):
+//   1. each point of the skin looks for the nearest bones it can "see" from inside the body
+//      (a straight line to the bone that does not leave the body). So skin on the chest next to
+//      the arm follows the chest, not the arm, even though the arm bone is close.
+//   2. the weights are then spread smoothly over the skin (like heat), so joints bend softly.
+function weigh(g, segs, segIndex, size, total = 0) {
+  const P = g.attributes.position, n = P.count, B = segs.length;
+  // points at the same spot are one point of the skin (the file may split them for colours or seams)
+  const q = size * 2e-4 || 1e-6, key = new Map(), weld = new Int32Array(n), uniq = [];
   for (let i = 0; i < n; i++) {
-    v.fromBufferAttribute(P, i);
-    for (let s = 0; s < segs.length; s++) {
-      const S = segs[s]; ab.subVectors(S.b, S.a); ap.subVectors(v, S.a);
-      const L2 = ab.lengthSq(); const t = L2 > 0 ? Math.max(0, Math.min(1, ap.dot(ab) / L2)) : 0;
-      dist[s] = ap.addScaledVector(ab, -t).length();
-    }
-    // the 3 closest bones; closer ones count much more
-    const best = [...dist.keys()].sort((a, b) => dist[a] - dist[b]).slice(0, 3);
-    const d0 = dist[best[0]];
-    let ws = best.map((s) => (dist[s] > d0 * 1.8 + eps ? 0 : 1 / Math.pow(dist[s] + eps, 4)));
-    let sum = ws.reduce((a, b) => a + b, 0);
-    ws = ws.map((w) => w / sum);
-    ws = ws.map((w) => (w < 0.04 ? 0 : w)); sum = ws.reduce((a, b) => a + b, 0) || 1;
-    for (let k = 0; k < 3; k++) { si[i * 4 + k] = segIndex.get(segs[best[k]].name) || 0; sw[i * 4 + k] = ws[k] / sum; }
+    const k = Math.round(P.getX(i) / q) + ',' + Math.round(P.getY(i) / q) + ',' + Math.round(P.getZ(i) / q);
+    let w = key.get(k); if (w === undefined) { w = uniq.length; key.set(k, w); uniq.push(i); }
+    weld[i] = w;
   }
-  g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
-  g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+  const U = uniq.length;
+  const tri = g.index ? g.index.array : Uint32Array.from({ length: n - (n % 3) }, (_, i) => i);
+  const T = (tri.length / 3) | 0;
+  // neighbours on the skin
+  const nb = Array.from({ length: U }, () => new Set());
+  for (let t = 0; t < T; t++) {
+    const a = weld[tri[t * 3]], b = weld[tri[t * 3 + 1]], c = weld[tri[t * 3 + 2]];
+    if (a !== b) { nb[a].add(b); nb[b].add(a); } if (b !== c) { nb[b].add(c); nb[c].add(b); } if (a !== c) { nb[a].add(c); nb[c].add(a); }
+  }
+  const hit = makeHitTest(P, tri, T);
+  const W = new Float32Array(U * B), sideU = new Array(U).fill(''), dU = new Float32Array(U);
+  const v = new THREE.Vector3(), ab = new THREE.Vector3(), ap = new THREE.Vector3(), near = new THREE.Vector3();
+  const dist = new Float64Array(B), eps = size * 0.002;
+  const order = Array.from({ length: B }, (_, i) => i);
+  const sideOf = segs.map((S) => (/[a-z0-9]L$/.test(S.name) ? 'L' : /[a-z0-9]R$/.test(S.name) ? 'R' : ''));
+  for (let u = 0; u < U; u++) {
+    v.fromBufferAttribute(P, uniq[u]);
+    const nearOn = (s) => {
+      const S = segs[s]; ab.subVectors(S.b, S.a); ap.subVectors(v, S.a);
+      const L2 = ab.lengthSq(), t = L2 > 0 ? Math.max(0, Math.min(1, ap.dot(ab) / L2)) : 0;
+      return near.copy(S.a).addScaledVector(ab, t);
+    };
+    for (let s = 0; s < B; s++) dist[s] = nearOn(s).distanceTo(v);
+    const sees = (s) => !hit(v, nearOn(s));
+    order.sort((x, y) => dist[x] - dist[y]);
+    // the nearest bone it can see (only among the near ones: a bone just outside a thin part must not lose to a far one);
+    // then the others that are nearly as near and can be seen too
+    const lim = dist[order[0]] * 1.6 + eps * 4;
+    let first = -1;
+    const side0 = sideOf[order[0]];
+    for (let k = 0; k < Math.min(B, 6); k++) { const s = order[k]; if (dist[s] > lim) break; if (side0 && sideOf[s] && sideOf[s] !== side0) continue; if (sees(s)) { first = s; break; } }
+    const sight = first >= 0; if (!sight) first = order[0];
+    const d0 = dist[first], side = sideOf[first]; sideU[u] = side; dU[u] = d0;
+    let sum = 0;
+    for (let k = 0; k < Math.min(B, 6); k++) {
+      const s = order[k]; if (dist[s] > d0 * 1.35 + eps * 3) break;
+      if (side && sideOf[s] && sideOf[s] !== side) continue; // left skin never follows a right bone
+      if (sight && s !== first && !sees(s)) continue;
+      const w = 1 / Math.pow(dist[s] + eps, 2); W[u * B + s] = w; sum += w;
+    }
+    for (let s = 0; s < B; s++) W[u * B + s] /= sum || 1;
+  }
+  // where left skin touches right skin (the crotch, between the feet) neither leg may own it: the middle bone does,
+  // otherwise lifting one leg tears that strip of skin
+  const midBones = []; for (let s = 0; s < B; s++) if (!sideOf[s]) midBones.push(s);
+  if (midBones.length) for (let u = 0; u < U; u++) {
+    const side = sideU[u]; if (!side) continue;
+    let seam = false; for (const m of nb[u]) if (sideU[m] && sideU[m] !== side) { seam = true; break; }
+    if (!seam) continue;
+    v.fromBufferAttribute(P, uniq[u]);
+    let bm = midBones[0], bd = Infinity;
+    for (const s of midBones) {
+      const S = segs[s]; ab.subVectors(S.b, S.a); ap.subVectors(v, S.a);
+      const L2 = ab.lengthSq(), t = L2 > 0 ? Math.max(0, Math.min(1, ap.dot(ab) / L2)) : 0;
+      const d = near.copy(S.a).addScaledVector(ab, t).distanceTo(v); if (d < bd) { bd = d; bm = s; }
+    }
+    if (bd > dU[u] * 2.2 + eps * 4) continue; // far from the middle (between the ankles): leave it to its leg
+    const o = u * B; for (let s = 0; s < B; s++) W[o + s] = 0; W[o + bm] = 1;
+    sideU[u] = 'M';
+  }
+  for (let u = 0; u < U; u++) if (sideU[u] === 'M') sideU[u] = '';
+  // spread it over the skin (only along the skin: separate pieces do not mix)
+  const tmp = new Float32Array(U * B), rounds = 6;
+  for (let r = 0; r < rounds; r++) {
+    for (let u = 0; u < U; u++) {
+      const ns = nb[u], o = u * B;
+      if (!ns.size) { for (let s = 0; s < B; s++) tmp[o + s] = W[o + s]; continue; }
+      for (let s = 0; s < B; s++) tmp[o + s] = W[o + s] * 0.5;
+      const k = 0.5 / ns.size;
+      for (const m of ns) { const mo = m * B; for (let s = 0; s < B; s++) { const x = W[mo + s]; if (x) tmp[o + s] += x * k; } }
+    }
+    W.set(tmp);
+  }
+  // a point on the left keeps only left and middle bones (and the other way round)
+  for (let u = 0; u < U; u++) {
+    const side = sideU[u]; if (!side) continue;
+    const o = u * B; let sum = 0;
+    for (let s = 0; s < B; s++) { if (sideOf[s] && sideOf[s] !== side) W[o + s] = 0; sum += W[o + s]; }
+    if (sum > 0) for (let s = 0; s < B; s++) W[o + s] /= sum;
+  }
+  // a small separate piece (a strand of the tail, the mane, an ear) follows one chain of bones only:
+  // the bone it mostly belongs to, the bones above it and the bones below it (a tail strand between the legs follows the tail)
+  const comp = new Int32Array(U).fill(-1), comps = [];
+  for (let u = 0; u < U; u++) {
+    if (comp[u] >= 0) continue;
+    const list = [u]; comp[u] = comps.length;
+    for (let k = 0; k < list.length; k++) for (const m of nb[list[k]]) if (comp[m] < 0) { comp[m] = comps.length; list.push(m); }
+    comps.push(list);
+  }
+  const idx = new Map(segs.map((S, i) => [S.name, i]));
+  if (comps.length > 1 || total > U * 1.5) for (const list of comps) {
+    if (list.length > Math.max(U, total * 0.85) * 0.25 || list.length < 3) continue;
+    const tot = new Float64Array(B); let all = 0;
+    for (const u of list) for (let s = 0; s < B; s++) { tot[s] += W[u * B + s]; all += W[u * B + s]; }
+    let d = 0; for (let s = 1; s < B; s++) if (tot[s] > tot[d]) d = s;
+    if (!segs[d].parent || tot[d] < all * 0.4) continue;
+    const ok = new Set([d]);
+    for (let p = segs[d].parent; p && idx.has(p); p = segs[idx.get(p)].parent) ok.add(idx.get(p));
+    let grew = true; while (grew) { grew = false; for (let s = 0; s < B; s++) if (!ok.has(s) && segs[s].parent && ok.has(idx.get(segs[s].parent)) && isBelow(s)) { ok.add(s); grew = true; } }
+    function isBelow(s) { for (let p = segs[s].parent; p && idx.has(p); p = segs[idx.get(p)].parent) if (idx.get(p) === d) return true; return false; }
+    for (const u of list) {
+      const o = u * B; let sum = 0;
+      for (let s = 0; s < B; s++) { if (!ok.has(s)) W[o + s] = 0; sum += W[o + s]; }
+      if (sum > 0) for (let s = 0; s < B; s++) W[o + s] /= sum; else W[o + d] = 1;
+    }
+  }
+  // the 4 strongest bones of each point, as the skin needs them
+  const si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
+  const best = [0, 0, 0, 0], bw = [0, 0, 0, 0];
+  for (let u = 0; u < U; u++) {
+    best.fill(0); bw.fill(0);
+    const o = u * B;
+    for (let s = 0; s < B; s++) {
+      const x = W[o + s]; if (x <= bw[3]) continue;
+      let k = 3; while (k > 0 && x > bw[k - 1]) { bw[k] = bw[k - 1]; best[k] = best[k - 1]; k--; }
+      bw[k] = x; best[k] = s;
+    }
+    let sum = 0; for (let k = 0; k < 4; k++) { if (bw[k] < 0.02) bw[k] = 0; sum += bw[k]; }
+    for (let k = 0; k < 4; k++) { si[u * 4 + k] = segIndex.get(segs[best[k]].name) || 0; sw[u * 4 + k] = sum ? bw[k] / sum : k === 0 ? 1 : 0; }
+  }
+  const si2 = new Uint16Array(n * 4), sw2 = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) { const u = weld[i]; for (let k = 0; k < 4; k++) { si2[i * 4 + k] = si[u * 4 + k]; sw2[i * 4 + k] = sw[u * 4 + k]; } }
+  g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si2, 4));
+  g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw2, 4));
+}
+
+// "does the straight line from a to b go through the skin?" — fast, with the triangles sorted into a grid
+function makeHitTest(P, tri, T) {
+  const box = new THREE.Box3();
+  for (let i = 0; i < P.count; i++) box.expandByPoint(new THREE.Vector3().fromBufferAttribute(P, i));
+  const size = box.getSize(new THREE.Vector3()), big = Math.max(size.x, size.y, size.z) || 1;
+  const cell = Math.max(big / 48, Math.cbrt(size.x * size.y * size.z / Math.max(1, T) * 2) || big / 48);
+  const nx = Math.max(1, Math.ceil(size.x / cell) + 1), ny = Math.max(1, Math.ceil(size.y / cell) + 1), nz = Math.max(1, Math.ceil(size.z / cell) + 1);
+  const mn = box.min, X = new Float32Array(T * 9);
+  for (let t = 0; t < T; t++) for (let k = 0; k < 3; k++) { const i = tri[t * 3 + k]; X[t * 9 + k * 3] = P.getX(i); X[t * 9 + k * 3 + 1] = P.getY(i); X[t * 9 + k * 3 + 2] = P.getZ(i); }
+  const ci = (x, y, z) => (z * ny + y) * nx + x;
+  const C = (val, lo, m) => Math.max(0, Math.min(m - 1, Math.floor((val - lo) / cell)));
+  const count = new Int32Array(nx * ny * nz + 1);
+  const each = (t, fn) => {
+    const o = t * 9;
+    const x0 = C(Math.min(X[o], X[o + 3], X[o + 6]), mn.x, nx), x1 = C(Math.max(X[o], X[o + 3], X[o + 6]), mn.x, nx);
+    const y0 = C(Math.min(X[o + 1], X[o + 4], X[o + 7]), mn.y, ny), y1 = C(Math.max(X[o + 1], X[o + 4], X[o + 7]), mn.y, ny);
+    const z0 = C(Math.min(X[o + 2], X[o + 5], X[o + 8]), mn.z, nz), z1 = C(Math.max(X[o + 2], X[o + 5], X[o + 8]), mn.z, nz);
+    for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) fn(ci(x, y, z));
+  };
+  for (let t = 0; t < T; t++) each(t, (c) => count[c + 1]++);
+  for (let c = 0; c < nx * ny * nz; c++) count[c + 1] += count[c];
+  const fill = count.slice(), list = new Int32Array(count[nx * ny * nz]);
+  for (let t = 0; t < T; t++) each(t, (c) => { list[fill[c]++] = t; });
+  const seen = new Int32Array(T); let stamp = 0;
+  // a ray against one triangle (Möller–Trumbore); t along a→b between lo and hi
+  const hitTri = (t, ox, oy, oz, dx, dy, dz, lo, hi) => {
+    const o = t * 9;
+    const e1x = X[o + 3] - X[o], e1y = X[o + 4] - X[o + 1], e1z = X[o + 5] - X[o + 2];
+    const e2x = X[o + 6] - X[o], e2y = X[o + 7] - X[o + 1], e2z = X[o + 8] - X[o + 2];
+    const px = dy * e2z - dz * e2y, py = dz * e2x - dx * e2z, pz = dx * e2y - dy * e2x;
+    const det = e1x * px + e1y * py + e1z * pz; if (Math.abs(det) < 1e-12) return false;
+    const inv = 1 / det, tx = ox - X[o], ty = oy - X[o + 1], tz = oz - X[o + 2];
+    const u = (tx * px + ty * py + tz * pz) * inv; if (u < 0 || u > 1) return false;
+    const qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x;
+    const w = (dx * qx + dy * qy + dz * qz) * inv; if (w < 0 || u + w > 1) return false;
+    const d = (e2x * qx + e2y * qy + e2z * qz) * inv; return d > lo && d < hi;
+  };
+  return (a, b) => {
+    const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, len = Math.hypot(dx, dy, dz);
+    if (len < 1e-9) return false;
+    const lo = Math.min(0.02, (big * 2e-3) / len), hi = 1 - Math.min(0.02, (big * 1e-3) / len);
+    stamp++;
+    // walk the grid cells along the line
+    let x = C(a.x, mn.x, nx), y = C(a.y, mn.y, ny), z = C(a.z, mn.z, nz);
+    const ex = C(b.x, mn.x, nx), ey = C(b.y, mn.y, ny), ez = C(b.z, mn.z, nz);
+    const sx = Math.sign(dx), sy = Math.sign(dy), sz = Math.sign(dz);
+    const nextB = (i, s, lo0) => lo0 + (i + (s > 0 ? 1 : 0)) * cell;
+    let tMaxX = sx ? (nextB(x, sx, mn.x) - a.x) / dx : Infinity, tMaxY = sy ? (nextB(y, sy, mn.y) - a.y) / dy : Infinity, tMaxZ = sz ? (nextB(z, sz, mn.z) - a.z) / dz : Infinity;
+    const tdx = sx ? cell / Math.abs(dx) : Infinity, tdy = sy ? cell / Math.abs(dy) : Infinity, tdz = sz ? cell / Math.abs(dz) : Infinity;
+    for (let guard = 0; guard < nx + ny + nz + 3; guard++) {
+      const c = ci(x, y, z);
+      for (let k = count[c]; k < count[c + 1]; k++) {
+        const t = list[k]; if (seen[t] === stamp) continue; seen[t] = stamp;
+        if (hitTri(t, a.x, a.y, a.z, dx, dy, dz, lo, hi)) return true;
+      }
+      if (x === ex && y === ey && z === ez) break;
+      if (tMaxX < tMaxY && tMaxX < tMaxZ) { if (tMaxX > 1) break; x += sx; tMaxX += tdx; if (x < 0 || x >= nx) break; }
+      else if (tMaxY < tMaxZ) { if (tMaxY > 1) break; y += sy; tMaxY += tdy; if (y < 0 || y >= ny) break; }
+      else { if (tMaxZ > 1) break; z += sz; tMaxZ += tdz; if (z < 0 || z >= nz) break; }
+    }
+    return false;
+  };
 }
 
 // which bone a clicked point of a skinned piece follows most
@@ -343,6 +741,8 @@ export const MANNEQUIN_POINTS = {
   armR: [-0.2, 1.43, 0], forearmR: [-0.25, 1.15, 0], handR: [-0.28, 0.88, 0.01],
   legL: [0.095, 0.93, 0], shinL: [0.1, 0.5, 0.01], footL: [0.1, 0.08, 0],
   legR: [-0.095, 0.93, 0], shinR: [-0.1, 0.5, 0.01], footR: [-0.1, 0.08, 0],
+  chest: [0, 1.24, 0], shoulderL: [0.055, 1.42, 0], shoulderR: [-0.055, 1.42, 0],
+  handEndL: [0.29, 0.75, 0.015], handEndR: [-0.29, 0.75, 0.015], toeL: [0.1, 0.03, 0.15], toeR: [-0.1, 0.03, 0.15],
 };
 export function buildMannequin(color = '#d9b48f', accent = '#3d4250') {
   const parts = [], joints = [];
@@ -401,7 +801,7 @@ export function boneChain(type, pts) {
     b.position.copy(pts[h]).sub(parentPos);
     pb.add(b); bones[name] = b;
     const tip = tips.map((t) => pts[t]).find(Boolean);
-    segs.push({ name, a: pts[h].clone(), b: tip ? tip.clone() : pts[h].clone() });
+    segs.push({ name, parent: par || null, a: pts[h].clone(), b: tip ? tip.clone() : pts[h].clone() });
   }
   return { base, bones, order, segs };
 }
@@ -443,9 +843,13 @@ export function addBoneShapes(bones, segs, own) {
 }
 
 // where the points of a new armature go when it is not inside anything: a usual size for that body type
-const DEFAULT_BOX = { humanoid: [0.6, 1.8, 0.3], quad: [0.5, 1.0, 1.4], bird: [0.5, 0.7, 0.7], fish: [0.3, 0.5, 1.2], snake: [0.25, 0.25, 2.2], spider: [1.2, 0.5, 1.0], insect: [0.8, 0.5, 0.9] };
+const DEFAULT_BOX = { humanoid: [0.6, 1.8, 0.3], humanoid2: [0.6, 1.8, 0.3], humanoid5: [0.6, 1.8, 0.3], quad: [0.5, 1.0, 1.4], bird: [0.5, 0.7, 0.7], fish: [0.3, 0.5, 1.2], snake: [0.25, 0.25, 2.2], spider: [1.2, 0.5, 1.0], insect: [0.8, 0.5, 0.9] };
 export function defaultPoints(type) {
-  if (type === 'humanoid') return Object.fromEntries(Object.entries(MANNEQUIN_POINTS).map(([k, v]) => [k, v && v.slice()]));
+  if (RIG_TYPES[type] && RIG_TYPES[type].family === 'humanoid') {
+    const pts = {}; for (const [k, v] of Object.entries(MANNEQUIN_POINTS)) pts[k] = new THREE.Vector3().fromArray(v);
+    derivePoints(type, pts, 1.8);
+    return Object.fromEntries(Object.entries(pts).map(([k, v]) => [k, v.toArray().map((n) => +n.toFixed(4))]));
+  }
   const [x, y, z] = DEFAULT_BOX[type] || [1, 1, 1];
   const box = new THREE.Box3(new THREE.Vector3(-x / 2, 0, -z / 2), new THREE.Vector3(x / 2, y, z / 2));
   const fit = autoFit(type, new Float32Array(0), box);

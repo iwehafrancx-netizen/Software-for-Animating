@@ -33,7 +33,7 @@ import { ask, tell, saveFile, initDialog, dialogOpen } from './dialog.js';
 import * as cloud from './cloud.js';
 import { createSculpt, geoToJSON, geoFromJSON } from './sculpt.js';
 import { startTour, tourIsOpen } from './tour.js';
-import { RIG_TYPES, RIG_ORDER, allPoints, allBones, isLeft, twin, autoFit, buildArmature, boneAtFace, buildMannequin, MANNEQUIN_POINTS, boneChain, addBoneShapes, defaultPoints } from './armature.js';
+import { RIG_TYPES, RIG_ORDER, allPoints, allBones, isLeft, twin, autoFit, buildArmature, boneAtFace, buildMannequin, MANNEQUIN_POINTS, boneChain, addBoneShapes, defaultPoints, rigFamily, derivePoints, carriedPoints, handPoints } from './armature.js';
 
 const $ = (id) => document.getElementById(id);
 const VIDEO_ASPECT = 16 / 9;
@@ -121,6 +121,10 @@ grid.material.opacity = 0.12; grid.material.transparent = true; grid.position.y 
 editorOnly.add(grid);
 const pathGroup = new THREE.Group(); editorOnly.add(pathGroup);
 const selBoxes = new THREE.Group(); editorOnly.add(selBoxes);
+// rig controls (see 'Rig controls' below)
+const ctl = { show: true, ik: null, byObj: new Map() };
+const ctlGroup = new THREE.Group(); ctlGroup.name = 'rig-controls'; editorOnly.add(ctlGroup);
+const ikProxy = new THREE.Object3D(); ikProxy.name = 'ik-target'; editorOnly.add(ikProxy);
 
 const groundTex = tex('grassTop').clone();
 groundTex.wrapS = groundTex.wrapT = THREE.RepeatWrapping; groundTex.repeat.set(1000, 1000); groundTex.needsUpdate = true;
@@ -177,7 +181,8 @@ const JOINT_LABEL = {
 };
 // any other joint name gets a plain name: legFL → "Front left leg", leg2L → "Left leg 2", seg3 → "Body 3"
 const WORD = { leg: 'leg', shin: 'lower leg', knee: 'lower leg', arm: 'arm', forearm: 'elbow', wing: 'wing', fin: 'fin', tail: 'tail', neck: 'neck',
-  seg: 'body', abdomen: 'back end', ear: 'ear', foot: 'foot', paw: 'paw', jaw: 'jaw', antenna: 'feeler', spine: 'back', hip: 'hip', hand: 'hand', toe: 'toe' };
+  seg: 'body', abdomen: 'back end', ear: 'ear', foot: 'foot', paw: 'paw', jaw: 'jaw', antenna: 'feeler', spine: 'back', hip: 'hip', hand: 'hand', toe: 'toe',
+  chest: 'chest', shoulder: 'collarbone', thumb: 'thumb', index: 'pointing finger', middle: 'middle finger', ring: 'ring finger', pinky: 'little finger', fingers: 'fingers' };
 function jointLabel(name) {
   if (JOINT_LABEL[name]) return JOINT_LABEL[name];
   if (name.startsWith('🦴')) return name;
@@ -452,12 +457,51 @@ async function loadModelFile(data) {
 async function loadModelRaw(data) {
   if (data.builtin === 'mannequin') return buildMannequin(data.color, data.accent);
   if (data.builtin === 'combo') return comboModel(data);
+  if (data.builtin === 'animal') return loadAnimal(data.animal);
   const fmt = data.format || 'glb';
   const buf = dataURLToBuffer(data.model);
   if (fmt === 'fbx') return new FBXLoader().parse(buf, '');
   if (fmt === 'obj') return new OBJLoader().parse(new TextDecoder().decode(buf));
   const gltf = await new Promise((res, rej) => new GLTFLoader().parse(buf, '', res, rej));
   return gltf.scene;
+}
+// ---- real animals (General mode): free CC0 models shipped with the app, rigged by the app itself ----
+// (makers and licences: models/animals/CREDITS.txt)
+const ANIMALS = {
+  // long: how long it is from nose to tail (or tall: how tall) (metres, a little bigger than life for the small ones so they are easy to see)
+  cat: { type: 'quad', name: 'Cat', long: 0.8 },
+  horse: { type: 'quad', name: 'Horse', tint: '#7b4a2c', long: 2.5 },
+  bird: { type: 'bird', name: 'Raven', tint: '#24262c', long: 0.6, pose: 'stand', face: Math.PI },
+  chicken: { type: 'bird', name: 'Chicken', tall: 0.5, pose: 'Idle' },
+  fish: { type: 'fish', name: 'Fish', picture: 'fish.jpg', long: 0.6 },
+  snake: { type: 'snake', name: 'Cobra', tint: '#6e6233', long: 2.4 },
+  spider: { type: 'spider', name: 'Spider', tint: '#2e2520', long: 0.5 },
+  bee: { type: 'insect', name: 'Bee', tint: '#c8921c', long: 0.4 },
+};
+const animalFiles = new Map();
+async function loadAnimal(name) {
+  const A = ANIMALS[name]; if (!A) throw new Error('No such animal: ' + name);
+  if (!animalFiles.has(name)) animalFiles.set(name, fetch('models/animals/' + name + '.glb').then((r) => { if (!r.ok) throw new Error('Could not load the ' + name); return r.arrayBuffer(); }));
+  const buf = await animalFiles.get(name);
+  const gltf = await new Promise((res, rej) => new GLTFLoader().parse(buf.slice(0), '', res, rej));
+  const model = gltf.scene;
+  // some come in a flying or odd pose: use their standing pose instead
+  const clip = A.pose && gltf.animations.find((a) => a.name === A.pose);
+  if (clip) { const mx = new THREE.AnimationMixer(model); mx.clipAction(clip).play(); mx.update(0); model.updateMatrixWorld(true); }
+  let pic = null;
+  if (A.picture) { pic = await new THREE.TextureLoader().loadAsync('models/animals/' + A.picture); pic.flipY = false; pic.colorSpace = THREE.SRGBColorSpace; }
+  model.traverse((m) => {
+    if (!m.isMesh) return;
+    const mats = (Array.isArray(m.material) ? m.material : [m.material]).map((x) => {
+      const c = x.clone();
+      if (pic) { c.map = pic; c.color.set('#ffffff'); }
+      else if (A.tint && !c.map) c.color.set(A.tint);
+      if ('roughness' in c) c.roughness = Math.max(0.55, c.roughness ?? 1); if ('metalness' in c) c.metalness = 0;
+      c.needsUpdate = true; return c;
+    });
+    m.material = Array.isArray(m.material) ? mats : mats[0];
+  });
+  return model;
 }
 // things joined to bones (Ctrl+G): the pieces of several things in one model, each where it was
 // data.parts: [{ type: 'model' | 'shape' | 'block', data, m: [16 numbers: where it sits, in the bones' space] }]
@@ -512,7 +556,8 @@ async function buildModel(obj) {
   const box = new THREE.Box3().setFromObject(model);
   const size = box.getSize(new THREE.Vector3());
   const big = Math.max(size.x, size.y, size.z) || 1;
-  const k = 2 / (size.y > big * 0.3 ? size.y : big);
+  const An = obj.data.builtin === 'animal' && ANIMALS[obj.data.animal];
+  const k = An && An.tall ? An.tall / (size.y || 1) : An && An.long ? An.long / Math.max(size.x, size.z, 1e-6) : 2 / (size.y > big * 0.3 ? size.y : big);
   const holder = new THREE.Group(); holder.scale.setScalar(k);
   model.position.set(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
   holder.add(model);
@@ -526,7 +571,7 @@ async function buildModel(obj) {
   // rigged with an armature (bones placed step by step): the model is tied to real bones
   if (arm && arm.points && !arm.editing && RIG_TYPES[arm.type]) {
     const r = buildArmature(holder, model, arm);
-    obj.kind = 'rigged'; obj.family = arm.type; obj.quad = arm.type === 'quad'; obj.F = new THREE.Quaternion(); obj.armature = true;
+    obj.kind = 'rigged'; obj.family = rigFamily(arm.type); obj.quad = arm.type === 'quad'; obj.F = new THREE.Quaternion(); obj.armature = true;
     obj.k = 1;
     if (r.joints.body && (arm.type === 'quad' || arm.type === 'bird')) { r.joints.body.updateWorldMatrix(true, false); obj.k = Math.max(0.6, Math.min(2.2, r.joints.body.getWorldPosition(new THREE.Vector3()).y / 0.9)); }
     obj.scanLabel = RIG_TYPES[arm.type].icon + ' ' + RIG_TYPES[arm.type].label + ' rig · ' + Object.keys(r.joints).length + ' bones';
@@ -623,7 +668,7 @@ function nodesOfSelection() {
 }
 function saveKey(frame = state.frame, ids = nodesOfSelection()) {
   const k = keys.get(frame) || {};
-  for (const id of ids) { const o = nodes.get(id); if (o) k[id] = pack(o); }
+  for (const id of ids) { const o = nodes.get(id); if (!o) continue; const cut = k[id] && k[id][10] === 3; k[id] = pack(o); if (cut) k[id][10] = 3; }
   keys.set(frame, k); tracksDirty = true; drawKeyDots(); changed();
 }
 function deleteKey(frame = state.frame, ids = null) {
@@ -650,7 +695,9 @@ function rebuildTracks() {
 const _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion(), _q0 = new THREE.Quaternion(), _q3 = new THREE.Quaternion();
 // a smooth curve (Hermite) from pose i-1 to pose i, using the poses on both sides to set the speed
 function curveBetween(o, list, i, t) {
-  const a = list[i - 1], b = list[i], z = list[Math.max(0, i - 2)], w = list[Math.min(list.length - 1, i + 1)];
+  const a = list[i - 1], b = list[i];
+  // poses on the other side of a camera cut do not bend this move
+  const z = a[1][10] === 3 ? a : list[Math.max(0, i - 2)], w0 = list[Math.min(list.length - 1, i + 1)], w = w0[1][10] === 3 ? b : w0;
   const fa = a[0], fb = b[0], span = fb - fa;
   const t2 = t * t, t3 = t2 * t, h00 = 2 * t3 - 3 * t2 + 1, h10 = t3 - 2 * t2 + t, h01 = -2 * t3 + 3 * t2, h11 = t3 - t2;
   const A = a[1], B = b[1], Z = z === a ? A : z[1], W = w === b ? B : w[1];
@@ -677,6 +724,7 @@ function evaluate(frame) {
     const a = list[Math.max(0, i - 1)], b = list[Math.min(list.length - 1, i)];
     if (a === b || frame <= a[0]) { unpack(o, a[1]); continue; }
     if (frame >= b[0]) { unpack(o, b[1]); continue; }
+    if (b[1][10] === 3) { unpack(o, a[1]); continue; } // a camera cut: keep the old shot, then jump
     let t = (frame - a[0]) / (b[0] - a[0]);
     const A = a[1], B = b[1];
     // "Extra smooth": a curve through the poses before and after, so the movement never stops and starts suddenly at a pose
@@ -1058,7 +1106,7 @@ function selObjs() { if (multi.length) return multi.map(objectById).filter(Boole
 const raycaster = new THREE.Raycaster();
 
 function selectNode(nodeId) {
-  multi = [];
+  multi = []; ctl.ik = null;
   if (!nodeId) { selected = null; gizmo.detach(); afterSelect(); return; }
   const objId = nodeId === 'camera' ? 'camera' : nodeId.split('/')[0];
   selected = { objId, nodeId };
@@ -1089,6 +1137,7 @@ function updateSelBoxes() {
   for (const o of selObjs()) { const b = new THREE.BoxHelper(o.root, multi.length ? 0xffd23f : 0xffffff); b.userData.target = o.root; b.material.transparent = true; b.material.opacity = multi.length ? 0.9 : 0.35; selBoxes.add(b); }
 }
 function setMode(mode) {
+  if (ctl && ctl.ik && mode !== 'translate' && selected) { ctl.ik = null; gizmo.attach(nodes.get(selected.nodeId)); }
   gizmo.setMode(mode);
   gizmo.setSpace(mode === 'translate' || multi.length ? 'world' : 'local');
   for (const [id, m] of [['modeMove', 'translate'], ['modeTurn', 'rotate'], ['modeSize', 'scale']]) $(id).classList.toggle('on', m === mode);
@@ -1140,6 +1189,7 @@ canvas.addEventListener('pointerup', (e) => {
     if (h) jointToolClick(h); else toast('Click on the model itself');
     return;
   }
+  if (ctlClick(e)) return; // a rig control (ring, box, arrows) was clicked
   const targets = [];
   scene.traverse((o) => { if (o.isMesh && o.userData.pick && isShown(o)) { if (o.isSkinnedMesh) o.boundingSphere = null; targets.push(o); } });
   const hits = raycaster.intersectObjects(targets, false);
@@ -1181,6 +1231,7 @@ gizmo.addEventListener('mouseDown', () => {
   groupStart = { inv: groupPivot.matrixWorld.clone().invert(), mats: selObjs().map((o) => [o, o.root.matrix.clone()]) };
 });
 gizmo.addEventListener('objectChange', () => {
+  if (ctl.ik && gizmo.object === ikProxy) { solveIK(ctl.ik, ikProxy.position); return; }
   if (!multi.length || !groupStart) return;
   groupPivot.updateMatrixWorld(true);
   const delta = groupPivot.matrixWorld.clone().multiply(groupStart.inv);
@@ -1270,6 +1321,19 @@ function putCameraHere() {
   if (state.autoKey) saveKey(state.frame, ['camera']); else changed();
   toast('📍 Camera placed! The small window shows what it films.');
 }
+// ✂️ a camera cut: the video jumps to a new view on this frame (no gliding from the old view)
+function cutCameraHere() {
+  pushUndo(); if (tracksDirty) rebuildTracks();
+  const f = state.frame, list = tracks.get('camera') || [];
+  const before = list.filter((e) => e[0] < f);
+  // the old shot must stay as it was up to the cut: keep a pose for it at the start if there is none
+  if (!before.length) { evaluate(f); putKey(0, 'camera', pack(shotCam)); }
+  if (state.view !== 'shot') { shotCam.position.copy(editCam.position); shotCam.quaternion.copy(editCam.quaternion); }
+  if (f === 0) { saveKey(0, ['camera']); toast('📍 Camera placed. Cuts need a later frame: move the red line, then cut.'); return; }
+  const k = pack(shotCam); k[10] = 3; putKey(f, 'camera', k);
+  tracksDirty = true; drawKeyDots(); changed(); evaluate(f);
+  toast('✂️ Cut! The video jumps to this new view on frame ' + f + '.');
+}
 function updatePip() { $('pip').hidden = !($('pipToggle').checked && state.view === 'free' && !drawingPath); }
 function updateHint() {
   let t;
@@ -1312,6 +1376,7 @@ function renderShot(x, y, w, h) {
 }
 function draw() {
   resize();
+  updateControls();
   fitCamRange(editCam, editCam.position.distanceTo(state.view === 'shot' ? freeTarget : orbit.target)); checkLost();
   for (const b of selBoxes.children) b.update();
   if (rw.obj && !$('rigPanel').hidden) rwTag();
@@ -1597,7 +1662,7 @@ function drawKeyDots() {
     if (f >= totalFrames()) continue;
     const d = document.createElement('div');
     const my = Object.keys(k).filter((id) => mine.has(id));
-    d.className = 'keydot' + (!my.length ? '' : my.every((id) => k[id][10] === 1) ? ' move' : ' mine') + (moving.has(f) ? ' sel' : '');
+    d.className = 'keydot' + (!my.length ? '' : my.every((id) => k[id][10] === 1) ? ' move' : ' mine') + (k.camera && k.camera[10] === 3 ? ' cut' : '') + (moving.has(f) ? ' sel' : '');
     d.style.left = pct(f) + '%'; d.title = 'Keyframe on frame ' + f + ' — click to pick, Shift+click to pick more, drag to move';
     el.appendChild(d);
   }
@@ -2066,7 +2131,7 @@ const rigHolder = (obj) => (obj.type === 'armature' ? obj.root : obj._model.pare
 // the steps: "which way is front", then each point (left side only while Mirror is on)
 function rwSteps() {
   const ids = Object.keys(RIG_TYPES[rw.type].points);
-  const out = rw.isArm ? [] : ['@face'];
+  const out = [];
   for (const id of ids) { out.push(id); if (!rw.mirror && isLeft(id)) out.push(twin(id)); }
   return out;
 }
@@ -2101,9 +2166,9 @@ async function startRig(obj, type, { fresh = false } = {}) {
   for (const o of objects) if (o !== obj && o.root.visible) { o.root.visible = false; rw.hidden.push(o); }
   rwPrepare(old);
   $('rigPanel').hidden = false; document.body.classList.add('rigging');
-  if (old) rw.step = 1;
+  rw.step = 0;
   rwShow();
-  toast(fresh ? '🦴 Let’s rig it. Follow the steps on the right.' : '🦴 Move any point, then press Done.');
+  toast('🦴 Drag the dots to put each joint in the right place inside the body, then press ✔ Done.');
 }
 // after the model is (re)built: see-through look, points placed, camera in front
 function rwPrepare(old) {
@@ -2116,12 +2181,27 @@ function rwPrepare(old) {
   rw.pts.clear(); rw.skipped.clear();
   if (old) {
     for (const [id, v] of Object.entries(old.points)) { if (v) rw.pts.set(id, obj._model.localToWorld(new THREE.Vector3().fromArray(v))); else rw.skipped.add(id); }
+    rwFillMissing();
   } else {
     const fit = autoFit(rw.type, verts, box);
     for (const [id, v] of Object.entries(fit)) rw.pts.set(id, holder.localToWorld(v.clone()));
   }
   rwView();
   rwDraw();
+}
+// points that are new in this kind of rig (fingers, chest…): worked out from the others
+function rwFillMissing() {
+  const holder = rigHolder(rw.obj); holder.updateMatrixWorld(true);
+  const pts = {}; for (const [id, v] of rw.pts) pts[id] = holder.worldToLocal(v.clone());
+  const before = new Set(Object.keys(pts));
+  derivePoints(rw.type, pts, rw.box ? rw.box.getSize(new THREE.Vector3()).y || 1 : 1.8);
+  for (const [id, v] of Object.entries(pts)) if (!before.has(id) && !rw.skipped.has(id)) rw.pts.set(id, holder.localToWorld(v));
+}
+// Tab, or the ✏️ button: move the bones of a rig (Blender's Edit Mode)
+function editBonesOf(o) {
+  if (!o || rw.obj) return;
+  if (o.type === 'armature') startBoneEdit(o);
+  else if (o.type === 'model' && o.data.armature && o.data.armature.points) startRig(o, o.data.armature.type);
 }
 function rwView() {
   const holder = rigHolder(rw.obj), q = holder.getWorldQuaternion(new THREE.Quaternion());
@@ -2134,10 +2214,26 @@ function rwView() {
 function rwMirrorOf(v) {
   const holder = rigHolder(rw.obj), l = holder.worldToLocal(v.clone()); l.x = -l.x; return holder.localToWorld(l);
 }
-function rwSet(id, v) {
+function rwSet(id, v, carry = true) {
+  const was = rw.pts.get(id);
+  if (carry && was) {
+    // the hand takes its fingers along, the ankle its toes; moving the fingertips spreads the fingers again
+    const d = v.clone().sub(was);
+    for (const c of carriedPoints(rw.type, id)) if (rw.pts.has(c)) rw.pts.get(c).add(d);
+    const m = id.match(/^handEnd(L|R)$/);
+    if (m && rw.pts.has('hand' + m[1])) { const hp = handPoints(rw.type, m[1], rw.pts.get('hand' + m[1]), v); for (const [k, p] of Object.entries(hp)) if (!rw.skipped.has(k)) rw.pts.set(k, p); }
+  }
   rw.pts.set(id, v.clone()); rw.skipped.delete(id);
   const t = isLeft(id) ? twin(id) : /R$/.test(id) && rwPoint(id.replace(/R$/, 'L')) ? id.replace(/R$/, 'L') : null;
-  if (rw.mirror && t && rwPoint(t)) { rw.pts.set(t, rwMirrorOf(v)); rw.skipped.delete(t); }
+  if (rw.mirror && t && rwPoint(t)) {
+    rw.pts.set(t, rwMirrorOf(v)); rw.skipped.delete(t);
+    if (carry) for (const pt of allPoints(rw.type)) { // the other side's fingers and toes follow too
+      const side = id.slice(-1), other = t.slice(-1);
+      if (pt.id.endsWith(side) && pt.id !== id && rw.pts.has(pt.id) && (carriedPoints(rw.type, 'hand' + side).includes(pt.id) || pt.id === 'toe' + side)) {
+        const tw = pt.id.slice(0, -1) + other; if (rwPoint(tw)) rw.pts.set(tw, rwMirrorOf(rw.pts.get(pt.id)));
+      }
+    }
+  }
   rwDraw();
 }
 function rwDraw() {
@@ -2147,8 +2243,9 @@ function rwDraw() {
   for (const pt of allPoints(rw.type)) {
     if (rw.skipped.has(pt.id) || !rw.pts.has(pt.id)) continue;
     const isTwin = rw.mirror && pt.mirrorOf;
-    const mat = pt.id === cur ? rwMats.now : isTwin ? rwMats.twin : idx(pt.id) >= 0 && idx(pt.id) < rw.step ? rwMats.done : rwMats.todo;
-    const m = new THREE.Mesh(rwBall, mat); m.position.copy(rw.pts.get(pt.id)); m.scale.setScalar(pt.id === cur ? r * 1.6 : r);
+    const mat = pt.id === cur ? rwMats.now : isTwin ? rwMats.twin : rwMats.todo;
+    const small = /^(handEnd|toe|thumb|index|middle|ring|pinky|fingers)/.test(pt.id) ? 0.45 : 1;
+    const m = new THREE.Mesh(rwBall, mat); m.position.copy(rw.pts.get(pt.id)); m.scale.setScalar((pt.id === cur ? r * 1.5 : r) * small);
     m.renderOrder = 20; m.userData.rigPoint = pt.id; rwGroup.add(m);
   }
   const seg = [];
@@ -2161,33 +2258,28 @@ function rwDraw() {
 }
 function rwShow() {
   const T = RIG_TYPES[rw.type], steps = rwSteps(), cur = steps[rw.step];
-  $('rpTitle').textContent = T.icon + ' ' + T.label + (rw.isArm ? ' bones' : ' rig');
-  $('rpStep').textContent = 'Step ' + (rw.step + 1) + ' of ' + steps.length;
-  $('rpBar').style.width = ((rw.step + 1) / steps.length * 100) + '%';
-  const face = cur === '@face', pt = face ? null : rwPoint(cur);
-  $('rpLabel').textContent = face ? 'Which way is the front?' : pt.label;
-  $('rpHint').textContent = face
-    ? (T.view === 'front' ? 'The model should look at you, with its left hand on your right. If it does not, turn it.' : T.view === 'side' ? 'You see the model from its left side: its head should point to the left of the screen. If it does not, turn it.' : 'The head should point towards you. If it does not, turn it.')
-    : pt.hint + (rw.isArm ? ' Click inside an object to put it there, or drag the red dot.' : ' Click on the model there, or drag the red dot.');
-  $('rpFace').hidden = !face;
-  $('rpSkip').hidden = face || !pt.optional;
-  $('rpSkip').textContent = pt && rw.skipped.has(cur) ? 'Put it back' : 'It has none';
-  $('rpBack').disabled = rw.step === 0;
-  $('rpNext').textContent = rw.step === steps.length - 1 ? '✔ Done' : 'Next ▶';
+  const pt = rwPoint(cur);
+  $('rpTitle').textContent = '✏️ Edit bones · ' + T.icon + ' ' + T.label;
+  $('rpStep').textContent = '';
+  $('rpLabel').textContent = pt ? '🔴 ' + pt.label : 'Pick a dot';
+  $('rpHint').textContent = 'Drag any dot to move that joint. The hand takes its fingers along. '
+    + (rw.mirror ? 'Mirror is on: the other side follows. ' : '') + (pt ? pt.hint : '');
+  $('rpFace').hidden = rw.isArm; $('rpFaceLbl').hidden = rw.isArm; $('rpFaceLbl').textContent = 'Model facing the wrong way? Turn it to face you:';
+  $('rpSkip').hidden = !pt || !pt.optional;
+  $('rpSkip').textContent = pt && rw.skipped.has(cur) ? '➕ Put it back' : '➖ It has none';
   $('rpMirror').checked = rw.mirror;
   const list = $('rpList'); list.innerHTML = '';
   steps.forEach((id, i) => {
     const b = document.createElement('button');
-    b.textContent = id === '@face' ? 'Front' : rwPoint(id).label;
-    b.className = (i === rw.step ? 'on ' : '') + (rw.skipped.has(id) ? 'skip' : i < rw.step ? 'done' : '');
-    b.onclick = () => { rw.step = i; rwShow(); rwDraw(); };
+    b.textContent = rwPoint(id).label;
+    b.className = (i === rw.step ? 'on ' : '') + (rw.skipped.has(id) ? 'skip' : '');
+    b.onclick = () => { rw.step = i; rwShow(); };
     list.appendChild(b);
   });
   rwDraw();
 }
 function rwGo(d) {
   const steps = rwSteps();
-  if (rw.step + d >= steps.length) { finishRig(); return; }
   rw.step = Math.max(0, Math.min(steps.length - 1, rw.step + d)); rwShow();
 }
 async function rwTurn(angle) {
@@ -2198,7 +2290,7 @@ async function rwTurn(angle) {
 }
 function rwTag() {
   const cur = rwSteps()[rw.step], tag = $('rpTag');
-  if (cur === '@face' || !rw.pts.has(cur) || rw.skipped.has(cur)) { tag.hidden = true; return; }
+  if (!rw.pts.has(cur) || rw.skipped.has(cur)) { tag.hidden = true; return; }
   const s = blocky.toScreen(rw.pts.get(cur).toArray()), r = $('viewport').getBoundingClientRect();
   tag.hidden = false; tag.textContent = rwPoint(cur).label; tag.style.left = (s.x - r.left) + 'px'; tag.style.top = (s.y - r.top) + 'px';
 }
@@ -2241,11 +2333,10 @@ async function cancelRig() {
 }
 function rigKey(e) {
   if (e.key === 'Escape') cancelRig();
-  else if (e.key === 'Enter' || e.key === 'ArrowRight') rwGo(1);
-  else if (e.key === 'ArrowLeft') rwGo(-1);
+  else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); finishRig(); }
 }
 // clicks and drags on the 3D view while rigging: drag a dot, or click on the model to put the current point inside it there
-let rwDrag = null, rwDown = null;
+let rwDrag = null, rwDown = null, rwTagOf = null;
 canvas.addEventListener('pointerdown', (e) => {
   if (!rw.obj || e.button !== 0) return;
   rayFrom(e);
@@ -2255,6 +2346,7 @@ canvas.addEventListener('pointerdown', (e) => {
     const id = h.object.userData.rigPoint, steps = rwSteps();
     const si = steps.indexOf(id) >= 0 ? steps.indexOf(id) : steps.indexOf(id.replace(/R$/, 'L'));
     if (si >= 0 && si !== rw.step) { rw.step = si; rwShow(); }
+    rwTagOf = id;
     rwDrag = { id, plane: new THREE.Plane().setFromNormalAndCoplanarPoint(editCam.getWorldDirection(new THREE.Vector3()).negate(), rw.pts.get(id)) };
     return;
   }
@@ -2265,21 +2357,9 @@ canvas.addEventListener('pointermove', (e) => {
   rayFrom(e); const v = raycaster.ray.intersectPlane(rwDrag.plane, new THREE.Vector3());
   if (v) rwSet(rwDrag.id, v);
 });
-canvas.addEventListener('pointerup', (e) => {
-  if (rwDrag) { rwDrag = null; orbit.enabled = true; return; }
-  if (!rw.obj || !rwDown) return;
-  const moved = Math.hypot(e.clientX - rwDown.x, e.clientY - rwDown.y); rwDown = null;
-  if (moved > 6) return;
-  const cur = rwSteps()[rw.step]; if (cur === '@face') return;
-  rayFrom(e);
-  const list = []; if (rw.isArm) list.push(...rw.xrayed.filter(isShown)); else rw.obj._model.traverse((m) => { if (m.isMesh) list.push(m); });
-  for (const m of list) if (m.isSkinnedMesh) m.boundingSphere = null;
-  const hits = raycaster.intersectObjects(list, false);
-  if (!hits.length) { toast(rw.isArm ? 'Drag the red dot, or click inside an object to put it there' : 'Click on the model itself'); return; }
-  // inside the body: halfway between where the click goes in and where it comes out
-  const a = hits[0].point, b = hits.find((x) => x.distance > hits[0].distance + rw.H * 0.004);
-  rwSet(cur, b ? a.clone().lerp(b.point, 0.5) : a);
-  setTimeout(() => { if (rw.obj && rwSteps()[rw.step] === cur) rwGo(1); }, 220);
+canvas.addEventListener('pointerup', () => {
+  if (rwDrag) { rwDrag = null; orbit.enabled = true; }
+  rwDown = null;
 });
 $('rpNext').onclick = () => rwGo(1);
 $('rpBack').onclick = () => rwGo(-1);
@@ -2290,7 +2370,7 @@ $('rpSkip').onclick = () => {
   // a missing start means the parts after it are missing too (no tail start = no tail)
   const chains = { tail: ['tail2', 'tailEnd'], tail2: [], finL: ['finTipL'], wingL: ['wingTipL'] };
   for (const x of chains[cur] || []) { rw.skipped.add(x); if (isLeft(x) && rw.mirror) rw.skipped.add(twin(x)); }
-  rwGo(1);
+  rwShow();
 };
 $('rpMirror').onchange = (e) => {
   const cur = rwSteps()[rw.step];
@@ -2300,7 +2380,7 @@ $('rpMirror').onchange = (e) => {
 };
 $('rpAuto').onclick = () => {
   if (rw.isArm) { boneAuto(); return; }
-  rwPrepare(null); rwShow(); toast('Points placed again by the app');
+  rwPrepare(null); rwShow(); toast('Bones fitted to the model again by the app');
 };
 $('rpTurnL').onclick = () => rwTurn(Math.PI / 2);
 $('rpTurnR').onclick = () => rwTurn(-Math.PI / 2);
@@ -2320,7 +2400,7 @@ function buildArmatureObj(obj) {
   const { base, bones, segs } = boneChain(type, pts);
   obj.root = new THREE.Group(); obj.root.add(base);
   addBoneShapes(bones, segs, true);
-  obj.kind = 'armature'; obj.family = type; obj.quad = type === 'quad'; obj.F = new THREE.Quaternion(); obj.armature = true;
+  obj.kind = 'armature'; obj.family = rigFamily(type); obj.quad = type === 'quad'; obj.F = new THREE.Quaternion(); obj.armature = true;
   obj.k = pts.body && (type === 'quad' || type === 'bird') ? Math.max(0.6, Math.min(2.2, pts.body.y / 0.9)) : 1;
   obj.scanLabel = '🦴 ' + RIG_TYPES[type].label + ' bones · ' + Object.keys(bones).length + ' bones (not seen in the video)';
   setupJoints(obj, { root: obj.root, ...bones });
@@ -2338,7 +2418,7 @@ const boneView = { all: false };
 function refreshBones() {
   const ids = new Set(multi.length ? multi : selected ? [selected.objId] : []);
   for (const o of objects) if (o.type === 'model' && o.armature) {
-    const show = editorOn && !rw.obj && (boneView.all || ids.has(o.id));
+    const show = editorOn && !rw.obj && boneView.all; // only with 🦴 Armature ticked, like Blender's bone overlay
     o.root.traverse((m) => { if (m.name === 'bone-shape') m.visible = show; });
   }
 }
@@ -2406,6 +2486,7 @@ function startBoneEdit(obj, fresh = false) {
   const box = new THREE.Box3(); for (const v of rw.pts.values()) box.expandByPoint(obj.root.worldToLocal(v.clone()));
   rw.box = box; const sz = box.getSize(new THREE.Vector3()).multiply(obj.root.getWorldScale(new THREE.Vector3()));
   rw.H = Math.max(sz.x, sz.y, sz.z, 0.3);
+  rwFillMissing();
   rwView();
   $('rigPanel').hidden = false; document.body.classList.add('rigging');
   rwShow();
@@ -2491,8 +2572,182 @@ function bonesOut(o) {
     changed(); toast('🦴 A copy of the bones was put next to ' + o.name);
   });
 }
+
+// ===========================================================================
+// Rig controls, like Blender's Rigify: shapes around the body that are easy to grab.
+//   🟥 boxes at the hands and feet: drag one and the arm or leg bends to reach it (IK)
+//   🟡 rings around the body, head, hands and fingers: click one to turn that part
+//   🟣 the big circle with arrows on the floor: moves and turns the whole character
+// The hard part (working out the elbow and knee) is done by the app. Shown with 🎯 Controls.
+// ===========================================================================
+const CTL_COLORS = { ik: 0xff4d4d, ikR: 0x4d9bff, fk: 0xffc93c, torso: 0x47e0c8, root: 0xc38bff, finger: 0x8be37a };
+const ctlMat = {}; const ctlPickMat = new THREE.MeshBasicMaterial({ visible: false });
+function ctlMaterial(kind) {
+  if (!ctlMat[kind]) ctlMat[kind] = new THREE.MeshBasicMaterial({ color: CTL_COLORS[kind], depthTest: false, depthWrite: false, transparent: true, opacity: 0.9 });
+  return ctlMat[kind];
+}
+const UNIT_RING = new THREE.TorusGeometry(1, 0.045, 6, 40), PICK_RING = new THREE.TorusGeometry(1, 0.22, 4, 20);
+const UNIT_BOX = (() => { const g = new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)); return g; })();
+const PICK_BOX = new THREE.BoxGeometry(1.3, 1.3, 1.3);
+function ctlShape(kind, shape) {
+  const g = new THREE.Group();
+  if (shape === 'box') {
+    const l = new THREE.LineSegments(UNIT_BOX, new THREE.LineBasicMaterial({ color: CTL_COLORS[kind], depthTest: false, transparent: true }));
+    const fill = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: CTL_COLORS[kind], depthTest: false, depthWrite: false, transparent: true, opacity: 0.18 }));
+    const pick = new THREE.Mesh(PICK_BOX, ctlPickMat); g.add(l, fill, pick); pick.userData.ctlPick = true;
+  } else {
+    const ring = new THREE.Mesh(UNIT_RING, ctlMaterial(kind)); ring.rotation.x = Math.PI / 2;
+    const pick = new THREE.Mesh(PICK_RING, ctlPickMat); pick.rotation.x = Math.PI / 2; pick.userData.ctlPick = true;
+    g.add(ring, pick);
+    if (shape === 'arrows') for (let i = 0; i < 4; i++) {
+      const a = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.25, 4), ctlMaterial(kind));
+      const ang = i * Math.PI / 2; a.position.set(Math.cos(ang) * 1.2, 0, Math.sin(ang) * 1.2); a.rotation.set(0, -ang, -Math.PI / 2); g.add(a);
+    }
+  }
+  g.traverse((m) => { m.renderOrder = 40; m.castShadow = false; m.receiveShadow = false; });
+  return g;
+}
+// where a joint's bone ends, in the joint's own space (stays the same however it is posed)
+function jointTip(o, name) {
+  const node = nodes.get(o.joints[name]); if (!node) return new THREE.Vector3(0, -0.2, 0);
+  if (node.userData.tip) return node.userData.tip.clone();
+  const kids = Object.values(o.joints).map((id) => nodes.get(id)).filter((c) => c && c !== node && c.parent === node);
+  if (kids.length) { const v = new THREE.Vector3(); for (const c of kids) v.add(c.position); return v.divideScalar(kids.length); }
+  // no joint after it: the far end of its own pieces
+  const box = new THREE.Box3(), inv = new THREE.Matrix4(); node.updateWorldMatrix(true, true); inv.copy(node.matrixWorld).invert();
+  const own = (m) => { for (let p = m.parent; p; p = p.parent) { if (p === node) return true; if (Object.values(o.joints).some((id) => nodes.get(id) === p)) return false; } return false; };
+  node.traverse((m) => { if (m.isMesh && !m.userData.boneShape && own(m)) { if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); box.union(m.geometry.boundingBox.clone().applyMatrix4(inv.clone().multiply(m.matrixWorld))); } });
+  if (box.isEmpty()) return new THREE.Vector3(0, -0.2, 0);
+  const c = box.getCenter(new THREE.Vector3()); return c.lengthSq() > 1e-8 ? c.multiplyScalar(2) : new THREE.Vector3(0, -box.getSize(new THREE.Vector3()).y, 0);
+}
+// the controls a character gets, from the names of its joints
+function controlSpecs(o) {
+  const J = o.joints, fam = familyOf(o), out = [];
+  const has = (n) => !!J[n];
+  out.push({ kind: 'root', shape: 'arrows', joint: 'root' });
+  const ikPairs = fam === 'humanoid' ? [['armL', 'forearmL'], ['armR', 'forearmR'], ['legL', 'shinL'], ['legR', 'shinR']]
+    : [['legFL', 'shinFL'], ['legFR', 'shinFR'], ['legBL', 'shinBL'], ['legBR', 'shinBR'], ['legL', 'shinL'], ['legR', 'shinR'],
+      ...[1, 2, 3, 4].flatMap((i) => [['leg' + i + 'L', 'knee' + i + 'L'], ['leg' + i + 'R', 'knee' + i + 'R']])];
+  const inIK = new Set();
+  for (const [a, b] of ikPairs) if (has(a) && has(b)) { out.push({ kind: /R$/.test(b) ? 'ikR' : 'ik', shape: 'box', chain: [a, b], joint: b }); inIK.add(a); inIK.add(b); }
+  for (const name of Object.keys(J)) {
+    if (name === 'root' || inIK.has(name)) continue;
+    const finger = /^(thumb|index|middle|ring|pinky|fingers)/.test(name);
+    out.push({ kind: name === 'body' || name === 'chest' ? 'torso' : finger ? 'finger' : 'fk', shape: 'ring', joint: name, finger });
+  }
+  return out;
+}
+function buildControls(o) {
+  const box = new THREE.Box3(); o.root.traverse((m) => { if (m.isMesh && !m.userData.boneShape) box.expandByObject(m); });
+  const H = box.isEmpty() ? 1.8 : Math.max(0.2, box.getSize(new THREE.Vector3()).y);
+  const list = [];
+  for (const sp of controlSpecs(o)) {
+    const tip = sp.chain ? jointTip(o, sp.chain[1]) : sp.joint === 'root' ? null : jointTip(o, sp.joint);
+    const len = tip ? tip.length() : 0;
+    let size;
+    if (sp.shape === 'arrows') size = Math.max(0.25, Math.min(1.2, Math.max(box.getSize(new THREE.Vector3()).x, box.getSize(new THREE.Vector3()).z, H * 0.3) * 0.6));
+    else if (sp.shape === 'box') size = Math.max(0.04, H * 0.07);
+    else if (sp.kind === 'torso') size = H * 0.16;
+    else if (sp.finger) size = Math.max(0.006, len * 0.55);
+    else if (sp.joint === 'head') size = H * 0.1;
+    else size = Math.max(0.025, Math.min(H * 0.1, len * 0.35));
+    const g = ctlShape(sp.kind, sp.shape); g.userData.ctl = { o, ...sp, tip, size };
+    g.traverse((m) => { if (m.userData.ctlPick) m.userData.ctlOf = g; });
+    ctlGroup.add(g); list.push(g);
+  }
+  return list;
+}
+const _cv = new THREE.Vector3(), _cq = new THREE.Quaternion(), _up = new THREE.Vector3(0, 1, 0);
+function updateControls() {
+  const on = ctl.show && editorOn && !rw.obj && !rendering;
+  ctlGroup.visible = on; if (!on) return;
+  const live = new Set();
+  for (const o of objects) {
+    const ok = o.joints && isCharacter(o) && o.type !== 'armature' && o.kind !== 'object' && isShown(o.root) && Object.keys(o.joints).length > 1;
+    if (!ok) continue;
+    live.add(o.id);
+    const sig = Object.keys(o.joints).join(',') + '|' + o.root.uuid;
+    let rec = ctl.byObj.get(o.id);
+    if (!rec || rec.sig !== sig) { if (rec) for (const g of rec.list) ctlGroup.remove(g); rec = { sig, list: buildControls(o) }; ctl.byObj.set(o.id, rec); }
+    for (const g of rec.list) placeControl(g);
+  }
+  for (const [id, rec] of ctl.byObj) if (!live.has(id)) { for (const g of rec.list) ctlGroup.remove(g); ctl.byObj.delete(id); }
+}
+function placeControl(g) {
+  const c = g.userData.ctl, o = c.o;
+  if (c.joint === 'root') {
+    o.root.getWorldPosition(g.position); g.position.y += 0.01;
+    g.quaternion.setFromEuler(new THREE.Euler(0, new THREE.Euler().setFromQuaternion(o.root.getWorldQuaternion(_cq), 'YXZ').y, 0, 'YXZ'));
+    g.scale.setScalar(c.size); return;
+  }
+  const node = nodes.get(o.joints[c.joint]); if (!node) return;
+  node.updateWorldMatrix(true, false);
+  if (c.shape === 'box') { // at the end of the chain: the wrist or the ankle
+    g.position.copy(c.tip).applyMatrix4(node.matrixWorld);
+    if (!(ctl.ik && ctl.ik === c && gizmo.dragging)) g.quaternion.copy(node.getWorldQuaternion(_cq));
+    g.scale.setScalar(c.size); return;
+  }
+  // a ring around the middle of the bone, facing along it
+  const a = node.getWorldPosition(new THREE.Vector3()), b = c.tip.clone().applyMatrix4(node.matrixWorld);
+  const t = c.joint === 'head' ? 0.45 : c.kind === 'torso' ? 0.3 : 0.5;
+  g.position.copy(a).lerp(b, t);
+  const dir = b.sub(a); if (dir.lengthSq() < 1e-10) dir.set(0, 1, 0);
+  g.quaternion.setFromUnitVectors(_up, dir.normalize());
+  g.scale.setScalar(c.size);
+}
+// a click on a control: rings pick their part (turn it), boxes pick the hand or foot to drag (IK), the floor circle picks the whole character
+function ctlClick(e) {
+  if (!ctlGroup.visible) return false;
+  const picks = []; ctlGroup.traverse((m) => { if (m.userData.ctlPick) picks.push(m); });
+  ctlGroup.updateMatrixWorld(true);
+  const h = raycaster.intersectObjects(picks, false)[0]; if (!h) return false;
+  const c = h.object.userData.ctlOf.userData.ctl, o = c.o;
+  if (e.shiftKey) return false; // Shift+click is for picking several things
+  if (c.joint === 'root') { selectNode(o.joints.root); return true; }
+  if (c.shape === 'box') {
+    selectNode(o.joints[c.joint]);
+    ctl.ik = c; ikProxy.position.copy(c.tip).applyMatrix4(nodes.get(o.joints[c.joint]).matrixWorld); ikProxy.quaternion.identity(); ikProxy.updateMatrixWorld(true);
+    gizmo.attach(ikProxy); gizmo.setMode('translate'); gizmo.setSpace('world');
+    for (const [id, m] of [['modeMove', 'translate'], ['modeTurn', 'rotate'], ['modeSize', 'scale']]) $(id).classList.toggle('on', m === 'translate');
+    $('hint').textContent = '🎯 Drag the arrows: the ' + (c.chain[0].startsWith('arm') ? 'hand' : 'foot') + ' goes there and the ' + (c.chain[0].startsWith('arm') ? 'elbow' : 'knee') + ' bends by itself';
+    return true;
+  }
+  selectNode(o.joints[c.joint]); return true;
+}
+// two-bone IK: turn the upper and lower bone so the end reaches the target, keeping the elbow or knee bending the same way
+function solveIK(c, target) {
+  const o = c.o, U = nodes.get(o.joints[c.chain[0]]), L = nodes.get(o.joints[c.chain[1]]);
+  U.updateWorldMatrix(true, true);
+  const A = U.getWorldPosition(new THREE.Vector3()), B = L.getWorldPosition(new THREE.Vector3()), C = c.tip.clone().applyMatrix4(L.matrixWorld);
+  const l1 = A.distanceTo(B), l2 = B.distanceTo(C); if (l1 < 1e-6 || l2 < 1e-6) return;
+  const toT = target.clone().sub(A); let d = toT.length();
+  d = Math.max(Math.abs(l1 - l2) + 1e-4, Math.min(l1 + l2 - 1e-4, d));
+  const dir = toT.lengthSq() > 1e-10 ? toT.normalize() : C.clone().sub(A).normalize();
+  // which way the elbow/knee points now; if the limb is straight, knees go forward and elbows back
+  const acDir = C.clone().sub(A).normalize();
+  let bend = B.clone().sub(A); bend.addScaledVector(acDir, -bend.dot(acDir));
+  if (bend.length() < l1 * 0.05) {
+    const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(o.root.getWorldQuaternion(new THREE.Quaternion())).applyQuaternion(o.F || new THREE.Quaternion());
+    bend = c.chain[0].startsWith('arm') ? fwd.negate() : fwd;
+  }
+  bend.addScaledVector(dir, -bend.dot(dir)); if (bend.lengthSq() < 1e-10) bend.set(0, 0, 1).addScaledVector(dir, -dir.z);
+  bend.normalize();
+  const a = (l1 * l1 - l2 * l2 + d * d) / (2 * d), h = Math.sqrt(Math.max(0, l1 * l1 - a * a));
+  const B2 = A.clone().addScaledVector(dir, a).addScaledVector(bend, h), T2 = A.clone().addScaledVector(dir, d);
+  const turnTo = (node, from, to) => { // turn a joint in the world so `from` points along `to`
+    const q = new THREE.Quaternion().setFromUnitVectors(from.normalize(), to.normalize());
+    const wq = node.getWorldQuaternion(new THREE.Quaternion()), pq = node.parent.getWorldQuaternion(new THREE.Quaternion());
+    node.quaternion.copy(pq.invert().multiply(q.multiply(wq)));
+    node.updateWorldMatrix(false, true);
+  };
+  turnTo(U, B.clone().sub(A), B2.clone().sub(A));
+  const Bn = L.getWorldPosition(new THREE.Vector3()), Cn = c.tip.clone().applyMatrix4(L.matrixWorld);
+  turnTo(L, Cn.sub(Bn), T2.clone().sub(Bn));
+}
+$('ctlToggle').onchange = (e) => { ctl.show = e.target.checked; if (!ctl.show && ctl.ik) selectNode(selected ? selected.nodeId : null); };
 $('btnBind').onclick = () => bindToBones();
 $('armEdit').onclick = () => { const o = selObj(); if (o && o.type === 'armature') startBoneEdit(o); };
+$('btnBonesEdit') && ($('btnBonesEdit').onclick = () => editBonesOf(selObj()));
 $('armFit').onclick = () => { const o = selObj(); if (o && o.type === 'armature') { startBoneEdit(o); boneAuto(); } };
 $('bonesToggle').onchange = (e) => { boneView.all = e.target.checked; refreshBones(); };
 $('addBones').onclick = () => {
@@ -3009,10 +3264,38 @@ $('addSculpt').onclick = () => openSculpt();
 $('addBlocky').onclick = () => addAndPlace('blocky', {});
 const REAL_SKIN = { dog: 'Wolf', golem: 'Iron golem', villager: 'Villager' };
 for (const m of ['dog', 'golem', 'villager', 'cat', 'horse', 'bird', 'chicken', 'fish', 'snake', 'spider', 'bee']) $('add' + m[0].toUpperCase() + m.slice(1)).onclick = async () => {
+  if (state.mode === 'general' && ANIMALS[m]) return addRealAnimal(m);
   const real = realTexOn && REAL_SKIN[m] && MOB_SKINS.find((x) => x.label === REAL_SKIN[m]);
   if (real) return addMobSkin(real);
   return addAndPlace('mob', { mob: m });
 };
+
+// a real animal, with its bones placed and tied to it by the app (like Blender's metarig + automatic weights)
+const animalPoints = new Map();
+async function addRealAnimal(m, pos = null) {
+  const A = ANIMALS[m];
+  toast('🐾 Getting the ' + A.name.toLowerCase() + ' ready…');
+  const armature = { type: A.type, face: A.face || 0, mirror: true, points: animalPoints.get(m) };
+  let obj;
+  try { obj = await addAndPlace('model', { builtin: 'animal', animal: m, name: A.name, armature }, pos); }
+  catch (e) { console.error(e); tell('Sorry, the ' + A.name.toLowerCase() + ' could not be loaded.'); return null; }
+  if (!armature.points) {
+    // first time: read the animal's shape and put the bones where they belong
+    const holder = rigHolder(obj); holder.updateMatrixWorld(true);
+    const verts = modelVerts(obj), box = new THREE.Box3();
+    for (let i = 0; i < verts.length; i += 3) box.expandByPoint(new THREE.Vector3(verts[i], verts[i + 1], verts[i + 2]));
+    const fit = autoFit(A.type, verts, box), points = {};
+    for (const [id, v] of Object.entries(fit)) points[id] = obj._model.worldToLocal(holder.localToWorld(v.clone())).toArray().map((x) => +x.toFixed(5));
+    animalPoints.set(m, points);
+    obj.data = { ...obj.data, armature: { ...armature, points } };
+    await rebuildModelObj(obj);
+    for (const p of obj.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
+    for (const k of keys.values()) for (const p of obj.parts) k[p.nodeId] = pack(nodes.get(p.nodeId));
+    tracksDirty = true;
+  }
+  toast('🐾 ' + A.name + ' added with real bones. Use the moves on the right, or the 🎯 controls.');
+  return obj;
+}
 
 // ---- 🐾 All mobs: every mob with its real skin (fetched from the official sample pack) ----
 async function addMobSkin(entry) {
@@ -3465,6 +3748,7 @@ $('addSpot').onclick = () => addLight('spot');
 $('viewFree').onclick = () => setView('free');
 $('viewShot').onclick = () => setView('shot');
 $('camHere').onclick = putCameraHere;
+if ($('camCut')) $('camCut').onclick = cutCameraHere;
 $('pipToggle').onchange = updatePip;
 $('pip').onclick = () => setView('shot');
 
@@ -3669,6 +3953,13 @@ function describeScene() {
 const aiApi = {
   find: findObj,
   async add(a) {
+    if (a.what === 'person') { const at = a.at || [0, 0]; const o = await addPerson(new THREE.Vector3(at[0], a.y || 0, at[1]), a.name); o.root.rotation.y = deg(a.turn || 0); saveKey(0, [o.joints.root]); return; }
+    // a real animal (cat, horse, bird, chicken, fish, snake, spider, bee): in General mode, or with real: true
+    if (ANIMALS[a.what] && (a.real || (state.mode === 'general' && a.real !== false))) {
+      const at = a.at || [0, 0]; const o = await addRealAnimal(a.what, new THREE.Vector3(at[0], a.y || 0, at[1]));
+      if (!o) throw new Error('Could not load the ' + a.what);
+      if (a.name) o.name = a.name; o.root.rotation.y = deg(a.turn || 0); saveKey(0, [o.joints.root]); return;
+    }
     const type = { minecraft: 'pixel', roblox: 'blocky', block: 'block', build: 'build' }[a.what] || (MOBS[a.what] ? 'mob' : null);
     if (!type) throw new Error('"what" must be minecraft, roblox, block, build or a mob: ' + Object.keys(MOBS).join(' '));
     if (type === 'build') { // many blocks as one thing: "blocks" like the ready-made worlds use
@@ -3723,6 +4014,7 @@ const aiApi = {
     if (a.at) shotCam.position.fromArray(a.at);
     if (a.lookAt) shotCam.quaternion.copy(lookQuat(shotCam.position, new THREE.Vector3(...a.lookAt)));
     ensureLength(frame); saveKey(frame, ['camera']);
+    if (a.cut && frame > 0) { keys.get(frame).camera[10] = 3; tracksDirty = true; drawKeyDots(); evaluate(state.frame); }
   },
   length(s) { state.seconds = Math.max(1, Math.min(MAX_SECONDS, Math.round(s))); syncLen(); drawTicks(); },
   // the time of day: a number of hours (12 = midday, 0 = midnight) or 'sunrise' | 'day' | 'sunset' | 'night'
@@ -3789,6 +4081,8 @@ window.addEventListener('keydown', (e) => {
   if (ctrl && k === 'd') { e.preventDefault(); duplicate(); return; }
   if (ctrl && k === 'a') { e.preventDefault(); if (lastArea === 'timeline') pickAllKeys(); else selectMany(objects.map((o) => o.id)); return; }
   if (ctrl && k === 'g') { e.preventDefault(); if (e.shiftKey) ungroupPicked(); else groupPicked(); return; }
+  if (ctrl && k === 'p' && selObjs().some((o) => o.type === 'armature')) { e.preventDefault(); bindToBones(); return; } // Blender's Ctrl+P
+  if (e.key === 'Tab' && !ctrl) { const o = selObj(); if (o && (o.type === 'armature' || (o.type === 'model' && o.armature))) { e.preventDefault(); editBonesOf(o); return; } }
   if (ctrl && k === 's') { e.preventDefault(); $('btnSave').click(); return; }
   if (ctrl && k === 'o') { e.preventDefault(); $('btnOpen').click(); return; }
   if (ctrl) return; // leave other Ctrl shortcuts to the browser
@@ -4109,12 +4403,23 @@ window.blocky = {
   sound, texts, addText, exportVideo, nextBeat, SFX,
   // for long videos made in pieces: draws any frame at any size (see AI_GUIDE.md)
   frameDrawer: makeFrameDrawer, editorStuff, checkClips,
+  // the working view (not the video camera): where you look from and at
+  lookFrom: (at, look) => { setView('free'); editCam.position.fromArray(at); orbit.target.fromArray(look); freeTarget.fromArray(look); orbit.update(); },
   // a texture pack: { textureName: 'data:image/png;…' } (also 'name.top' / 'name.side' / 'name.front' / 'name.bottom')
   setTexturePack: (p) => { plantMats.clear(); return applyTexturePack(p); }, getTexturePack: () => texturePack,
   // real Minecraft textures and skins, fetched from Mojang's official sample pack (true when it worked)
   useRealTextures: (on = true) => setRealTextures(on, true),
   mobSkins: () => MOB_SKINS.map((m) => m.label), addMobWithSkin: (label) => { const e = MOB_SKINS.find((m) => m.label.toLowerCase() === String(label).toLowerCase()); if (!e) throw new Error('unknown mob skin ' + label); return addMobSkin(e); },
   // Roblox-style clothes: blocky.outfits() → names; blocky.putOutfit('hoodie', guy); blocky.clothes(guy, shirtUrl, pantsUrl); blocky.hairColor(guy, '#e8c66a')
+  // rig controls (IK): blocky.reach(guy, 'handL' | 'handR' | 'footL' | 'footR' | 'footFL'…, [x, y, z]) moves a hand or foot there and bends the limb
+  reach: (o, limb, at) => {
+    updateControls(); const rec = ctl.byObj.get(o.id); if (!rec) throw new Error(o.name + ' has no controls');
+    const side = limb.replace(/^(hand|foot|paw)/, ''), arm = /^hand/.test(limb);
+    const c = rec.list.map((g) => g.userData.ctl).find((x) => x.chain && (arm ? x.chain[0] === 'arm' + side : x.chain[0] === 'leg' + side));
+    if (!c) throw new Error('no ' + limb + ' control on ' + o.name);
+    solveIK(c, new THREE.Vector3(...at)); saveKey(state.frame, c.chain.map((n) => o.joints[n])); return true;
+  },
+  controls: (o) => { updateControls(); const r = ctl.byObj.get(o.id); return r ? r.list.map((g) => ({ joint: g.userData.ctl.joint, kind: g.userData.ctl.kind, at: g.position.toArray().map((n) => +n.toFixed(3)) })) : []; },
   outfits: () => Object.keys(OUTFITS),
   putOutfit: (id, o) => { const pic = outfitPictures(id); if (!pic) throw new Error('unknown outfit ' + id); return setClothes(o, pic.shirt, pic.pants); },
   clothes: (o, shirt = null, pants = null) => setClothes(o, shirt, pants),

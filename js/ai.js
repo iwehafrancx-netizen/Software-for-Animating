@@ -12,7 +12,8 @@ ADD THINGS
 {"do":"add","what":"minecraft","name":"Steve","at":[0,0],"turn":0}
 {"do":"add","what":"roblox","name":"Noob","at":[2,0]}
 {"do":"add","what":"roblox","name":"Sam","at":[4,0],"outfit":"hoodie","wear":["spiky"],"hairColor":"#e8c66a"}   outfit: hoodie suit sport builder police ninja princess astronaut
-{"do":"add","what":"dog","name":"Biscuit","at":[1,1]}           what: minecraft roblox block dog golem villager cat horse bird chicken fish snake spider bee witch cow pig sheep mcChicken creeper zombie skeleton enderman mcSpider mcCat snowGolem
+{"do":"add","what":"dog","name":"Biscuit","at":[1,1]}           what: person minecraft roblox block dog golem villager cat horse bird chicken fish snake spider bee witch cow pig sheep mcChicken creeper zombie skeleton enderman mcSpider mcCat snowGolem
+   (in General mode cat horse bird chicken fish snake spider bee are real-looking animals; add "real":true or false to choose)
 {"do":"add","what":"build","name":"Arrow","blocks":[[0,0,0,"planks",0.06,0.06,0.6]],"at":[0,0]}   many blocks as one thing ([x,y,z,texture,sx,sy,sz])
 {"do":"add","what":"block","block":"stone","at":[3,-2]}      block: grass dirt stone planks log sand brick leaves
 {"do":"wear","who":"Noob","items":["baconHair","shades"]}   items (the full list it wears): baconHair hair longHair ponytail spiky afro pigtails bun mohawk curly sideFringe guestCap hood hardHat crown beanie topHat cowboyHat witchHat partyHat pirateHat shades roundGlasses eyePatch headphones catEars bunnyEars horns halo cape goldChain toolBelt wings batWings backpack swordOnBack scarf bowTie
@@ -55,6 +56,7 @@ FACES (stay until changed)
 CAMERA
 {"do":"camera","frame":0,"at":[0,1.6,6],"lookAt":[0,1,0]}
 {"do":"camera","frame":60,"move":"zoomIn","seconds":2}
+{"do":"camera","frame":90,"at":[5,1.5,2],"lookAt":[0,1,0],"cut":true}   cut: the video jumps to this view on that frame (no gliding)
    moves: zoomIn zoomOut orbit panLeft panRight shake follow   (follow needs "who")
 
 SOUND EFFECTS AND WORDS ON THE VIDEO
