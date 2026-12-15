@@ -481,7 +481,9 @@ const ANIMALS = {
 const animalFiles = new Map();
 async function loadAnimal(name) {
   const A = ANIMALS[name]; if (!A) throw new Error('No such animal: ' + name);
-  if (!animalFiles.has(name)) animalFiles.set(name, fetch('models/animals/' + name + '.glb').then((r) => { if (!r.ok) throw new Error('Could not load the ' + name); return r.arrayBuffer(); }));
+  if (!animalFiles.has(name)) animalFiles.set(name, fetch('models/animals/' + name + '.glb').then((r) => { if (!r.ok) throw new Error('no glb'); return r.arrayBuffer(); })
+    // hosts that cannot serve .glb files get the same model packed in a .js file (models/animals/<name>.glb.js)
+    .catch(async () => { const m = await import('../models/animals/' + name + '.glb.js'); return dataURLToBuffer('data:model/gltf-binary;base64,' + m.default); }));
   const buf = await animalFiles.get(name);
   const gltf = await new Promise((res, rej) => new GLTFLoader().parse(buf.slice(0), '', res, rej));
   const model = gltf.scene;
