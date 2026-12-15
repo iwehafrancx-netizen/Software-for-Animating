@@ -29,7 +29,9 @@ export const user = () => (session && session.user ? { id: session.user.id, emai
 async function call(path, { method = 'GET', body, headers = {}, auth = true, raw = false } = {}) {
   if (!cloudReady()) throw new Error('Online saving is not set up yet (see DEPLOY.md).');
   if (auth && session) await refreshIfNeeded();
-  const h = { apikey: KEY, Authorization: 'Bearer ' + (auth && session ? session.access_token : KEY), ...headers };
+  // newer Supabase keys (sb_publishable_…) go only in "apikey"; older ones (eyJ…) may also be sent as the bearer
+  const bearer = auth && session ? session.access_token : KEY.startsWith('eyJ') ? KEY : null;
+  const h = { apikey: KEY, ...(bearer ? { Authorization: 'Bearer ' + bearer } : {}), ...headers };
   if (body !== undefined && !(body instanceof Blob) && !h['Content-Type']) h['Content-Type'] = 'application/json';
   const res = await fetch(URL_ + path, { method, headers: h, body: body === undefined ? undefined : (body instanceof Blob || typeof body === 'string' ? body : JSON.stringify(body)) });
   if (!res.ok) {
