@@ -1,5 +1,6 @@
 // Pixel textures made in code (blocks, grass), so no picture files are needed.
 import * as THREE from 'three';
+import { MC_BLOCKS } from './mcblocks.js';
 
 export function rng(seed) { return () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; }; }
 
@@ -191,6 +192,27 @@ const ALIAS = {
   pumpkinSide: 'terracotta', spruceTrapdoor: 'planks', glassPane: 'glass', anvil: 'iron', lectern: 'planks', smithing: 'iron',
   fletching: 'planks', cartography: 'planks', loom: 'planks', blastFurnace: 'furnaceFront', whiteBed: 'woolWhite', melon: 'woolGreen', pumpkin: 'terracotta',
 };
+// Every Minecraft block (js/mcblocks.js) works even without the real pictures: blocks the app doesn't draw
+// itself get a look-alike in their own average colour (plants as a little sprig, coloured glass as a framed pane).
+const sprig = (col) => (g, s) => {
+  const r = rng(11);
+  for (let x = 2; x < s - 2; x += 2) { const h = 6 + Math.floor(r() * 7); g.fillStyle = shade(col, (r() - 0.5) * 0.2); g.fillRect(x, s - h, 1, h); }
+  g.fillStyle = shade(col, 0.15); g.fillRect(6, 3, 4, 4);
+};
+const leafy = (col) => (g, s) => { const r = rng(17); for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) { if (r() < 0.18) continue; g.fillStyle = shade(col, (r() - 0.5) * 0.3); g.fillRect(x, y, 1, 1); } };
+const pane = (col) => (g, s) => { g.fillStyle = col + '80'; g.fillRect(0, 0, s, s); frame(g, s, shade(col, -0.1)); };
+const MC_LABEL = {};
+for (const b of MC_BLOCKS) {
+  MC_LABEL[b.id] = b.label;
+  if (b.see) SEE_THROUGH.add(b.id);
+  if (b.lit) SELF_LIT.add(b.id);
+  if (DRAW[b.id] || (ALIAS[b.id] && b.see)) continue;
+  delete ALIAS[b.id];
+  DRAW[b.id] = /^glass[A-Z]/.test(b.id) ? pane(b.avg) : /Leaves$/.test(b.id) ? leafy(b.avg) : b.see ? sprig(b.avg) : noisy(b.avg, 0.14, b.id.length * 7 + 1);
+}
+{ const have = new Set(TEXTURES.map((t) => t.id)); for (const b of MC_BLOCKS) if (!have.has(b.id)) TEXTURES.push({ id: b.id, label: b.label, mc: b.group }); }
+export const mcBlockLabel = (id) => MC_LABEL[id];
+
 export function tex(name) {
   if (cache[name]) return cache[name];
   if (pack[name]) return (cache[name] = canvasTexture(pack[name]));
@@ -200,7 +222,8 @@ export function tex(name) {
 
 export function blockMaterials(type) {
   const m = (t) => {
-    const mat = new THREE.MeshStandardMaterial({ map: tex(t), roughness: 1, alphaTest: 0.1 });
+    const soft = /^(glass|water|ice)/.test(t); // see-through, not just holes
+    const mat = new THREE.MeshStandardMaterial({ map: tex(t), roughness: 1, alphaTest: soft ? 0.02 : 0.1, transparent: soft, depthWrite: !soft });
     if (SELF_LIT.has(t) || SELF_LIT.has(t.split('.')[0])) { mat.emissive.set('#ffffff'); mat.emissiveMap = mat.map; mat.emissiveIntensity = 0.9; mat.userData.selfLit = true; }
     return mat;
   };

@@ -27,10 +27,14 @@ const AREAS = {
   hatface: ['🎩 Over face', [40, 8, 8, 8]],
   chest: ['👕 Shirt front', [20, 20, 8, 12]],
   back: ['🔙 Back', [32, 20, 8, 12]],
+  head: ['🙂 Whole head', [0, 8, 32, 8]],
+  custom: ['📌 The side I picked', [8, 8, 8, 8]], // set by the "Choose side" tool
 };
+// base parts can't have holes (they would show as black), so cleaning them paints them one colour
+const isOverlay = (name) => /^(Hat|Jacket|Right sleeve|Left sleeve|Right trouser|Left trouser)/.test(name);
 
 let obj = null, onChange = null, tool = 'paint', color = '#ff0000', area = 'face';
-let undo = [], drawing = false, hover = null;
+let undo = [], drawing = false, hover = null, lockTile = null;
 const view = () => $('skinView');
 
 export function openSkinEditor(target, changed) {
@@ -64,6 +68,7 @@ function saveUndo() { undo.push(obj.skinCanvas.getContext('2d').getImageData(0, 
 function changed() { onChange(false); draw(); }
 
 function paintAt(x, y) {
+  if (lockTile) { const [, tx, ty, tw, th] = lockTile; if (x < tx || y < ty || x >= tx + tw || y >= ty + th) return; } // stay inside one side
   const g = obj.skinCanvas.getContext('2d');
   if (tool === 'erase') g.clearRect(x, y, 1, 1);
   else { g.fillStyle = color; g.fillRect(x, y, 1, 1); }
@@ -87,6 +92,21 @@ function fillAt(x, y) {
     stack.push([px + 1, py], [px - 1, py], [px, py + 1], [px, py - 1]);
   }
   g.putImageData(img, 0, 0);
+}
+// one whole side at once: 'side' paints it the chosen colour, 'clean' wipes it clean
+function wholeSide(x, y, how) {
+  const t = tileAt(x, y); if (!t) return false;
+  const [name, tx, ty, tw, th] = t, g = obj.skinCanvas.getContext('2d');
+  if (how === 'clean' && isOverlay(name)) g.clearRect(tx, ty, tw, th);
+  else { g.fillStyle = how === 'clean' ? cleanColor(t) : color; g.fillRect(tx, ty, tw, th); }
+  return true;
+}
+// the colour a cleaned base side gets: the most common colour on it (so a face becomes plain skin)
+function cleanColor([, tx, ty, tw, th]) {
+  const d = obj.skinCanvas.getContext('2d').getImageData(tx, ty, tw, th).data, n = new Map();
+  for (let i = 0; i < d.length; i += 4) if (d[i + 3]) { const k = (d[i] << 16) | (d[i + 1] << 8) | d[i + 2]; n.set(k, (n.get(k) || 0) + 1); }
+  let best = 0xc69c7b, most = 0; for (const [k, c] of n) if (c > most) { most = c; best = k; }
+  return '#' + best.toString(16).padStart(6, '0');
 }
 function pickAt(x, y) {
   const d = obj.skinCanvas.getContext('2d').getImageData(x, y, 1, 1).data;
@@ -113,6 +133,9 @@ export function initSkinEditor() {
     saveUndo();
     if (tool === 'fill') { fillAt(x, y); changed(); return; }
     if (tool === 'pick') { undo.pop(); pickAt(x, y); return; }
+    if (tool === 'side' || tool === 'clean') { if (wholeSide(x, y, tool)) changed(); else undo.pop(); return; }
+    if (tool === 'aim') { undo.pop(); const t = tileAt(x, y); if (t) { AREAS.custom[1] = t.slice(1); $('skinWhere').textContent = '📌 Picked: ' + t[0]; setArea('custom'); } return; }
+    lockTile = $('skinLock').checked ? tileAt(x, y) || null : null;
     drawing = true; c.setPointerCapture(e.pointerId); paintAt(x, y); changed();
   });
   c.addEventListener('pointermove', (e) => {

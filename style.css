@@ -549,3 +549,12 @@ body[data-mode=roblox] [data-for]:not([data-for~=roblox]) { display: none !impor
 .tl-len { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--soft); white-space: nowrap; }
 .tl-len input { width: 62px; min-height: 30px; padding: 3px 6px; }
 @media (max-width: 760px) { #tlMore { display: none; } .tl-len input { width: 52px; } }
+
+/* all mobs picker */
+.mob-box { max-width: 720px; width: calc(100vw - 24px); max-height: calc(100vh - 40px); overflow: auto; }
+.mob-choices h3 { margin: 10px 0 4px; font-size: 13px; opacity: .8; }
+.mob-choices .grid { display: flex; flex-wrap: wrap; gap: 6px; }
+.mob-choices button { padding: 6px 10px; font-size: 13px; }
+.mob-villager { gap: 6px; align-items: center; margin-top: 10px; }
+.swatch { width: 22px; height: 22px; min-width: 0; padding: 0; border-radius: 50%; border: 2px solid rgba(255,255,255,.5); }
+#rbx_outfit { width: 100%; margin-top: 6px; }

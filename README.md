@@ -9,6 +9,12 @@ Not made by or connected to Mojang, Microsoft or Roblox.
 - **Three styles:** General (any kind of animation, with smooth people and shapes), Minecraft and Roblox. Pick one on the start screen or at the top; the ➕ Add panel changes with it.
 - **Start screen:** Empty animation, Animation with characters, Minecraft animation (with a village), Roblox animation (with an obby town), Sculpt, and Open.
 - **🦴 Rigs you place yourself:** pick a skeleton (person, four legs, bird, fish, snake, spider, insect). The app makes a first guess, then you place each bone point on the model, one step at a time, with a mirror for left and right. Press Done and the model is bound to the bones and gets that body type's ready-made moves. You can move the bones again or take the rig out later.
+- **🦴 Bones you can see and edit:** the ➕ Bones tile adds a skeleton you can see. Pick its bones to move them, add new ones, then pick the bones, hold **Shift**, click a model and press **Ctrl+G** to join them (automatic weights). "Copy bones out" shows the bones inside a model that is already rigged.
+- **⏱ Longer, smoother timeline:** type the length in seconds in the ⏱ box on the timeline (or press **+10s**), up to one hour. ⚙️ has "Extra smooth (curves)" for softer in-betweens.
+- **⛏️ Real Minecraft look:** switch on "Real Minecraft textures" and the blocks and skins come from Mojang's official sample pack, loaded in your browser when you use the app (nothing of theirs is stored in this app). About 260 blocks: wool, concrete, terracotta, glass, every wood, stone, ores, nature, Nether, End and village blocks. Without internet the app's own drawn look is used.
+- **🐄 All the Minecraft mobs:** villagers (every job and biome, and zombie villagers), wandering trader, iron and snow golem, cow, mooshroom, pig, sheep, chicken, 11 wolves, 12 cats, zombie, husk, drowned, skeleton, stray, wither skeleton, bogged, creeper, spider, cave spider, enderman, witch, pillager, vindicator, evoker, plus Steve and Alex. Find them in ➕ All mobs.
+- **🏘️ Huge Minecraft village:** 40 houses in 8 styles with furniture and workstations, a temple with a bell tower, a market square with a fountain, farms, animal pens, a pond, a river with a bridge, a watchtower, gardens and villagers and animals walking about.
+- **🟨 Roblox clothes and hair:** load a real Roblox **Shirt** or **Pants** picture (the 585×559 clothing template), save a blank template to paint, or pick one of 8 ready-made outfits. 30+ things to wear: long hair, ponytail, spiky, afro, pigtails, bun, mohawk, curly, side fringe, bacon hair, beanie, top hat, cowboy hat, witch hat, headphones, cat and bunny ears, horns, halo, wings, backpack and more, with a hair colour you can pick.
 - **Upload pop-up:** every uploaded model asks if it is an object (a chair, a car) or something to rig, with the skeleton type in a list. A third choice lets the app find the joints by itself.
 - **✋ Sculpt any model:** "Sculpt new" makes a model from clay; "Sculpt this model" changes the shape of any model in your scene. Colours, textures and the rig are kept, and it can be undone.
 - **🧭 Guided tour:** shows by itself the first time, and again from ❓ Help, ⚙️ or the start screen.
@@ -29,7 +35,7 @@ Not made by or connected to Mojang, Microsoft or Roblox.
 - **📝 Words on the video:** a big title, a caption, meme text or a subscribe button.
 - **🎥 Camera:** a preview window, Camera view, and one-click camera moves (zoom, go around, pan, shake, follow).
 - **📦 Upload scanner:** if you choose "let the app find the joints", it works out what the model is (a skeleton, named parts, loose boxes, or just an object) and rigs it. A `.png` makes a Minecraft guy with that skin.
-- **🎨 Skin editor:** see the whole skin, paint it, put pictures on the face or shirt, and go back to the original.
+- **🎨 Skin editor:** see the whole skin and paint it. "Clean a side" wipes one side (for example the face) clean, "Paint a side" colours one whole side, "Only paint inside one side" stops a stroke going over the edge, and "Choose side" puts a picture on any side you click. You can always go back to the original.
 - **🎬 Export video:**
   - YouTube (16:9), Shorts/TikTok (9:16) or Square
   - 180p, 360p, 480p, 720p, 1080p, **2K or 4K**

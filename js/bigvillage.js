@@ -173,9 +173,9 @@ function farm(T) {
   const at = [-14, 0, 11], b = [];
   const crops = ['+wheat', '+wheat', '+carrots', '+potatoes', '+wheat', '+beetroots'];
   for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) {
-    if (x === 0) { box(b, x, FLOOR, z, 'water', 1, 0.86, 1); continue; }
-    box(b, x, FLOOR, z, 'farmland', 1, 0.95, 1);
-    box(b, x, -0.03, z, crops[(Math.abs(z) + (x > 0 ? 3 : 0)) % crops.length], 1, 0.9, 1);
+    if (x === 0) { box(b, x, FLOOR, z, 'water', 1, 1, 1); continue; }
+    box(b, x, FLOOR, z, 'farmland', 1, 1, 1);
+    box(b, x, 0.02, z, crops[(Math.abs(z) + (x > 0 ? 3 : 0)) % crops.length], 1, 0.9, 1);
   }
   for (let x = -5; x <= 5; x++) for (const z of [-5, 5]) box(b, x, FLOOR + 0.5, z, 'log', 1, 1, 1, 90);
   for (let z = -4; z <= 4; z++) for (const x of [-5, 5]) box(b, x, FLOOR + 0.5, z, 'log');
@@ -188,7 +188,7 @@ function well(T) {
   const b = [];
   for (let x = -2; x <= 1; x++) for (let z = -2; z <= 1; z++) {
     const edge = x === -2 || x === 1 || z === -2 || z === 1;
-    box(b, x, FLOOR, z, edge ? 'cobble' : 'water', 1, edge ? 1 : 0.9, 1);
+    box(b, x, FLOOR, z, edge ? 'cobble' : 'water', 1, 1, 1);
     if (edge) box(b, x, 0, z, 'cobble');
   }
   for (const [x, z] of [[-2, -2], [1, -2], [-2, 1], [1, 1]]) fence(b, x, 1, z, 2);
@@ -299,3 +299,6 @@ export function bigVillage() {
   flowers(T, (x, z) => used.has(x + ',' + z));
   return { things: T, time: 10.5, camera: { edit: [30, 26, 38], target: [0, 1, 0], shot: [8, 4, 22], look: [0, 1.5, 0] } };
 }
+
+// the building pieces, shared with the huge village (js/hugevillage.js)
+export { FLOOR, rad, rng, toWorld, box, fill, stair, fence, pane, torch, houseShell, doorThing, thing, bed, oak, lampPost };

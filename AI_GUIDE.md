@@ -217,6 +217,12 @@ Some limits apply:
 | `await blocky.handleFile(file, how)` | Bring in a file without the upload pop-up. `how` is `{kind:'auto'}` (default: the app finds the joints), `{kind:'object'}` or `{kind:'rig', type:'humanoid'\|'quad'\|'bird'\|'fish'\|'snake'\|'spider'\|'insect'}` (opens the rig steps) |
 | `await blocky.startRig(obj, type, {fresh})`, `blocky.rig` | Open the rig steps for a model object; `blocky.rig` is their state. Click `rpDone` to finish |
 | `blocky.tour()` | Start the guided tour |
+| `await blocky.useRealTextures(true)` | Load the real Minecraft textures and skins from Mojang's official sample pack (true when it worked; false with no internet) |
+| `blocky.mobSkins()`, `await blocky.addMobWithSkin('Creeper')` | List and add Minecraft mobs with their real skin |
+| `await blocky.playerSkin('Alex', guy)` | Put Steve, Alex, Zombie, Husk or Drowned on a Minecraft guy |
+| `blocky.outfits()`, `await blocky.putOutfit('suit', guy)` | Ready-made Roblox outfits |
+| `await blocky.clothes(guy, shirtUrl, pantsUrl)` | Roblox Shirt and Pants pictures (585×559 template). `null` takes them off |
+| `blocky.hairColor(guy, '#e8c66a')` | Colour of the hair things the guy wears |
 
 ## 6. Export
 
@@ -333,3 +339,21 @@ Shows by itself on the first visit (then `localStorage['blocky-tour-done'] = '1'
 ## Online saving (Supabase)
 
 `js/cloud.js` talks to Supabase with fetch: `/auth/v1/*` for accounts, the `projects` table for the list (name, thumbnail, size, dates) and the private `projects` storage bucket for the project file at `<user id>/<project id>.json`. Row level security keeps each person to their own projects. Hosting and setup: DEPLOY.md.
+
+## Roblox clothes (`js/roblox.js`)
+
+- A Roblox-style guy (`blocky`) can wear a **Shirt** and **Pants** picture made on the standard 585×559 clothing template, saved in `data.shirt` and `data.pants` (data URLs).
+- The shirt covers the torso and both arms; the pants cover the bottom of the torso and both legs. The body colours show where the pictures are see-through.
+- Right panel, Look & skin: `rbx_shirt`, `rbx_pants`, `rbx_off`, `rbx_template` (saves a blank template), `rbx_outfit` (8 ready-made outfits drawn by the app).
+- Hair: `data.hairColor`, set with `hairColor` or the round `#hairSwatches` buttons. Every hair item uses it.
+
+## Real Minecraft textures and mobs (`js/mcpack.js`, `js/mcblocks.js`)
+
+- `#realTex` switches the real look on. Pictures are fetched at run time from `raw.githubusercontent.com/Mojang/bedrock-samples` (Mojang's official sample pack) and nothing of Mojang's is stored in the app. The project saves `realTextures: true`.
+- `MC_BLOCKS` lists about 260 blocks (id, label, group, picture path). Without internet each block falls back to a drawn look.
+- `#addMobs` opens `#mobModal` with every mob skin; villagers can be picked by job, biome and zombie.
+- `world('huge')` builds `js/hugevillage.js`.
+
+## Skin editor tools
+
+- `#skinTools`: paint, fill, erase, pick, `side` (paint a whole side), `clean` (clean one side: see-through on the outer layer, one plain colour on the base layer), `aim` (pick the side a picture goes on). `#skinLock` keeps a stroke inside the side where it started.

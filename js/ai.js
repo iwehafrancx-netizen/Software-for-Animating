@@ -11,10 +11,11 @@ Distances are in blocks (1 block = 1 unit). The ground is at height 0. A charact
 ADD THINGS
 {"do":"add","what":"minecraft","name":"Steve","at":[0,0],"turn":0}
 {"do":"add","what":"roblox","name":"Noob","at":[2,0]}
-{"do":"add","what":"dog","name":"Biscuit","at":[1,1]}           what: minecraft roblox block dog golem villager cat horse bird chicken fish snake spider bee
+{"do":"add","what":"roblox","name":"Sam","at":[4,0],"outfit":"hoodie","wear":["spiky"],"hairColor":"#e8c66a"}   outfit: hoodie suit sport builder police ninja princess astronaut
+{"do":"add","what":"dog","name":"Biscuit","at":[1,1]}           what: minecraft roblox block dog golem villager cat horse bird chicken fish snake spider bee witch cow pig sheep mcChicken creeper zombie skeleton enderman mcSpider mcCat snowGolem
 {"do":"add","what":"build","name":"Arrow","blocks":[[0,0,0,"planks",0.06,0.06,0.6]],"at":[0,0]}   many blocks as one thing ([x,y,z,texture,sx,sy,sz])
 {"do":"add","what":"block","block":"stone","at":[3,-2]}      block: grass dirt stone planks log sand brick leaves
-{"do":"wear","who":"Noob","items":["baconHair","shades"]}   items (the full list it wears): baconHair hair guestCap hood hardHat crown shades cape goldChain toolBelt
+{"do":"wear","who":"Noob","items":["baconHair","shades"]}   items (the full list it wears): baconHair hair longHair ponytail spiky afro pigtails bun mohawk curly sideFringe guestCap hood hardHat crown beanie topHat cowboyHat witchHat partyHat pirateHat shades roundGlasses eyePatch headphones catEars bunnyEars horns halo cape goldChain toolBelt wings batWings backpack swordOnBack scarf bowTie
 {"do":"hold","who":"Steve","frame":30,"item":"diamond_sword","hand":"R","grip":"forward"}   "item":"none" = empty hand
    items: diamond_sword iron_sword wooden_sword diamond_pickaxe bow arrow stick bread cookie carrot potato emerald apple diamond iron_ingot banHammer laserSword plug wrapper
    hand: R L mouth (animals hold things in the mouth) · grip: forward up down
@@ -68,7 +69,7 @@ SCENE
 {"do":"length","seconds":10}
 {"do":"sky","time":"sunset"}                 time of day: sunrise morning day afternoon sunset night (or hours, 0–24)
 {"do":"sky","time":"night","frame":150}     with a frame: the sky changes during the video (add one at frame 0 too)
-{"do":"world","name":"village"}             builds a whole ready-made place: village (blocky houses, trees, farm), big (a big village with houses you can walk into, doors, chests, blacksmith, library, farm, well, bell) or town (bright plastic town with an obby)
+{"do":"world","name":"village"}             builds a whole ready-made place: village (blocky houses, trees, farm), big (a big village with houses you can walk into, doors, chests, blacksmith, library, farm, well, bell) town (bright plastic town with an obby) or huge (a very big Minecraft village: 40 houses, temple, market, farms, pens, river, villagers and animals)
 
 LIGHTS AND LOOKS
 {"do":"light","kind":"lamp","at":[2,3,0],"brightness":4,"color":"#ffcc88"}   kind: lamp or spot (spot shines down). Invisible in the video, only the light shows

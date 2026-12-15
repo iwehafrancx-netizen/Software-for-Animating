@@ -11,6 +11,19 @@ const PX = 1 / 16;
 // and the front is -z. They are turned into our world here (y up, front = +z).
 //   part: [name, parent, [pivot x, y, z], [boxes], rotation x (radians, optional)]
 //   box:  [x, y, z, w, h, d, u, v, grow]   (x y z = corner relative to the pivot)
+// four legs in the usual places: [box], x apart, top y, back z, front z (an extra box, like wool, is optional)
+const quadLegs = (box, x, y, zb, zf, extra) => [['legBR', -x, zb], ['legBL', x, zb], ['legFR', -x, zf], ['legFL', x, zf]]
+  .map(([n, px, pz]) => [n, 'body', [px, y, pz], extra ? [box, extra] : [box]]);
+// a person-shaped mob (zombie, skeleton…) on a 64×32 skin: arm width, leg width, arms held out (radians)
+const biped = (aw, lw, armOut) => [
+  ['body', 'root', [0, 0, 0], [[-4, 0, -2, 8, 12, 4, 16, 16]]],
+  ['head', 'body', [0, 0, 0], [[-4, -8, -4, 8, 8, 8, 0, 0], [-4, -8, -4, 8, 8, 8, 32, 0, 0.5]]],
+  ['armR', 'body', [-5, 2, 0], [[aw === 4 ? -3 : -1, -2, -aw / 2, aw, 12, aw, 40, 16]], armOut],
+  ['armL', 'body', [5, 2, 0], [[-1, -2, -aw / 2, aw, 12, aw, 40, 16]], armOut],
+  ['legR', 'root', [-1.9, 12, 0], [[-lw / 2, 0, -lw / 2, lw, 12, lw, 0, 16]]],
+  ['legL', 'root', [1.9, 12, 0], [[-lw / 2, 0, -lw / 2, lw, 12, lw, 0, 16]]],
+];
+
 export const MOBS = {
   dog: {
     label: 'Dog', body: 'quad', tex: [64, 32], colors: { base: '#d8d2c8', dark: '#b3aca1', nose: '#3a3330' },
@@ -45,6 +58,110 @@ export const MOBS = {
       ['arms', 'body', [0, 3, -1], [[-8, -2, -2, 4, 8, 4, 44, 22], [4, -2, -2, 4, 8, 4, 44, 22], [-4, 2, -2, 8, 4, 4, 40, 38]], -0.75],
       ['legR', 'root', [-2, 12, 0], [[-2, 0, -2, 4, 12, 4, 0, 22]]],
       ['legL', 'root', [2, 12, 0], [[-2, 0, -2, 4, 12, 4, 0, 22]]],
+    ],
+  },
+  // the witch is a villager with a tall hat (a 64×128 skin)
+  witch: {
+    label: 'Witch', body: 'humanoid', tex: [64, 128], colors: { base: '#4b2b5c', dark: '#2a1934', nose: '#a87a62' },
+    parts: [
+      ['body', 'root', [0, 0, 0], [[-4, 0, -3, 8, 12, 6, 16, 20], [-4, 0, -3, 8, 20, 6, 0, 38, 0.5]]],
+      ['head', 'body', [0, 0, 0], [[-4, -10, -4, 8, 10, 8, 0, 0], [-5, -10.03, -5, 10, 2, 10, 0, 64], [-3.5, -14, -3.5, 7, 4, 7, 0, 76], [-2, -18, -2, 4, 4, 4, 0, 87], [-0.5, -20, -0.5, 1, 2, 1, 0, 95, 0.25]]],
+      ['nose', 'head', [0, -2, 0], [[-1, -1, -6, 2, 4, 2, 24, 0]]],
+      ['arms', 'body', [0, 3, -1], [[-8, -2, -2, 4, 8, 4, 44, 22], [4, -2, -2, 4, 8, 4, 44, 22], [-4, 2, -2, 8, 4, 4, 40, 38]], -0.75],
+      ['legR', 'root', [-2, 12, 0], [[-2, 0, -2, 4, 12, 4, 0, 22]]],
+      ['legL', 'root', [2, 12, 0], [[-2, 0, -2, 4, 12, 4, 0, 22]]],
+    ],
+  },
+  // ---- more mobs in the blocky game's own box layout, so the official skins fit exactly ----
+  cow: {
+    label: 'Cow', body: 'quad', tex: [64, 32], colors: { base: '#4a3a2c', dark: '#d8d2c8' },
+    parts: [
+      ['body', 'root', [0, 5, 2], [[-6, -10, -7, 12, 18, 10, 18, 4], [-2, 2, -8, 4, 6, 1, 52, 0]], Math.PI / 2],
+      ['head', 'body', [0, 4, -8], [[-4, -4, -6, 8, 8, 6, 0, 0], [-5, -5, -4, 1, 3, 1, 22, 0], [4, -5, -4, 1, 3, 1, 22, 0]]],
+      ...quadLegs([-2, 0, -2, 4, 12, 4, 0, 16], 4, 12, 7, -6),
+    ],
+  },
+  pig: {
+    label: 'Pig', body: 'quad', tex: [64, 32], colors: { base: '#eea3a0', dark: '#d9817f' },
+    parts: [
+      ['body', 'root', [0, 11, 2], [[-5, -10, -7, 10, 16, 8, 28, 8]], Math.PI / 2],
+      ['head', 'body', [0, 12, -6], [[-4, -4, -8, 8, 8, 8, 0, 0], [-2, 0, -9, 4, 3, 1, 16, 16]]],
+      ...quadLegs([-2, 0, -2, 4, 6, 4, 0, 16], 3, 18, 7, -5),
+    ],
+  },
+  sheep: {
+    label: 'Sheep', body: 'quad', tex: [64, 64], colors: { base: '#e9e6df', dark: '#cfcac0' },
+    parts: [
+      ['body', 'root', [0, 5, 2], [[-4, -10, -7, 8, 16, 6, 28, 8], [-4, -10, -7, 8, 16, 6, 28, 40, 1.75]], Math.PI / 2],
+      ['head', 'body', [0, 6, -8], [[-3, -4, -6, 6, 6, 8, 0, 0], [-3, -4, -4, 6, 6, 6, 0, 32, 0.6]]],
+      ...quadLegs([-2, 0, -2, 4, 12, 4, 0, 16], 3, 12, 7, -5, [-2, 0, -2, 4, 6, 4, 0, 48, 0.5]),
+    ],
+  },
+  mcChicken: {
+    label: 'Chicken', body: 'bird', tex: [64, 32], colors: { base: '#f4f1ea', dark: '#dcd6c8' },
+    parts: [
+      ['body', 'root', [0, 16, 0], [[-3, -4, -3, 6, 8, 6, 0, 9]], Math.PI / 2],
+      ['head', 'body', [0, 15, -4], [[-2, -6, -2, 4, 6, 3, 0, 0], [-2, -4, -4, 4, 2, 2, 14, 0], [-1, -2, -3, 2, 2, 2, 14, 4]]],
+      ['legR', 'body', [-2, 19, 1], [[-1, 0, -3, 3, 5, 3, 26, 0]]],
+      ['legL', 'body', [1, 19, 1], [[-1, 0, -3, 3, 5, 3, 26, 0]]],
+      ['wingR', 'body', [-4, 13, 0], [[0, 0, -3, 1, 4, 6, 24, 13]]],
+      ['wingL', 'body', [4, 13, 0], [[-1, 0, -3, 1, 4, 6, 24, 13]]],
+    ],
+  },
+  creeper: {
+    label: 'Creeper', body: 'quad', tex: [64, 32], colors: { base: '#5dbb4a', dark: '#2f6a25' },
+    parts: [
+      ['body', 'root', [0, 6, 0], [[-4, 0, -2, 8, 12, 4, 16, 16]]],
+      ['head', 'body', [0, 6, 0], [[-4, -8, -4, 8, 8, 8, 0, 0]]],
+      ...quadLegs([-2, 0, -2, 4, 6, 4, 0, 16], 2, 18, 4, -4),
+    ],
+  },
+  zombie: { label: 'Zombie', body: 'humanoid', tex: [64, 32], colors: { base: '#5b8a45', dark: '#3c4f8f' }, parts: biped(4, 4, -Math.PI / 2) },
+  skeleton: { label: 'Skeleton', body: 'humanoid', tex: [64, 32], colors: { base: '#c8c8c8', dark: '#8a8a8a' }, parts: biped(2, 2, 0) },
+  enderman: {
+    label: 'Enderman', body: 'humanoid', tex: [64, 32], colors: { base: '#161616', dark: '#0b0b0b' },
+    parts: [
+      ['body', 'root', [0, -14, 0], [[-4, 0, -2, 8, 12, 4, 32, 16]]],
+      ['head', 'body', [0, -14, 0], [[-4, -8, -4, 8, 8, 8, 0, 0], [-4, -8, -4, 8, 8, 8, 0, 16, -0.5]]],
+      ['armR', 'body', [-5, -12, 0], [[-1, -2, -1, 2, 30, 2, 56, 0]]],
+      ['armL', 'body', [5, -12, 0], [[-1, -2, -1, 2, 30, 2, 56, 0]]],
+      ['legR', 'root', [-2, -6, 0], [[-1, 0, -1, 2, 30, 2, 56, 0]]],
+      ['legL', 'root', [2, -6, 0], [[-1, 0, -1, 2, 30, 2, 56, 0]]],
+    ],
+  },
+  mcSpider: {
+    label: 'Spider', body: 'spider', tex: [64, 32], colors: { base: '#3a322c', dark: '#2a2420' },
+    parts: [
+      ['body', 'root', [0, 15, 0], [[-3, -3, -3, 6, 6, 6, 0, 0]]],
+      ['head', 'body', [0, 15, -3], [[-4, -4, -8, 8, 8, 8, 32, 4]]],
+      ['abdomen', 'body', [0, 15, 9], [[-5, -4, -6, 10, 8, 12, 0, 12]]],
+      ...[[-1, 0.785398, 0.785398], [0, 0.581195, 0.392699], [1, 0.581195, -0.392699], [2, 0.785398, -0.785398]].flatMap(([z, zr, yr], i) => [
+        ['leg' + (i + 1) + 'R', 'body', [-4, 15, z], [[-15, -1, -1, 16, 2, 2, 18, 0]], [0, -yr, -zr]],
+        ['leg' + (i + 1) + 'L', 'body', [4, 15, z], [[-1, -1, -1, 16, 2, 2, 18, 0]], [0, yr, zr]],
+      ]),
+    ],
+  },
+  mcCat: {
+    label: 'Cat', body: 'quad', tex: [64, 32], colors: { base: '#e0954a', dark: '#b86a2c' },
+    parts: [
+      ['body', 'root', [0, 12, -10], [[-2, 3, -8, 4, 16, 6, 20, 0]], Math.PI / 2],
+      ['head', 'body', [0, 15, -9], [[-2.5, -2, -3, 5, 4, 5, 0, 0], [-1.5, -0.001, -4, 3, 2, 2, 0, 24], [-2, -3, 0, 1, 1, 2, 0, 10], [1, -3, 0, 1, 1, 2, 6, 10]]],
+      ['tail', 'body', [0, 15, 8], [[-0.5, 0, 0, 1, 8, 1, 0, 15]], 0.9],
+      ['tail2', 'tail', [0, 20, 14.3], [[-0.5, 0, 0, 1, 8, 1, 4, 15]], 1.7],
+      ['legBL', 'body', [1.1, 18, 5], [[-1, 0, 1, 2, 6, 2, 8, 13]]],
+      ['legBR', 'body', [-1.1, 18, 5], [[-1, 0, 1, 2, 6, 2, 8, 13]]],
+      ['legFL', 'body', [1.2, 14.1, -5], [[-1, 0, 0, 2, 10, 2, 40, 0]]],
+      ['legFR', 'body', [-1.2, 14.1, -5], [[-1, 0, 0, 2, 10, 2, 40, 0]]],
+    ],
+  },
+  snowGolem: {
+    label: 'Snow golem', body: 'humanoid', tex: [64, 64], colors: { base: '#f4f8fb', dark: '#d8dfe6' },
+    parts: [
+      ['body', 'root', [0, 24, 0], [[-6, -12, -6, 12, 12, 12, 0, 36, -0.5]]],
+      ['chest', 'body', [0, 13, 0], [[-5, -10, -5, 10, 10, 10, 0, 16, -0.5]]],
+      ['head', 'chest', [0, 4, 0], [[-4, -8, -4, 8, 8, 8, 0, 0, -0.5]]],
+      ['armL', 'chest', [5, 6, 1], [[-1, 0, -1, 12, 2, 2, 32, 0, -0.5]], [0, 0, -1]],
+      ['armR', 'chest', [-5, 6, -1], [[-1, 0, -1, 12, 2, 2, 32, 0, -0.5]], [0, Math.PI, 1]],
     ],
   },
 };
@@ -199,12 +316,15 @@ function plainSkin(kind) {
 
 const skinCache = new Map();
 function skinTexture(obj) {
-  const key = obj.data.skin || 'plain:' + obj.data.mob;
+  const key = obj.data.skin ? obj.data.mob + '|' + obj.data.skin : 'plain:' + obj.data.mob;
   if (!skinCache.has(key)) {
     if (obj.data.skin) {
-      const img = new Image(); const c = document.createElement('canvas');
+      // the picture is drawn into a canvas of the model's skin size, made before the texture (a texture can't change size later)
+      const [TW, TH] = obj.data.tex || (MOBS[obj.data.mob] || MOBS.dog).tex;
+      const img = new Image(); const c = document.createElement('canvas'); c.width = TW; c.height = TH;
+      c.getContext('2d').drawImage(plainSkin(obj.data.mob), 0, 0, TW, TH); // plain colours until the picture has loaded
       const t = canvasTexture(c);
-      img.onload = () => { c.width = img.width; c.height = img.height; c.getContext('2d').drawImage(img, 0, 0); t.needsUpdate = true; };
+      img.onload = () => { const g = c.getContext('2d'); g.clearRect(0, 0, TW, TH); g.imageSmoothingEnabled = false; g.drawImage(img, 0, 0, TW, TH); t.needsUpdate = true; };
       img.src = obj.data.skin;
       skinCache.set(key, t);
     } else skinCache.set(key, canvasTexture(plainSkin(obj.data.mob)));
@@ -216,7 +336,7 @@ function skinTexture(obj) {
 export function buildMobRig(obj) {
   const M = MOBS[obj.data.mob] || MOBS.dog;
   if (M.shape) return buildShapeRig(M);
-  const [TW, TH] = M.tex;
+  const [TW, TH] = obj.data.tex || M.tex;
   const mat = new THREE.MeshStandardMaterial({ map: skinTexture(obj), roughness: 1, alphaTest: 0.5, side: THREE.DoubleSide });
   const root = new THREE.Group(); const J = { root };
   for (const [name, parent, [px, py, pz], boxes, rx] of M.parts) {
@@ -227,7 +347,9 @@ export function buildMobRig(obj) {
     const parentAbs = P.userData.abs || new THREE.Vector3();
     g.position.copy(abs).sub(parentAbs); g.userData.abs = abs;
     // the shape is turned (like the dog's body lying flat); that turn lives inside the part, so 0 = standing normally
-    const holder = new THREE.Group(); if (rx) holder.rotation.x = rx; g.add(holder);
+    const holder = new THREE.Group(); g.add(holder);
+    if (Array.isArray(rx)) holder.rotation.set(rx[0], -rx[1], -rx[2], 'ZYX'); // y down / front -z → our world: y and z turns flip
+    else if (rx) holder.rotation.x = rx;
     for (const [x, y, z, w, h, d, u, v, grow = 0] of boxes) {
       const geo = new THREE.BoxGeometry((w + grow * 2) * PX, (h + grow * 2) * PX, (d + grow * 2) * PX);
       boxUV(geo, u, v, w, h, d, TW, TH);

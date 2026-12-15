@@ -6,6 +6,11 @@ Main features:
 
 - Three styles: General, Minecraft, Roblox (project field `mode`)
 - Rigs placed step by step: person, four legs, bird, fish, snake, spider, insect; the model is bound to real bones and gets that type's moves
+- Bones you can see, edit and add (Bones tile); bind with Shift-select + Ctrl+G
+- Timeline length box (⏱, +10s) up to one hour; extra smooth curves
+- Real Minecraft textures and mob skins loaded at run time from Mojang's official bedrock-samples pack; about 260 blocks; 54 mob skins
+- Huge Minecraft village world (`blocky.run([{do:'world', name:'huge'}])`)
+- Roblox Shirt/Pants templates, 8 ready-made outfits, 30+ hair styles and accessories with a hair colour
 - Upload pop-up: object, rig (with a skeleton type) or let the app find the joints
 - Sculpt new models, or sculpt any model in the scene (keeps colours, textures and rig)
 - Guided tour on the first visit, and from Help, Settings and the start screen

@@ -60,6 +60,7 @@
       <button class="tile" id="addDog" data-for="minecraft" title="Add a dog (a pet that walks on four legs)"><span class="ico">🐕</span>Dog</button>
       <button class="tile" id="addGolem" data-for="minecraft" title="Add an iron golem (a big, strong village guard)"><span class="ico">🗿</span>Golem</button>
       <button class="tile" id="addVillager" data-for="minecraft" title="Add a villager (big nose, arms folded)"><span class="ico">👃</span>Villager</button>
+      <button class="tile" id="addMobs" data-for="minecraft" title="Every mob with its real skin: cow, pig, sheep, chicken, wolves, cats, zombie, skeleton, creeper, spider, enderman, witch, villagers of every job…"><span class="ico">🐾</span>All mobs</button>
       <button class="tile" id="addCat" title="Add a cat (four legs and a long tail)"><span class="ico">🐈</span>Cat</button>
       <button class="tile" id="addHorse" title="Add a horse (four legs with knees, a long neck)"><span class="ico">🐎</span>Horse</button>
       <button class="tile" id="addBird" title="Add a small bird that can hop, peck and fly"><span class="ico">🐦</span>Bird</button>
@@ -91,6 +92,7 @@
         <option value="studs">Studs (plastic)</option><option value="smooth">Smooth plastic</option><option value="neon">Neon</option>
       </select>
     </label>
+    <label class="field row" data-for="minecraft" title="Use the real block pictures and mob skins. They are fetched from Mojang's own public sample pack on GitHub when you turn this on (needs internet). Off = the app's own drawn look-alikes."><span>🧱 Real Minecraft textures <small id="realTexState" class="soft"></small></span> <input type="checkbox" id="realTex"></label>
     <p class="tip">📦 Upload takes <b>3D models</b> (.glb .fbx .obj)<span data-for="minecraft"> and <b>skins</b> (.png)</span>. It asks if it is an object or something to rig. You can also drop files on the 3D view.</p>
 
     <h2>🎵 Sound & music</h2>
@@ -154,6 +156,7 @@
       <button class="tile" id="worldVillage" data-for="minecraft" title="A blocky village: houses, trees, a well, a farm, lamps and paths"><span class="ico">🏡</span>Block village</button>
       <button class="tile" id="worldTown" data-for="roblox" title="A bright plastic town: an obby course, spawn pad, shop and colorful buildings"><span class="ico">🏙️</span>Obby town</button>
       <button class="tile" id="worldBig" data-for="minecraft" title="A big village like the blocky game's own: houses you can walk into, a blacksmith, library, farm, well and bell"><span class="ico">🏘️</span>Big village</button>
+      <button class="tile" id="worldHuge" data-for="minecraft" title="A huge village with everything: a plaza with a fountain and market, about 40 buildings (a house for every villager job, homes, a tavern), a temple, farms and a barn, animal pens and a stable, a pond with a dock, a river and bridge, a watchtower, villagers and animals"><span class="ico">🏰</span>Huge village</button>
     </div>
   </aside>
 
@@ -438,6 +441,7 @@
         <div id="lookPixel">
           <button class="wide" id="btnSkinEdit" title="Paint the skin or put pictures on it">🎨 Open skin editor</button>
           <button class="wide" id="btnSkinUpload" title="Use a Minecraft skin .png file">📁 Use a skin file (.png)</button>
+          <button class="wide" id="btnSkinOfficial" title="Steve, Alex, Zombie, Husk or Drowned, from Mojang's official sample pack (needs internet)">⛏️ Official skins</button>
         </div>
         <div id="lookBlocky">
           <label class="field row">Color of picked part <input type="color" id="partColor" title="Color of the picked body part"></label>
@@ -445,10 +449,21 @@
             <button id="shirtPicBtn" title="Put a picture on the shirt">👕 Picture on shirt</button>
             <button id="shirtPicOff" title="Remove the shirt picture">✖️ Remove</button>
           </div>
+          <div class="field">Roblox clothes (Shirt and Pants templates)</div>
+          <div class="row wrap">
+            <button id="rbx_shirt" title="Load a Roblox Shirt picture (the 585×559 clothing template). It covers the body and arms.">👕 Shirt</button>
+            <button id="rbx_pants" title="Load a Roblox Pants picture (the 585×559 clothing template). It covers the legs.">👖 Pants</button>
+            <button id="rbx_off" title="Take the shirt and pants off">✖️ Undress</button>
+            <button id="rbx_template" title="Save a blank clothing template to paint in any drawing app">📄 Blank template</button>
+          </div>
+          <select id="rbx_outfit" title="Put on a ready-made outfit"></select>
+          <input type="file" id="fileClothes" accept="image/*" hidden>
         </div>
         <div id="lookWear">
           <div class="field">Wear (click to put on or take off)</div>
           <div class="row wrap" id="wearButtons"></div>
+          <label class="field row">Hair colour <input type="color" id="hairColor" value="#5b3a24" title="Colour of the hair"></label>
+          <div class="row wrap" id="hairSwatches"></div>
         </div>
         <div id="lookHold">
           <label class="field">✋ Right hand holds (from this frame on) <select id="holdR"></select></label>
@@ -585,7 +600,11 @@
         <div id="skinTools" class="seg">
           <button data-tool="paint" title="Paint pixels">✏️ Paint</button><button data-tool="fill" title="Fill an area of one color">🪣 Fill</button>
           <button data-tool="erase" title="Make pixels see-through">🧽 Erase</button><button data-tool="pick" title="Take a color from the skin">💧 Pick</button>
+          <button data-tool="side" title="Click a side (like the face or the front of an arm) to paint the whole side the chosen color">🟥 Paint a side</button>
+          <button data-tool="clean" title="Click a side to clean it: faces, marks and drawings on it go away">🧼 Clean a side</button>
+          <button data-tool="aim" title="Click a side to put a picture on it with 🖼️ Choose picture">📌 Choose side</button>
         </div>
+        <label class="field row" title="When on, a paint stroke stays inside the side where it started, so you can't paint over the edge"><input type="checkbox" id="skinLock" checked> Only paint inside one side</label>
         <label class="field row">Color <input type="color" id="skinColor" value="#ff0000"></label>
         <div class="field">Put a picture on</div>
         <div id="skinAreas" class="seg wrap"></div>
@@ -678,6 +697,7 @@
         <button class="start-item" id="stNewStarter" title="Two rigged people, ready to pose and animate"><span class="ico">🧍</span><span><b>Animation with characters</b><small>Two characters ready to pose</small></span></button>
         <div class="start-group">Game styles</div>
         <button class="start-item" id="stNewMinecraft" title="Minecraft-style animation: blocky characters, mobs, blocks and a village"><span class="ico">▦</span><span><b>Minecraft animation</b><small>Blocky characters, mobs, a village</small></span></button>
+        <button class="start-item" id="stNewHuge" title="A huge Minecraft village with everything a big village has, its villagers and animals, and the real Minecraft textures (needs internet; without it, look-alikes)"><span class="ico">🏰</span><span><b>Huge Minecraft village</b><small>40 buildings, farms, villagers, real textures</small></span></button>
         <button class="start-item" id="stNewRoblox" title="Roblox-style animation: Roblox characters, plastic parts and an obby town"><span class="ico">◧</span><span><b>Roblox animation</b><small>Roblox characters, an obby town</small></span></button>
         <div class="start-group">Make</div>
         <button class="start-item" id="stSculpt" title="Shape your own model from clay"><span class="ico">✋</span><span><b>Sculpt</b><small>Make your own models</small></span></button>
@@ -759,6 +779,23 @@
     <div id="armChoices" class="arm-choices"></div>
     <p class="tip">After that: click the bones, hold <b>Shift</b> and click the object (or several), then press <b>Ctrl+G</b> or <b>🦴 Bind to bones</b>. The object then bends with the bones.</p>
     <button id="armCancel" class="wide">Cancel</button>
+  </div>
+</div>
+
+<div id="mobModal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="mobTitle">
+  <div class="modal-box mob-box">
+    <h2 id="mobTitle">🐾 All mobs</h2>
+    <p class="soft" id="mobFor">Pick a mob. Its real skin comes from Mojang's official sample pack (needs internet). Without internet it gets plain colours, and you can still animate it.</p>
+    <div id="mobChoices" class="mob-choices"></div>
+    <div class="row wrap mob-villager">
+      <b>Villager:</b>
+      <select id="mobJob" title="The villager's job (its clothes)"></select>
+      <select id="mobBiome" title="Where the villager comes from (its outfit colours)"></select>
+      <label><input type="checkbox" id="mobZombie"> zombie</label>
+      <button id="mobVillagerGo" class="green">Add this villager</button>
+    </div>
+    <p class="soft" id="mobState"></p>
+    <button id="mobCancel" class="wide">Close</button>
   </div>
 </div>
 

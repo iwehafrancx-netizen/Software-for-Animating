@@ -8,13 +8,17 @@ import { GLTFLoader } from '../lib/addons/loaders/GLTFLoader.js';
 import { FBXLoader } from '../lib/addons/loaders/FBXLoader.js';
 import { OBJLoader } from '../lib/addons/loaders/OBJLoader.js';
 import { tex, blockMaterials, TEXTURES, textureThumb, setTexturePack } from './textures.js';
+import { MC_BLOCKS } from './mcblocks.js';
+import { loadOfficialBlocks, officialSkin, playerSkin, villagerSkin, MOB_SKINS, PLAYER_SKINS, PROFESSIONS, BIOMES } from './mcpack.js';
 import { MOBS, buildMobRig } from './mobs.js';
-import { ACCESSORIES, dressUp } from './accessories.js';
+import { ACCESSORIES, dressUp, HAIR_COLORS } from './accessories.js';
+import { applyClothes, blankTemplate, OUTFITS, outfitPictures } from './roblox.js';
 import { makeItem, clearItemCache, ALL_ITEMS, BOX_ITEMS } from './items.js';
 import { applyLook, applyGlow, FACE_NAMES, faceThumb, shrinkPicture as shrinkTexPicture } from './look.js';
 import { createSky } from './world.js';
 import { village, town } from './worlds.js';
 import { bigVillage } from './bigvillage.js';
+import { hugeVillage } from './hugevillage.js';
 import { buildPixelGuy, buildBlockyGuy, setPixelSkin, setBlockyColor, setShirtPicture, applyFace, composeSkin, colorKey } from './characters.js';
 import { EXPRESSIONS, EYES, BROWS, MOUTHS, DEFAULT_FACE, normalizeFace, expressionFace, matchExpression } from './faces.js';
 import { PRESETS, presetsFor, findPreset, FAMILY_LABEL } from './presets.js';
@@ -234,6 +238,7 @@ async function buildCharacter(obj) {
   obj.kind = obj.type === 'pixel' ? 'minecraft' : 'roblox';
   dressUp(obj); // hair, hats, glasses… (obj.data.wear)
   setupJoints(obj, rig.J);
+  if (obj.type === 'blocky' && (obj.data.shirt || obj.data.pants)) await applyClothes(obj); // Roblox-style Shirt and Pants
   if (obj.type === 'pixel' && obj.data.skin) { await setPixelSkin(obj, obj.data.skin); repick(obj); }
   obj.data.faceKeys = (obj.data.faceKeys || []).map(([f, fc]) => [f, normalizeFace(fc)]);
 }
@@ -278,6 +283,7 @@ function buildBlock(obj) {
 
 // ---- texture pack: the project's own block pictures (name → picture), saved inside the project ----
 let texturePack = {};   // name → data URL
+let officialPack = null; // the real Minecraft pictures (name → canvas) when "Real Minecraft textures" is on; never saved, fetched again
 async function useTexturePack(p) {
   texturePack = { ...(p || {}) };
   const canv = {};
@@ -286,7 +292,7 @@ async function useTexturePack(p) {
     img.onload = () => { const c = document.createElement('canvas'); c.width = img.width; c.height = img.width; c.getContext('2d').drawImage(img, 0, 0); canv[name] = c; res(); }; // tall strips (animated water…) use their first square
     img.onerror = () => res(); img.src = url;
   })));
-  setTexturePack(canv);
+  setTexturePack({ ...(officialPack || {}), ...canv }); // the project's own pictures win over the official ones
   // the big grass ground uses the pack's grass too
   const g = tex('grassTop'); groundTex.image = g.image; groundTex.needsUpdate = true;
   clearItemCache();
@@ -302,6 +308,28 @@ async function applyTexturePack(p) {
   }
   tracksDirty = true; evaluate(state.frame); changed();
 }
+
+// ---- "Real Minecraft textures": fetched from Mojang's official sample pack, under the project's own pack ----
+let realTexOn = false;
+async function setRealTextures(on, quiet = false) {
+  realTexOn = !!on; $('realTex').checked = realTexOn;
+  if (!realTexOn) { officialPack = null; $('realTexState').textContent = ''; }
+  else {
+    $('realTexState').textContent = '(loading…)';
+    try { officialPack = await loadOfficialBlocks((d, n) => { $('realTexState').textContent = `(loading ${Math.round((100 * d) / n)}%)`; }); $('realTexState').textContent = '(on)'; }
+    catch (e) {
+      officialPack = null; realTexOn = false; $('realTex').checked = false; $('realTexState').textContent = '(no internet)';
+      if (!quiet) toast('🌐 Could not reach the official textures (no internet?). The app\'s own look-alikes stay on.');
+      return false;
+    }
+  }
+  plantMats.clear();
+  await applyTexturePack(texturePack);
+  refreshTexThumbs();
+  if (!quiet) toast(realTexOn ? '🧱 Real Minecraft textures on' : '🎨 Back to the app\'s own look');
+  return true;
+}
+$('realTex').onchange = (e) => setRealTextures(e.target.checked);
 
 // ---- builds: many blocks that are picked and moved as one thing (a house, a tree, a well…) ----
 // a texture name starting with "+" is a plant: two crossed see-through sheets (flowers, grass, torches)
@@ -2778,8 +2806,37 @@ $('filePic').onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   const url = await shrinkPicture(f, 512);
   if (picFor === 'face') { setFace({ pic: url }); toast('🖼️ Picture on face from frame ' + state.frame + '. "Normal face" takes it off.'); }
-  else { const o = selObj(); if (o) { setShirtPicture(o, url); changed(); } }
+  else if (picFor === 'shirt') { const o = selObj(); if (o) { setShirtPicture(o, url); changed(); } }
 };
+// Roblox-style clothes: a Shirt picture and a Pants picture made on the 585×559 clothing template
+async function setClothes(o, shirt, pants) {
+  if (!o || o.type !== 'blocky') { toast('Pick a Roblox-style guy first.'); return; }
+  pushUndo(); o.data = { ...o.data, shirt, pants };
+  await applyClothes(o); changed();
+}
+for (const which of ['shirt', 'pants']) {
+  $('rbx_' + which).onclick = () => { const o = selObj(); if (!o || o.type !== 'blocky') { toast('Pick a Roblox-style guy first.'); return; } $('fileClothes').dataset.which = which; $('fileClothes').click(); };
+}
+$('fileClothes').onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  const o = selObj(); if (!o) return;
+  const url = await fileToDataURL(f), which = $('fileClothes').dataset.which;
+  await setClothes(o, which === 'shirt' ? url : o.data.shirt || null, which === 'pants' ? url : o.data.pants || null);
+  toast(which === 'shirt' ? '👕 Shirt on! It covers the body and arms.' : '👖 Pants on! They cover the legs and the bottom of the body.');
+};
+$('rbx_off').onclick = () => setClothes(selObj(), null, null);
+$('rbx_template').onclick = () => { const a = document.createElement('a'); a.href = blankTemplate(); a.download = 'clothing-template.png'; a.click(); toast('📄 Blank template saved. Paint on it, then load it with "Shirt" or "Pants".'); };
+$('rbx_outfit').innerHTML = '<option value="">👔 Ready-made outfit…</option>' + Object.entries(OUTFITS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('');
+$('rbx_outfit').onchange = async (e) => {
+  const id = e.target.value; e.target.value = ''; if (!id) return;
+  const pic = outfitPictures(id); await setClothes(selObj(), pic.shirt, pic.pants);
+};
+$('hairColor').oninput = (e) => {
+  const o = selObj(); if (!o || !hasFace(o)) return;
+  o.data = { ...o.data, hairColor: e.target.value }; dressUp(o); repick(o); changed();
+};
+$('hairSwatches').innerHTML = HAIR_COLORS.map((c) => `<button class="swatch" data-c="${c}" style="background:${c}" title="Hair colour"></button>`).join('');
+$('hairSwatches').onclick = (e) => { const c = e.target.dataset && e.target.dataset.c; if (!c) return; $('hairColor').value = c; $('hairColor').oninput({ target: { value: c } }); };
 
 // camera moves
 for (const M of CAM_MOVES) {
@@ -2804,7 +2861,9 @@ $('pickCamera').onclick = () => { selectNode('camera'); const d = $('secCamera')
 // look & skin
 $('partColor').oninput = (e) => {
   const o = selObj(); if (!o || o.type !== 'blocky') return;
-  const p = partName(); setBlockyColor(o, colorKey(p === 'root' ? 'body' : p), e.target.value); changed();
+  const p = partName(); setBlockyColor(o, colorKey(p === 'root' ? 'body' : p), e.target.value);
+  if (o.clothes) applyClothes(o); // the clothes sit over the colours, so draw them again
+  changed();
 };
 $('btnSkinEdit').onclick = () => {
   const o = selObj(); if (!o || o.type !== 'pixel') return;
@@ -2948,7 +3007,72 @@ $('addPerson').onclick = () => addPerson();
 $('addShape').onclick = () => addAndPlace('shape', { shape: $('shapeType').value, color: $('shapeColor').value });
 $('addSculpt').onclick = () => openSculpt();
 $('addBlocky').onclick = () => addAndPlace('blocky', {});
-for (const m of ['dog', 'golem', 'villager', 'cat', 'horse', 'bird', 'chicken', 'fish', 'snake', 'spider', 'bee']) $('add' + m[0].toUpperCase() + m.slice(1)).onclick = () => addAndPlace('mob', { mob: m });
+const REAL_SKIN = { dog: 'Wolf', golem: 'Iron golem', villager: 'Villager' };
+for (const m of ['dog', 'golem', 'villager', 'cat', 'horse', 'bird', 'chicken', 'fish', 'snake', 'spider', 'bee']) $('add' + m[0].toUpperCase() + m.slice(1)).onclick = async () => {
+  const real = realTexOn && REAL_SKIN[m] && MOB_SKINS.find((x) => x.label === REAL_SKIN[m]);
+  if (real) return addMobSkin(real);
+  return addAndPlace('mob', { mob: m });
+};
+
+// ---- 🐾 All mobs: every mob with its real skin (fetched from the official sample pack) ----
+async function addMobSkin(entry) {
+  let skin = null;
+  try { skin = (await officialSkin(entry)).url; } catch (e) { toast('🌐 No internet: ' + entry.label + ' gets plain colours. You can still animate it.'); }
+  return addAndPlace('mob', { mob: entry.mob, name: entry.label, skin: skin || undefined });
+}
+// the Minecraft guy's official skins (Steve, Alex, Zombie…): on the picked guy, or a new one
+async function usePlayerSkin(entry, onto) {
+  let url;
+  try { url = await playerSkin(entry); } catch (e) { toast('🌐 Could not fetch the skin (no internet?)'); return; }
+  const o = onto || await addAndPlace('pixel', { name: entry.label });
+  o.data.skin = url; o.data.skinOriginal = url; o.name = onto ? o.name : entry.label;
+  await setPixelSkin(o, url); repick(o); changed(); toast('🎨 ' + entry.label + ' skin on!');
+}
+function openMobs(forGuy = null) {
+  const box = $('mobChoices'); box.innerHTML = '';
+  const section = (title, items, act) => {
+    const h = document.createElement('h3'); h.textContent = title; box.appendChild(h);
+    const grid = document.createElement('div'); grid.className = 'grid'; box.appendChild(grid);
+    for (const it of items) {
+      const b = document.createElement('button'); b.textContent = it.label;
+      b.onclick = async () => { $('mobState').textContent = '⏳ Getting the ' + it.label + ' skin…'; await act(it); $('mobState').textContent = '✅ Added ' + it.label + '. Pick another, or Close.'; };
+      grid.appendChild(b);
+    }
+  };
+  const guy = forGuy && forGuy.type === 'pixel' ? forGuy : null;
+  section(guy ? 'Skins for ' + guy.name : '🧑 Minecraft guy skins', PLAYER_SKINS, (e) => usePlayerSkin(e, guy));
+  if (!guy) for (const g of ['Animals', 'Monsters', 'Village']) section({ Animals: '🐄 Animals', Monsters: '🧟 Monsters', Village: '🏘️ Village' }[g], MOB_SKINS.filter((m) => m.group === g), addMobSkin);
+  document.querySelector('.mob-villager').hidden = !!guy;
+  $('mobTitle').textContent = guy ? '⛏️ Official skins' : '🐾 All mobs';
+  $('mobState').textContent = '';
+  $('mobModal').hidden = false;
+}
+{
+  const cap = (s) => s[0].toUpperCase() + s.slice(1);
+  for (const j of PROFESSIONS) $('mobJob').appendChild(new Option(cap(j), j));
+  for (const b of BIOMES) $('mobBiome').appendChild(new Option(cap(b), b));
+}
+$('mobVillagerGo').onclick = async () => {
+  const e = villagerSkin($('mobJob').value, $('mobBiome').value, $('mobZombie').checked);
+  $('mobState').textContent = '⏳ Getting the skin…'; await addMobSkin(e); $('mobState').textContent = '✅ Added ' + e.label + '.';
+};
+$('addMobs').onclick = () => openMobs();
+$('btnSkinOfficial').onclick = () => openMobs(selObj());
+$('mobCancel').onclick = () => { $('mobModal').hidden = true; };
+{
+  // every Minecraft block in the Block type list, in groups (face-only pictures like "grass side" are left out)
+  const sel = $('blockType'), have = new Set([...sel.options].map((o) => o.value));
+  const AS_BLOCK = { hay: 'hayBale', craftingSide: 'craftingTable', furnaceFront: 'furnace', barrel: 'barrelBlock', tntSide: 'tnt', logSide: 'log', grassTop: 'grass' };
+  const SKIP = new Set(['grassSide', 'logTop', 'hayTop', 'craftingTop', 'furnaceSide', 'barrelTop', 'doorTop', 'tntTop', 'stoneSlabSide']);
+  const groups = {};
+  for (const b of MC_BLOCKS) {
+    const v = AS_BLOCK[b.id] || b.id;
+    if (SKIP.has(b.id) || have.has(v)) continue;
+    have.add(v);
+    (groups[b.group] = groups[b.group] || []).push(new Option(b.label, v));
+  }
+  for (const [g, opts] of Object.entries(groups)) { const og = document.createElement('optgroup'); og.label = g; og.dataset.for = 'minecraft'; opts.forEach((o) => og.appendChild(o)); sel.appendChild(og); }
+}
 $('addBlock').onclick = () => addAndPlace('block', { blockType: $('blockType').value, name: $('blockType').selectedOptions[0].text + ' block' });
 $('addUpload').onclick = () => $('fileUpload').click();
 $('fileUpload').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) handleFile(f); };
@@ -3233,9 +3357,13 @@ function setTexture(spec) {
   const grid = $('texGrid');
   for (const t of TEXTURES) {
     const b = document.createElement('button'); b.title = t.label; b.setAttribute('aria-label', t.label);
-    b.style.backgroundImage = `url(${textureThumb(t.id)})`; b.onclick = () => setTexture({ t: t.id });
+    b.dataset.tex = t.id; b.style.backgroundImage = `url(${textureThumb(t.id)})`; b.onclick = () => setTexture({ t: t.id });
     grid.appendChild(b);
   }
+}
+function refreshTexThumbs() {
+  for (const b of $('texGrid').querySelectorAll('button[data-tex]')) b.style.backgroundImage = `url(${textureThumb(b.dataset.tex)})`;
+  updateTexUI();
 }
 $('texColor').onchange = (e) => setTexture({ c: e.target.value });
 $('texReset').onclick = () => setTexture(null);
@@ -3303,6 +3431,24 @@ async function buildWorld(make, label, noQuestion = false) {
     o.root.position.set((i - (all.length - 1) / 2) * 1.6, 0, 0);
     for (const k of keys.values()) if (k[o.joints.root]) k[o.joints.root] = pack(o.root);
   });
+  // the village people and animals that come with the world (real skins when the internet allows)
+  if (w.mobs && w.mobs.length) {
+    toast('🏗️ Adding the villagers and animals…');
+    const skins = await Promise.all(w.mobs.map(async ([who]) => {
+      const e = who.startsWith('job:') ? villagerSkin(who.slice(4), 'plains') : MOB_SKINS.find((m) => m.label === who);
+      if (!e) return { mob: who, name: MOBS[who] ? MOBS[who].label : who };
+      const skin = await Promise.race([officialSkin(e).then((s) => s.url), new Promise((res) => setTimeout(() => res(null), 12000))]).catch(() => null);
+      return { mob: e.mob, name: e.label, skin: skin || undefined };
+    }));
+    for (let i = 0; i < w.mobs.length; i++) {
+      const [, at, turn] = w.mobs[i], d = skins[i];
+      if (!MOBS[d.mob]) continue;
+      const o = await addObject('mob', d, null, false);
+      o.root.position.fromArray(at); o.root.rotation.y = ((turn || 0) * Math.PI) / 180;
+      for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
+      for (const k of keys.values()) k[o.joints.root] = pack(o.root);
+    }
+  }
   setSkyTime(w.time, { save: true });
   editCam.position.fromArray(w.camera.edit); orbit.target.fromArray(w.camera.target); orbit.update();
   shotCam.position.fromArray(w.camera.shot); shotCam.lookAt(new THREE.Vector3(...w.camera.look));
@@ -3313,6 +3459,7 @@ async function buildWorld(make, label, noQuestion = false) {
 $('worldVillage').onclick = () => buildWorld(village, 'Block village');
 $('worldTown').onclick = () => buildWorld(town, 'Obby town');
 $('worldBig').onclick = () => buildWorld(bigVillage, 'Big village');
+$('worldHuge').onclick = () => buildWorld(hugeVillage, 'Huge village');
 $('addLamp').onclick = () => addLight('lamp');
 $('addSpot').onclick = () => addLight('spot');
 $('viewFree').onclick = () => setView('free');
@@ -3349,6 +3496,7 @@ function serialize() {
     keys: [...keys],
     sounds: sound.toJSON(), texts,
     texturePack: Object.keys(texturePack).length ? texturePack : undefined,
+    realTextures: realTexOn || undefined,
     editCam: { p: editCam.position.toArray(), t: (orbit.object === editCam ? orbit.target : freeTarget).toArray() },
   };
 }
@@ -3359,7 +3507,9 @@ async function load(p) {
   setAppMode(p.mode || guessMode(p));
   Object.assign(state, { fps: p.fps || 30, seconds: p.seconds || 5, ease: p.ease || 'smooth', autoKey: p.autoKey !== false });
   nextId = p.nextId || 1;
-  plantMats.clear(); await useTexturePack(p.texturePack);
+  plantMats.clear();
+  if (!!p.realTextures !== realTexOn) { realTexOn = !!p.realTextures; $('realTex').checked = realTexOn; officialPack = null; if (realTexOn) { try { officialPack = await loadOfficialBlocks(); $('realTexState').textContent = '(on)'; } catch (e) { $('realTexState').textContent = '(no internet)'; } } else $('realTexState').textContent = ''; }
+  await useTexturePack(p.texturePack);
   for (const o of p.objects || []) { try { await addObject(o.type, o.data, o.id, false); } catch (e) { console.error('Could not load', o.type, e); } }
   for (const [id, t] of Object.entries(p.pose || {})) { const n = nodes.get(id); if (n) unpack(n, t); }
   for (const [f, k] of p.keys || []) keys.set(f, k);
@@ -3519,14 +3669,15 @@ function describeScene() {
 const aiApi = {
   find: findObj,
   async add(a) {
-    const type = { minecraft: 'pixel', roblox: 'blocky', block: 'block', dog: 'mob', golem: 'mob', villager: 'mob', cat: 'mob', horse: 'mob', bird: 'mob', chicken: 'mob', fish: 'mob', snake: 'mob', spider: 'mob', bee: 'mob', build: 'build' }[a.what];
-    if (!type) throw new Error('"what" must be minecraft, roblox, block, build, dog, golem or villager');
+    const type = { minecraft: 'pixel', roblox: 'blocky', block: 'block', build: 'build' }[a.what] || (MOBS[a.what] ? 'mob' : null);
+    if (!type) throw new Error('"what" must be minecraft, roblox, block, build or a mob: ' + Object.keys(MOBS).join(' '));
     if (type === 'build') { // many blocks as one thing: "blocks" like the ready-made worlds use
       const at = a.at || [0, 0], o = await addAndPlace('build', { name: a.name || 'Build', blocks: a.blocks || [], lights: a.lights }, new THREE.Vector3(at[0], a.y || 0, at[1]));
       o.root.rotation.y = deg(a.turn || 0); saveKey(0, [o.joints.root]); return;
     }
     const at = a.at || [0, 0];
-    const data = type === 'block' ? { blockType: a.block || 'stone', name: a.name || (a.block || 'stone') + ' block' } : type === 'mob' ? { mob: a.what, name: a.name, skin: a.skin } : { name: a.name, skin: a.skin, colors: a.colors, wear: a.wear };
+    const data = type === 'block' ? { blockType: a.block || 'stone', name: a.name || (a.block || 'stone') + ' block' } : type === 'mob' ? { mob: a.what, name: a.name, skin: a.skin } : { name: a.name, skin: a.skin, colors: a.colors, wear: a.wear, hairColor: a.hairColor };
+    if (type === 'blocky' && a.outfit) { const pic = outfitPictures(a.outfit); if (!pic) throw new Error('outfit must be one of: ' + Object.keys(OUTFITS).join(' ')); Object.assign(data, pic); }
     const o = await addAndPlace(type, data, new THREE.Vector3(at[0], a.y || 0, at[1]));
     o.root.rotation.y = deg(a.turn || 0);
     saveKey(0, [o.joints.root]);
@@ -3534,7 +3685,7 @@ const aiApi = {
   hold(o, frame, hand, item, grip) { if (!isCharacter(o)) throw new Error(o.name + ' has no hands'); ensureLength(frame); setHold(o, frame, hand || 'R', item === 'none' ? null : item, grip); },
   wear(o, items) { if (!hasFace(o)) throw new Error(o.name + ' cannot wear things'); setWear(o, items || []); },
   remove(o) { removeObject(o); },
-  async clear() { await load({ objects: [], texturePack, mode: state.mode }); }, // the project's texture pack stays
+  async clear() { await load({ objects: [], texturePack, mode: state.mode, realTextures: realTexOn || undefined }); }, // the project's texture pack stays
   place(o, frame, at, turn) {
     evaluate(frame);
     if (at) o.root.position.set(at[0], at.length > 2 ? at[1] : o.root.position.y, at.length > 2 ? at[2] : at[1]);
@@ -3583,7 +3734,7 @@ const aiApi = {
   },
   world(name) {
     const n = String(name).toLowerCase();
-    const [make, label] = n.startsWith('t') ? [town, 'Obby town'] : n.startsWith('b') ? [bigVillage, 'Big village'] : [village, 'Block village'];
+    const [make, label] = n.startsWith('t') ? [town, 'Obby town'] : n.startsWith('h') ? [hugeVillage, 'Huge village'] : n.startsWith('b') ? [bigVillage, 'Big village'] : [village, 'Block village'];
     return buildWorld(make, label, true);
   },
   light(kind, at, brightness, color) { return addLight(kind === 'spot' ? 'spot' : 'lamp').then((o) => { if (at) o.root.position.set(at[0], at[1] ?? 2.5, at[2] ?? 0); if (brightness != null) o.root.scale.setScalar(Math.max(0.005, brightness / 3)); if (color) { o.data.color = color; updateLightLook(o); } for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId))); for (const k of keys.values()) k[o.joints.root] = pack(o.root); tracksDirty = true; return o; }); },
@@ -3729,6 +3880,12 @@ $('stNewMinecraft').onclick = () => freshProject(async () => {
   for (const o of objects) for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
   await buildWorld(village, 'Block village', true);
 }, 'minecraft').catch(() => null).then((r) => r !== null && toast('▦ Minecraft animation: everything Minecraft is in ➕ Add on the left'));
+$('stNewHuge').onclick = () => freshProject(async () => {
+  const a = await addObject('pixel', { name: 'Steve' }, null, false); a.root.position.set(-0.8, 0, 0);
+  for (const o of objects) for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
+  await setRealTextures(true, true);
+  await buildWorld(hugeVillage, 'Huge village', true);
+}, 'minecraft').catch(() => null).then((r) => r !== null && toast('🏰 The huge village is ready. Click any house, villager or animal to move or animate it.'));
 $('stNewRoblox').onclick = () => freshProject(async () => {
   const a = await addObject('blocky', { name: 'Noob' }, null, false); a.root.position.set(-0.8, 0, 0);
   const b = await addObject('blocky', { name: 'Guest' }, null, false); b.root.position.set(0.8, 0, 0);
@@ -3954,6 +4111,15 @@ window.blocky = {
   frameDrawer: makeFrameDrawer, editorStuff, checkClips,
   // a texture pack: { textureName: 'data:image/png;…' } (also 'name.top' / 'name.side' / 'name.front' / 'name.bottom')
   setTexturePack: (p) => { plantMats.clear(); return applyTexturePack(p); }, getTexturePack: () => texturePack,
+  // real Minecraft textures and skins, fetched from Mojang's official sample pack (true when it worked)
+  useRealTextures: (on = true) => setRealTextures(on, true),
+  mobSkins: () => MOB_SKINS.map((m) => m.label), addMobWithSkin: (label) => { const e = MOB_SKINS.find((m) => m.label.toLowerCase() === String(label).toLowerCase()); if (!e) throw new Error('unknown mob skin ' + label); return addMobSkin(e); },
+  // Roblox-style clothes: blocky.outfits() → names; blocky.putOutfit('hoodie', guy); blocky.clothes(guy, shirtUrl, pantsUrl); blocky.hairColor(guy, '#e8c66a')
+  outfits: () => Object.keys(OUTFITS),
+  putOutfit: (id, o) => { const pic = outfitPictures(id); if (!pic) throw new Error('unknown outfit ' + id); return setClothes(o, pic.shirt, pic.pants); },
+  clothes: (o, shirt = null, pants = null) => setClothes(o, shirt, pants),
+  hairColor: (o, c) => { o.data = { ...o.data, hairColor: c }; dressUp(o); repick(o); changed(); },
+  playerSkin: (label, o) => usePlayerSkin(PLAYER_SKINS.find((m) => m.label.toLowerCase() === String(label).toLowerCase()), o),
   // where a thing is on the screen (for tools that click the page): blocky.where('Steve') → {x, y}
   // where a point in the 3D world is on the screen: blocky.toScreen([x, y, z]) → {x, y}
   toScreen(pt) {
