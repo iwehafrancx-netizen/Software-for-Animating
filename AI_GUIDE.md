@@ -36,7 +36,8 @@ Each button also has a tooltip (`title`) in plain words, and the ids below are s
 | `btnOpen` | 📂 Open | Open a saved project file |
 | `btnNew` | 🆕 New | Start over (asks first) |
 | `btnHelp` | ❓ Help | Show the how-to window |
-| `btnStart` | ⊞ Start | Open the start screen (`startModal`): new empty / with characters / village / town, sculpt, continue, open file, import, online projects. It also shows when the app opens unless "Show this when the app opens" (`stShow`) is off |
+| `btnStart` | ⊞ Start | Open the start screen (`startModal`): `stNewEmpty` (General, empty), `stNewStarter` (General, two rigged Persons), `stNewMinecraft` (Minecraft characters + village), `stNewRoblox` (Roblox characters + obby town), `stSculpt`, continue, open file, import, online projects, `stTour`. It also shows when the app opens unless "Show this when the app opens" (`stShow`) is off |
+| `modeSel` | General / Minecraft / Roblox | The style of the animation (project field `mode`). Tiles and options with a `data-for` attribute only show in those styles |
 | `wsAnimate`, `wsSculpt` | Animate / Sculpt | Switch between the animator and the sculpt workspace |
 | `btnCloud` | ☁️ Sign in | Online projects window (`cloudModal`): sign in, create account, save online, open, delete. Needs `config.js` filled in (DEPLOY.md) |
 | `btnAI` | 🤖 AI helper | Open the AI helper window (section 4) |
@@ -213,6 +214,9 @@ Some limits apply:
 | `blocky.checkClips(from, to, step)` | Finds frames where a character's body goes into a solid block or another character. Returns `[{from, to, who, part, into}]`. Run it before exporting |
 | `blocky.frameDrawer(W, H).draw(frame)` | Draws one finished video frame (3D + words) into a canvas. For very long videos you can draw parts in several tabs and join them. Call `blocky.editorStuff(false)` first to hide editor-only things |
 | `blocky.sound.clips`, `blocky.texts` | Sounds and words |
+| `await blocky.handleFile(file, how)` | Bring in a file without the upload pop-up. `how` is `{kind:'auto'}` (default: the app finds the joints), `{kind:'object'}` or `{kind:'rig', type:'humanoid'\|'quad'\|'bird'\|'fish'\|'snake'\|'spider'\|'insect'}` (opens the rig steps) |
+| `await blocky.startRig(obj, type, {fresh})`, `blocky.rig` | Open the rig steps for a model object; `blocky.rig` is their state. Click `rpDone` to finish |
+| `blocky.tour()` | Start the guided tour |
 
 ## 6. Export
 
@@ -234,7 +238,8 @@ How the video is made:
 ```text
 { app:"blocky-animator", version:4, fps, seconds, ease, autoKey, frame, ground, nextId,
   world: { fog, clouds, shadows, skyChanges },   // the time of day is pose.sky[0] (hours); sky keyframes are keys[…].sky
-  objects:[{id, type:"pixel"|"blocky"|"block"|"model", data:{name, skin?, colors?, faceKeys:[[frame, face]], path?:[[x,y,z]], model?, format?}}],
+  mode:"general"|"minecraft"|"roblox",
+  objects:[{id, type:"pixel"|"blocky"|"block"|"model"|"shape"|…, data:{name, skin?, colors?, faceKeys:[[frame, face]], path?:[[x,y,z]], model?, format?, builtin?, armature?, asObject?, sculpted?}}],
   pose:{nodeId:[px,py,pz, qx,qy,qz,qw, sx,sy,sz]},
   keys:[[frame, {nodeId: [..10 numbers.., linearFlag?]}]],
   sounds:[{id, name, data(dataURL), start(seconds), kind:"music"|"voice"|"sfx", volume}],
@@ -293,7 +298,7 @@ The API key must stay on the server, never in the page.
 - Joint names for animals: `body head neck tail tail2`, four legs `legFL legFR legBL legBR` (+ `shinFL`… for lower legs), birds `wingL wingR legL legR`,
   fish `finL finR`, snakes `seg2`…`seg12`, spiders and insects `leg1L`…`leg4R` and `knee1L`… (lower legs), `abdomen`.
 - `#jointChips`: for animals, one button per part (instead of the person-shaped `#bodyMap`).
-- `#secJoints` (uploaded models only): the joint tool.
+- `#secJoints` → `#jtOld` (models the app rigged by itself, without placed bones): the joint tool.
   - `jtFamily` sets the body type; `jtTurn` / `jtFlip` turn which way is its front.
   - `jtList` lists the joints. Clicking one shows `jtRole` (rename), `jtParent` (what it hangs on), `jtPivot` (then click on the model where it bends; with a skeleton it picks the nearest bone), `jtPieces` (then click pieces of the model to move them with this joint) and `jtDelete`.
   - `jtNewRole` + `jtAdd` add a joint. `jtDone` stops waiting for clicks. `jtAuto` forgets the hand-set joints and scans again.
@@ -307,6 +312,23 @@ The free view has no zoom limit (in or out). Zooming in very close moves through
 ## Sculpt workspace
 
 Open with `wsSculpt` or Start → Sculpt. A sculpt is made of separate pieces (sphere, box, cylinder, capsule, ring, flat sheet). Brushes: Draw (D), Clay (C), Smooth (S, or Shift), Grab (G), Flatten (T), Inflate (I), Pinch (P), Crease (E), Move piece (M, then W/E/R). Ctrl or the "＋ Add / － Dig in" switch pushes in instead of out. Mirror X (X key) works on both sides. [ and ] change brush size, H frames the sculpt, Ctrl+Z / Ctrl+Y undo and redo, Esc goes back. "Use in animation" adds the sculpt as a `model` object (OBJ with vertex colours); each piece is a separate mesh, so the joint tool can turn pieces into joints. "Export .obj" downloads it.
+
+## Rigs placed step by step (`js/armature.js`)
+
+- Rig types (`RIG_TYPES`): `humanoid` (Person), `quad` (four legs), `bird`, `fish`, `snake`, `spider`, `insect`. Each lists its bone points (`points`, with a label and hint) and bones.
+- `#uploadModal` asks for every uploaded model: `upKind` = `rig` (with `upRigType`), `object` or `auto`.
+- The rig steps (`#rigPanel`): step 1 turns the model so its front faces you (`rpTurnL`, `rpTurnR`, `rpTurn180`), then one step per point: click on the model (the point goes to the middle of the body under the click) or drag a dot. `rpBack` / `rpNext`, `rpSkip` (optional parts only, "It has none"), `rpMirror` (left places right too), `rpAuto` (guess again), `rpView` (front / side / top), `rpCancel`, `rpDone`. Keys: Enter or → next, ← back, Esc cancel.
+- Done binds the model to real bones (automatic weights) and saves `data.armature = {type, face, points:{id:[x,y,z]}, mirror}` in the model's own space. The joint names follow the body type (see "Animals and the joint tool"), so every ready-made move for that type works.
+- In the right panel, `#secJoints` (🦴 Rig & joints): `rigSculpt` (✋ Sculpt this model), `rigType` + `rigStart` (rig it), `rigEdit` (move the bones), `rigRemove` (back to an object).
+- The General-style Person (`addPerson`) is a smooth mannequin (`data.builtin = 'mannequin'`) with a ready humanoid rig. `addShape` adds a `shape` object (`data.shape`: cube, sphere, cylinder, cone, capsule, torus, plane; `data.color`).
+
+## Sculpting a model from the scene
+
+`rigSculpt` opens the model in the sculpt workspace (its pieces are listed). "＋ More detail" (`scMore`) splits every triangle in four. "✔ Done sculpting" writes the shape back; colours, textures and the rig are kept. The change is saved in `data.sculpted.meshes` (per piece `m0`, `m1`…, plus added pieces `add0`… and removed ones), and Ctrl+Z undoes it.
+
+## Guided tour (`js/tour.js`)
+
+Shows by itself on the first visit (then `localStorage['blocky-tour-done'] = '1'`), then the start screen. Also from `helpTour` (❓ Help), `setTour` (⚙️) and `stTour` (start screen). Keys: → / Enter next, ← back, Esc close.
 
 ## Online saving (Supabase)
 

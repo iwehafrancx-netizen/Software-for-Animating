@@ -54,7 +54,7 @@ export function applyLook(obj) {
     const mesh = obj.root.children[0];
     const base = blockMaterials(obj.data.blockType);
     mesh.material = base.map((m, i) => (faces && faces[i] ? faceMaterial(faces[i]) : m));
-  } else if (obj.type === 'model') {
+  } else if (obj.type === 'model' || obj.type === 'shape') {
     for (const m of ownMeshes(obj)) {
       if (!m.userData.origMat) m.userData.origMat = m.material;
       m.material = faces && faces[0] ? faceMaterial(faces[0]) : m.userData.origMat;

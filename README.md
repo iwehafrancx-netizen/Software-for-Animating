@@ -1,11 +1,17 @@
 # 🧱 Blocky Animator
 
-A very simple 3D animator for Minecraft-style and Roblox-style videos (YouTube, Shorts, TikTok). It runs in your web browser, with nothing to install.
+A simple 3D animator for any kind of animation: your own characters and models, or Minecraft-style and Roblox-style videos (YouTube, Shorts, TikTok). It runs in your web browser, with nothing to install.
 
 Not made by or connected to Mojang, Microsoft or Roblox.
 
 ## What it can do
 
+- **Three styles:** General (any kind of animation, with smooth people and shapes), Minecraft and Roblox. Pick one on the start screen or at the top; the ➕ Add panel changes with it.
+- **Start screen:** Empty animation, Animation with characters, Minecraft animation (with a village), Roblox animation (with an obby town), Sculpt, and Open.
+- **🦴 Rigs you place yourself:** pick a skeleton (person, four legs, bird, fish, snake, spider, insect). The app makes a first guess, then you place each bone point on the model, one step at a time, with a mirror for left and right. Press Done and the model is bound to the bones and gets that body type's ready-made moves. You can move the bones again or take the rig out later.
+- **Upload pop-up:** every uploaded model asks if it is an object (a chair, a car) or something to rig, with the skeleton type in a list. A third choice lets the app find the joints by itself.
+- **✋ Sculpt any model:** "Sculpt new" makes a model from clay; "Sculpt this model" changes the shape of any model in your scene. Colours, textures and the rig are kept, and it can be undone.
+- **🧭 Guided tour:** shows by itself the first time, and again from ❓ Help, ⚙️ or the start screen.
 - **Characters with a full rig:** head, body, arms, **elbows**, legs, **knees**. There's a Minecraft guy (normal and slim skins) and a Roblox guy.
 - **Ready-made moves** for any character: Stand, Walk, Run, Jump, Dance, Wave, Cheer, Hit/Mine, Zombie, Sneak, Sit down, Fall over. Pick several characters with **Shift+click** and they all do it.
 - **🛤️ Paths:** draw a line on the ground. A character walks, runs, sneaks or zombie-walks along it, turning to follow the line, and stops at the end. Objects can glide along it.
@@ -22,7 +28,7 @@ Not made by or connected to Mojang, Microsoft or Roblox.
   - drag sounds to move them
 - **📝 Words on the video:** a big title, a caption, meme text or a subscribe button.
 - **🎥 Camera:** a preview window, Camera view, and one-click camera moves (zoom, go around, pan, shake, follow).
-- **📦 Upload scanner:** upload a `.glb`, `.fbx` or `.obj` model and the app works out what it is (a skeleton, named parts, loose boxes, or just an object), then rigs it. A `.png` makes a Minecraft guy with that skin.
+- **📦 Upload scanner:** if you choose "let the app find the joints", it works out what the model is (a skeleton, named parts, loose boxes, or just an object) and rigs it. A `.png` makes a Minecraft guy with that skin.
 - **🎨 Skin editor:** see the whole skin, paint it, put pictures on the face or shirt, and go back to the original.
 - **🎬 Export video:**
   - YouTube (16:9), Shorts/TikTok (9:16) or Square
@@ -44,7 +50,7 @@ Not made by or connected to Mojang, Microsoft or Roblox.
 
 ## How to animate
 
-1. **➕ Add** a character (or upload one).
+1. **➕ Add** a character, or upload your own model and rig it.
 2. **📍 Put camera here** when you like the view.
 3. **Click the timeline** to pick a moment (30 frames = 1 second).
 4. Click a body part and **drag the colored rings**. Or press a **ready-made move**, or draw a **🛤️ path**.
@@ -90,7 +96,11 @@ Then open http://localhost:8000 (double-clicking `index.html` won't work, becaus
 | `js/app.js` | The main program: scene, picking, timeline, paths, sound lane, saving, export |
 | `js/characters.js` | The Minecraft guy and Roblox guy rigs, skins, face pictures |
 | `js/presets.js` | The ready-made moves |
-| `js/scanner.js` | Reads uploaded models and rigs them |
+| `js/scanner.js` | Reads uploaded models and finds their joints by itself |
+| `js/armature.js` | The rig types, the first guess for bone points, binding a model to its bones, the smooth Person |
+| `js/sculpt.js` | The sculpt workspace (also used to sculpt models from the scene) |
+| `js/tour.js` | The guided tour |
+| `js/cloud.js` | Online saving (Supabase) |
 | `js/faces.js` | Face parts and expressions |
 | `js/sound.js` | Sound clips, mixing and the beat finder |
 | `js/sfx.js` | Built-in sound effects (made with math) |

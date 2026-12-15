@@ -475,3 +475,69 @@ body.sculpting #app, body.sculpting #topbar { visibility: hidden; }
   .sc-side { width: auto; max-height: 34vh; border-left: 0; border-top: 1px solid var(--line); }
   .sc-top input[type=range] { width: 80px; }
 }
+
+/* rigging step by step */
+.rig-panel { position: absolute; right: 12px; top: 12px; width: 300px; max-height: calc(100% - 24px); overflow-y: auto; z-index: 7; background: rgba(28,28,33,.96); border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 9px; box-shadow: 0 16px 40px rgba(0,0,0,.45); }
+.rig-panel[hidden] { display: none; }
+.rp-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 13px; }
+.rp-head span { color: var(--soft); font-size: 12px; }
+.rp-prog { height: 4px; background: var(--panel2); border-radius: 2px; overflow: hidden; }
+#rpBar { height: 100%; background: var(--accent); width: 0; transition: width .2s; }
+.rig-panel h3 { margin: 2px 0 0; font-size: 18px; font-weight: 600; }
+.rig-panel p { margin: 0; color: var(--soft); font-size: 13px; line-height: 1.45; }
+.rp-row { display: flex; gap: 6px; flex-wrap: wrap; } .rp-row button { flex: 1 1 auto; font-size: 12.5px; }
+.rp-row[hidden] { display: none; }
+.rig-panel .primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.rp-check { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--ink); }
+.rp-list { display: flex; flex-wrap: wrap; gap: 4px; max-height: 150px; overflow-y: auto; }
+.rp-list button { font-size: 11.5px; padding: 3px 7px; min-height: 0; }
+.rp-list button.done { border-color: #2f9466; color: #8fe0b8; }
+.rp-list button.on { background: #ff3b5c; border-color: #ff3b5c; color: #fff; }
+.rp-list button.skip { opacity: .45; text-decoration: line-through; }
+.rp-tag { position: absolute; z-index: 6; transform: translate(14px, -50%); background: #ff3b5c; color: #fff; font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 4px; pointer-events: none; white-space: nowrap; }
+body.rigging #left, body.rigging #right, body.rigging #timeline { pointer-events: none; opacity: .35; }
+@media (max-width: 760px) { .rig-panel { left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; max-height: 55%; } }
+
+/* upload question */
+.up-box { width: min(520px, 100%); }
+.up-choice { display: flex; gap: 12px; align-items: flex-start; padding: 12px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.up-choice:has(input:checked) { border-color: var(--accent); background: rgba(61,139,253,.08); }
+.up-choice input { margin-top: 3px; }
+.up-choice span { display: flex; flex-direction: column; gap: 4px; flex: 1; }
+.up-choice small { color: var(--soft); font-size: 12.5px; line-height: 1.4; }
+.up-choice select { margin-top: 4px; }
+#rigBox { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+#rigBox [hidden] { display: none; }
+
+/* modes: things that belong to another mode are hidden */
+body[data-mode=general] [data-for]:not([data-for~=general]),
+body[data-mode=minecraft] [data-for]:not([data-for~=minecraft]),
+body[data-mode=roblox] [data-for]:not([data-for~=roblox]) { display: none !important; }
+#modeSel { min-height: 30px; padding: 4px 8px; font-size: 13px; }
+.start-group { font-size: 11px; color: var(--soft); margin: 8px 0 2px 8px; }
+.start-group:first-child { margin-top: 0; }
+.shape-row { gap: 8px; align-items: flex-end; } .shape-row .field { flex: 1; }
+#sculptSpace.editing .sc-standalone { display: none; }
+
+/* ---- guided tour ---- */
+.tour-shade { position: fixed; inset: 0; background: rgba(8,8,12,.62); z-index: 900; }
+.tour-hole { position: fixed; z-index: 900; border-radius: 8px; box-shadow: 0 0 0 9999px rgba(8,8,12,.62); outline: 2px solid var(--accent); outline-offset: 0; transition: left .25s, top .25s, width .25s, height .25s; pointer-events: none; }
+.tour-hole[hidden], .tour-shade[hidden] { display: none; }
+.tour-card { position: fixed; z-index: 901; width: min(340px, calc(100vw - 16px)); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 16px 50px rgba(0,0,0,.55); padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; transition: left .25s, top .25s; }
+.tour-card.center { left: 50% !important; top: 50% !important; transform: translate(-50%, -50%); width: min(420px, calc(100vw - 16px)); }
+.tour-count { font-size: 12px; color: var(--soft); }
+.tour-title { margin: 0; font-size: 16px; }
+.tour-text { margin: 0; line-height: 1.5; font-size: 13.5px; }
+.tour-dots { display: flex; gap: 4px; flex-wrap: wrap; }
+.tour-dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--btn-hover); }
+.tour-dots i.done { background: #5a5a66; }
+.tour-dots i.on { background: var(--accent); }
+.tour-buttons { display: flex; gap: 6px; align-items: center; }
+.tour-buttons .spacer { flex: 1; }
+.tour-skip { background: transparent; border-color: transparent; color: var(--soft); padding-left: 0; }
+.tour-btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+/* phones: the style picker gets smaller and the Animate/Sculpt tabs step aside (Sculpt is still in ➕ Add and the start screen) */
+@media (max-width: 600px) {
+  #topbar .workspaces { display: none; }
+  #modeSel { max-width: 84px; padding: 4px 4px; font-size: 12px; }
+}

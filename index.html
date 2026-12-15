@@ -30,6 +30,9 @@
     <button id="btnHelp" title="How to use the app">❓ <span>Help</span></button>
     <button id="btnStart" title="Open the start screen: new animation, sculpt, open files, recent work">⊞ <span>Start</span></button>
   </nav>
+  <select id="modeSel" title="What kind of animation this is: General (any style), Minecraft or Roblox. It changes what you can add.">
+    <option value="general">General</option><option value="minecraft">Minecraft</option><option value="roblox">Roblox</option>
+  </select>
   <div class="workspaces" role="tablist" aria-label="Workspace">
     <button id="wsAnimate" class="on" role="tab" title="Animate: pose characters and make videos">Animate</button>
     <button id="wsSculpt" role="tab" title="Sculpt: shape your own models from soft clay">Sculpt</button>
@@ -44,15 +47,18 @@
   <aside id="left" class="panel" aria-label="Add things">
     <h2>➕ Add</h2>
     <div class="add-grid">
-      <button class="tile" id="addPixel" title="Add a Minecraft-style character"><span class="ico">🟩</span>Minecraft guy</button>
-      <button class="tile" id="addBlocky" title="Add a Roblox-style character"><span class="ico">🟨</span>Roblox guy</button>
-      <button class="tile" id="addBlock" title="Add a block of the type chosen below"><span class="ico">🧱</span>Block</button>
+      <button class="tile" id="addPerson" data-for="general" title="Add a person: a smooth character with a full bone rig, ready to pose and animate"><span class="ico">🧍</span>Person</button>
+      <button class="tile" id="addShape" data-for="general" title="Add a shape of the kind chosen below (box, ball, cylinder…)"><span class="ico">⬢</span>Shape</button>
+      <button class="tile" id="addSculpt" title="Sculpt a new model from clay, then it comes into this scene"><span class="ico">✋</span>Sculpt new</button>
+      <button class="tile" id="addPixel" data-for="minecraft" title="Add a Minecraft-style character"><span class="ico">🟩</span>Minecraft guy</button>
+      <button class="tile" id="addBlocky" data-for="roblox" title="Add a Roblox-style character"><span class="ico">🟨</span>Roblox guy</button>
+      <button class="tile" id="addBlock" data-for="minecraft roblox" title="Add a block of the type chosen below"><span class="ico">🧱</span>Block</button>
       <button class="tile" id="addUpload" title="Upload a 3D model (.glb .fbx .obj) or a Minecraft skin (.png)"><span class="ico">📦</span>Upload</button>
       <button class="tile" id="addLamp" title="Add a lamp light: it lights up everything around it (it is invisible in the video, only its light shows)"><span class="ico">💡</span>Lamp light</button>
       <button class="tile" id="addSpot" title="Add a spotlight: a beam of light you can aim with 🔄 Turn (invisible in the video, only its light shows)"><span class="ico">🔦</span>Spotlight</button>
-      <button class="tile" id="addDog" title="Add a dog (a pet that walks on four legs)"><span class="ico">🐕</span>Dog</button>
-      <button class="tile" id="addGolem" title="Add an iron golem (a big, strong village guard)"><span class="ico">🗿</span>Golem</button>
-      <button class="tile" id="addVillager" title="Add a villager (big nose, arms folded)"><span class="ico">👃</span>Villager</button>
+      <button class="tile" id="addDog" data-for="minecraft" title="Add a dog (a pet that walks on four legs)"><span class="ico">🐕</span>Dog</button>
+      <button class="tile" id="addGolem" data-for="minecraft" title="Add an iron golem (a big, strong village guard)"><span class="ico">🗿</span>Golem</button>
+      <button class="tile" id="addVillager" data-for="minecraft" title="Add a villager (big nose, arms folded)"><span class="ico">👃</span>Villager</button>
       <button class="tile" id="addCat" title="Add a cat (four legs and a long tail)"><span class="ico">🐈</span>Cat</button>
       <button class="tile" id="addHorse" title="Add a horse (four legs with knees, a long neck)"><span class="ico">🐎</span>Horse</button>
       <button class="tile" id="addBird" title="Add a small bird that can hop, peck and fly"><span class="ico">🐦</span>Bird</button>
@@ -62,7 +68,16 @@
       <button class="tile" id="addSpider" title="Add a spider (eight legs)"><span class="ico">🕷️</span>Spider</button>
       <button class="tile" id="addBee" title="Add a bee (six legs and wings)"><span class="ico">🐝</span>Bee</button>
     </div>
-    <label class="field">Block type
+    <div class="row shape-row" data-for="general">
+      <label class="field">Shape
+        <select id="shapeType" title="Which shape the Shape button adds">
+          <option value="cube">Box</option><option value="sphere">Ball</option><option value="cylinder">Cylinder</option><option value="cone">Cone</option>
+          <option value="capsule">Capsule</option><option value="torus">Ring</option><option value="plane">Flat floor</option>
+        </select>
+      </label>
+      <label class="field">Color <input type="color" id="shapeColor" value="#8a9bb5" title="The color of the next shape"></label>
+    </div>
+    <label class="field" data-for="minecraft roblox">Block type
       <select id="blockType" title="Which block the Block button adds">
         <option value="grass">Grass</option><option value="dirt">Dirt</option><option value="stone">Stone</option>
         <option value="planks">Wood</option><option value="log">Log</option><option value="sand">Sand</option>
@@ -75,7 +90,7 @@
         <option value="studs">Studs (plastic)</option><option value="smooth">Smooth plastic</option><option value="neon">Neon</option>
       </select>
     </label>
-    <p class="tip">📦 Upload takes <b>3D models</b> (.glb .fbx .obj) and <b>skins</b> (.png). The app scans them and adds a rig by itself. You can also drop files on the 3D view.</p>
+    <p class="tip">📦 Upload takes <b>3D models</b> (.glb .fbx .obj)<span data-for="minecraft"> and <b>skins</b> (.png)</span>. It asks if it is an object or something to rig. You can also drop files on the 3D view.</p>
 
     <h2>🎵 Sound & music</h2>
     <div class="row wrap">
@@ -131,13 +146,13 @@
     <label class="field">🌫️ Fog <input type="range" id="fogAmt" min="0" max="1" step="0.05" value="0" title="Fog / haze: far things fade into the sky"></label>
     <label class="field row"><span>☁️ Clouds</span> <input type="checkbox" id="showClouds" checked title="Show the clouds"></label>
     <label class="field row"><span>🌗 Shadows</span> <input type="checkbox" id="showShadows" checked title="Things cast shadows"></label>
-    <label class="field row"><span>🟩 Grass floor</span> <input type="checkbox" id="showGround" checked title="Show the grass floor"></label>
-    <h2>🏘️ Ready-made worlds</h2>
-    <p class="tip">One click builds a whole place. Everything in it can be picked, moved, textured or deleted.</p>
+    <label class="field row"><span>🟩 Floor</span> <input type="checkbox" id="showGround" checked title="Show the grass floor"></label>
+    <h2 data-for="minecraft roblox">🏘️ Ready-made worlds</h2>
+    <p class="tip" data-for="minecraft roblox">One click builds a whole place. Everything in it can be picked, moved, textured or deleted.</p>
     <div class="world-grid">
-      <button class="tile" id="worldVillage" title="A blocky village: houses, trees, a well, a farm, lamps and paths"><span class="ico">🏡</span>Block village</button>
-      <button class="tile" id="worldTown" title="A bright plastic town: an obby course, spawn pad, shop and colorful buildings"><span class="ico">🏙️</span>Obby town</button>
-      <button class="tile" id="worldBig" title="A big village like the blocky game's own: houses you can walk into, a blacksmith, library, farm, well and bell"><span class="ico">🏘️</span>Big village</button>
+      <button class="tile" id="worldVillage" data-for="minecraft" title="A blocky village: houses, trees, a well, a farm, lamps and paths"><span class="ico">🏡</span>Block village</button>
+      <button class="tile" id="worldTown" data-for="roblox" title="A bright plastic town: an obby course, spawn pad, shop and colorful buildings"><span class="ico">🏙️</span>Obby town</button>
+      <button class="tile" id="worldBig" data-for="minecraft" title="A big village like the blocky game's own: houses you can walk into, a blacksmith, library, farm, well and bell"><span class="ico">🏘️</span>Big village</button>
     </div>
   </aside>
 
@@ -166,6 +181,31 @@
       <button id="pip" title="What the video camera films. Click to switch to Camera view."><span>🎥 <span class="lbl">Camera sees this</span></span></button>
       <button id="lostPill" hidden title="Bring the view back to your scene (H)">⌂ Lost in space? Go back to the scene</button>
       <div id="toast" role="status"></div>
+      <div id="rpTag" class="rp-tag" hidden></div>
+      <section id="rigPanel" class="rig-panel" hidden aria-label="Rig steps">
+        <div class="rp-head"><b id="rpTitle">Rig</b><span id="rpStep"></span></div>
+        <div class="rp-prog"><div id="rpBar"></div></div>
+        <h3 id="rpLabel"></h3>
+        <p id="rpHint"></p>
+        <div id="rpFace" class="rp-row">
+          <button id="rpTurnL" title="Turn the model a quarter to the left">⟲ Turn left</button>
+          <button id="rpTurnR" title="Turn the model a quarter to the right">⟳ Turn right</button>
+          <button id="rpTurn180" title="Turn the model around">↻ Turn around</button>
+        </div>
+        <div class="rp-row">
+          <button id="rpBack" title="The step before (← key)">◀ Back</button>
+          <button id="rpSkip" title="This model does not have this part">It has none</button>
+          <button id="rpNext" class="primary" title="The next step (Enter or → key)">Next ▶</button>
+        </div>
+        <label class="rp-check" title="Place the left side and the right side follows, like in a mirror"><input type="checkbox" id="rpMirror" checked> Mirror left and right</label>
+        <div id="rpList" class="rp-list" aria-label="All steps"></div>
+        <div class="rp-row">
+          <button id="rpView" title="Look at the model straight on again">⌂ View</button>
+          <button id="rpAuto" title="Let the app place all the points again">↺ Auto-place</button>
+          <button id="rpCancel" title="Stop without rigging (Esc)">Cancel</button>
+          <button id="rpDone" class="green" title="Tie the model to the bones now">✔ Done</button>
+        </div>
+      </section>
       <div id="dropHint" hidden>Drop your model, skin or sound here 📦</div>
     </div>
   </section>
@@ -337,7 +377,20 @@
       </details>
 
       <details id="secJoints" class="sec" hidden>
-        <summary>🦴 Joints: fix or add</summary>
+        <summary>🦴 Rig &amp; joints</summary>
+        <div id="rigBox">
+          <button id="rigSculpt" class="wide" title="Change the shape of this model with sculpting brushes (it keeps its colours, textures and rig)">✋ Sculpt this model</button>
+          <div class="tip" id="rigInfo"></div>
+          <div class="row jt-row" id="rigStartRow">
+            <select id="rigType" title="Which skeleton to put inside the model"></select>
+            <button id="rigStart" class="green" title="Put this skeleton inside the model and place its bones step by step">🦴 Rig it step by step</button>
+          </div>
+          <div class="row jt-row" id="rigEditRow" hidden>
+            <button id="rigEdit" title="Open the rig steps again and move any bone point">✏️ Move the bones</button>
+            <button id="rigRemove" title="Take the rig out: the model becomes an object again">Remove rig</button>
+          </div>
+        </div>
+        <div id="jtOld">
         <div class="tip" id="jtInfo">The app found these joints by itself. If one is wrong or missing, fix it here.</div>
         <label class="field">Body type
           <select id="jtFamily" title="Which kind of body this is: it picks which ready-made moves it gets">
@@ -366,6 +419,7 @@
         <div class="row jt-row">
           <button id="jtDone" class="hidden-when-idle" hidden title="Stop clicking on the model">✅ Done clicking</button>
           <button id="jtAuto" title="Forget the changes and let the app find the joints again">🔄 Find them again</button>
+        </div>
         </div>
       </details>
 
@@ -450,6 +504,7 @@
       <select id="ease" title="Smooth = slow in and out, Straight = even speed"><option value="smooth">Smooth</option><option value="linear">Straight</option></select>
     </label>
     <button id="btnClips" title="Look through the whole animation for bodies going into walls, blocks or each other">🔍 Check for clipping</button>
+    <button id="setTour" title="A short walk through the app, one part at a time">🧭 How to use the app (tour)</button>
   </div>
   <div id="tlScroll" title="">
   <div id="tlInner">
@@ -565,8 +620,12 @@
 <div id="helpModal" class="modal" hidden>
   <div class="modal-box">
     <h2>❓ How to animate</h2>
+    <div class="tour-btn-row"><button id="helpTour" class="green" title="A short walk through the app, one part at a time">🧭 Take the tour</button></div>
     <ol class="help">
-      <li><b>➕ Add</b> a Minecraft guy, a Roblox guy, blocks, or upload your own.</li>
+      <li><b>Pick a style</b> at the top: General (any kind of animation), Minecraft or Roblox. It changes what you can add.</li>
+      <li><b>➕ Add</b> a person, a shape, animals, lights, or <b>📦 Upload</b> your own 3D model. The app asks if it is an object or something to rig.</li>
+      <li><b>🦴 Rig:</b> pick a skeleton (person, four legs, bird, fish, snake, spider, insect), then place each bone point on the model, step by step. Press Done and it can use the ready-made moves.</li>
+      <li><b>✋ Sculpt:</b> "Sculpt new" makes a model from clay. "Sculpt this model" (in 🦴 Rig &amp; joints) changes the shape of any model in your scene.</li>
       <li><b>📍 Put camera here</b> when you like the view. The small window shows what the camera films.</li>
       <li><b>Click the timeline</b> to pick a moment. 30 frames = 1 second.</li>
       <li><b>Pose:</b> click an arm, elbow, leg, knee, head or body and drag the colored rings. A 🟡 dot means it's saved.</li>
@@ -601,10 +660,13 @@
     <div class="start-cols">
       <div class="start-col">
         <h3>New</h3>
-        <button class="start-item" id="stNewEmpty" title="An empty scene: add what you want"><span class="ico">▢</span><span><b>Empty animation</b><small>Start from nothing</small></span></button>
-        <button class="start-item" id="stNewStarter" title="Two characters and a few blocks, ready to animate"><span class="ico">🧍</span><span><b>Animation with characters</b><small>Two characters ready to pose</small></span></button>
-        <button class="start-item" id="stNewVillage" title="A whole village to film in"><span class="ico">⌂</span><span><b>Village world</b><small>Houses, trees, lamps</small></span></button>
-        <button class="start-item" id="stNewTown" title="A town with an obstacle course"><span class="ico">▦</span><span><b>Town world</b><small>Streets and an obby</small></span></button>
+        <div class="start-group">General</div>
+        <button class="start-item" id="stNewEmpty" title="An empty space for any kind of animation"><span class="ico">▢</span><span><b>Empty animation</b><small>Start from nothing, any style</small></span></button>
+        <button class="start-item" id="stNewStarter" title="Two rigged people, ready to pose and animate"><span class="ico">🧍</span><span><b>Animation with characters</b><small>Two characters ready to pose</small></span></button>
+        <div class="start-group">Game styles</div>
+        <button class="start-item" id="stNewMinecraft" title="Minecraft-style animation: blocky characters, mobs, blocks and a village"><span class="ico">▦</span><span><b>Minecraft animation</b><small>Blocky characters, mobs, a village</small></span></button>
+        <button class="start-item" id="stNewRoblox" title="Roblox-style animation: Roblox characters, plastic parts and an obby town"><span class="ico">◧</span><span><b>Roblox animation</b><small>Roblox characters, an obby town</small></span></button>
+        <div class="start-group">Make</div>
         <button class="start-item" id="stSculpt" title="Shape your own model from clay"><span class="ico">✋</span><span><b>Sculpt</b><small>Make your own models</small></span></button>
       </div>
       <div class="start-col">
@@ -619,6 +681,7 @@
     <div class="start-foot">
       <label><input type="checkbox" id="stShow" checked> Show this when the app opens</label>
       <span class="spacer"></span>
+      <button id="stTour" title="A short walk through the app, one part at a time">🧭 Tour</button>
       <button id="stHelp" title="How to use the app">Help</button>
       <button id="stClose" title="Close this box and keep what is open">Close</button>
     </div>
@@ -654,6 +717,25 @@
       <div id="cloudList" class="cloud-list"></div>
     </div>
     <button id="cloudClose" class="wide">Close</button>
+  </div>
+</div>
+
+<!-- ======================= UPLOAD: OBJECT OR RIG? ======================= -->
+<div id="uploadModal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="upTitle">
+  <div class="modal-box up-box">
+    <h2 id="upTitle">What is this model?</h2>
+    <p class="soft" id="upFile"></p>
+    <label class="up-choice"><input type="radio" name="upKind" value="rig" checked>
+      <span><b>🦴 Something to rig and animate</b><small>A person, an animal, a creature… You put a skeleton inside it, step by step, and it gets ready-made moves.</small>
+      <select id="upRigType" title="Which skeleton to put inside it"></select></span></label>
+    <label class="up-choice"><input type="radio" name="upKind" value="object">
+      <span><b>📦 An object</b><small>It does not bend: a chair, a car, a sword, a house. You can move, turn and resize it.</small></span></label>
+    <label class="up-choice"><input type="radio" name="upKind" value="auto">
+      <span><b>✨ Let the app find the joints</b><small>Quick. Best for models that already have bones in the file (for example from Mixamo) or are made of separate pieces.</small></span></label>
+    <div class="ask-buttons">
+      <button id="upCancel" class="wide">Cancel</button>
+      <button id="upGo" class="wide green">Continue</button>
+    </div>
   </div>
 </div>
 

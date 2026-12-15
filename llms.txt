@@ -1,13 +1,18 @@
 # Blocky Animator
 
-> A free, browser-only 3D animator for Minecraft-style and Roblox-style videos (YouTube, Shorts, TikTok). Made to be easy for complete beginners. No server needed; optional accounts for online saving (Supabase). 30 frames per second by default.
+> A free, browser-only 3D animator for any kind of animation (General style), and for Minecraft-style and Roblox-style videos (YouTube, Shorts, TikTok). Made to be easy for complete beginners. No server needed; optional accounts for online saving (Supabase). 30 frames per second by default.
 
 Main features:
 
+- Three styles: General, Minecraft, Roblox (project field `mode`)
+- Rigs placed step by step: person, four legs, bird, fish, snake, spider, insect; the model is bound to real bones and gets that type's moves
+- Upload pop-up: object, rig (with a skeleton type) or let the app find the joints
+- Sculpt new models, or sculpt any model in the scene (keeps colours, textures and rig)
+- Guided tour on the first visit, and from Help, Settings and the start screen
 - Minecraft and Roblox style characters with elbows and knees
 - Upload .glb, .fbx or .obj models (auto-rigged as a person or an animal) and .png skins
 - Animals: dog, cat, horse, bird, chicken, fish, snake, spider, bee (plus golem and villager), each with moves for its body type
-- A joint tool to fix or add joints on uploaded models by clicking on them
+- A joint tool to fix or add joints on models the app rigged by itself
 - 12 ready-made moves for people, and more for each animal body type
 - Walk along a drawn path
 - 18 face expressions and separate eye, brow and mouth parts

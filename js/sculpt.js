@@ -72,6 +72,67 @@ function neighbours(geo) {
 const b64 = (arr) => { const u = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
 const unb64 = (str, T) => { const s = atob(str); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new T(u.buffer); };
 
+// ---- sculpting a model that already exists (with its colours and textures) ----
+// The model's pieces can have the same point several times (one per colour/texture seam). For sculpting,
+// those are joined into one ("welded"), and `map` remembers which original point is which joined point.
+export function weld(src) {
+  const P = src.attributes.position.array, n = P.length / 3, map = new Uint32Array(n), seen = new Map(), pos = [];
+  for (let i = 0; i < n; i++) {
+    const k = Math.round(P[i * 3] * 1e4) + ',' + Math.round(P[i * 3 + 1] * 1e4) + ',' + Math.round(P[i * 3 + 2] * 1e4);
+    let j = seen.get(k);
+    if (j === undefined) { j = pos.length / 3; seen.set(k, j); pos.push(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]); }
+    map[i] = j;
+  }
+  const src3 = src.index ? src.index.array : null, count = src3 ? src3.length : n, idx = [];
+  for (let t = 0; t + 2 < count; t += 3) {
+    const a = map[src3 ? src3[t] : t], b = map[src3 ? src3[t + 1] : t + 1], c = map[src3 ? src3[t + 2] : t + 2];
+    if (a !== b && b !== c && a !== c) idx.push(a, b, c);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx); g.computeVertexNormals();
+  return { proxy: g, map };
+}
+// more detail: every triangle becomes 4 (all the colours and texture positions follow)
+export function subdivide(geo) {
+  const n0 = geo.attributes.position.count;
+  const idx = geo.index ? geo.index.array : Uint32Array.from({ length: n0 }, (_, i) => i);
+  const edges = new Map(), extra = [], out = new Uint32Array(idx.length * 4);
+  const mid = (a, b) => { const k = a < b ? a * n0 + b : b * n0 + a; let m = edges.get(k); if (m === undefined) { m = n0 + extra.length / 2; extra.push(a, b); edges.set(k, m); } return m; };
+  for (let t = 0, o = 0; t < idx.length; t += 3) {
+    const a = idx[t], b = idx[t + 1], c = idx[t + 2], ab = mid(a, b), bc = mid(b, c), ca = mid(c, a);
+    out.set([a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca], o); o += 12;
+  }
+  const g = new THREE.BufferGeometry(), n1 = n0 + extra.length / 2;
+  for (const [name, at] of Object.entries(geo.attributes)) {
+    if (name === 'skinIndex' || name === 'skinWeight') continue;
+    const sz = at.itemSize, A = new at.array.constructor(n1 * sz);
+    for (let i = 0; i < n0; i++) for (let k = 0; k < sz; k++) A[i * sz + k] = at.getComponent(i, k);
+    for (let e = 0; e < extra.length / 2; e++) {
+      const a = extra[e * 2], b = extra[e * 2 + 1];
+      for (let k = 0; k < sz; k++) A[(n0 + e) * sz + k] = (at.getComponent(a, k) + at.getComponent(b, k)) / 2;
+    }
+    g.setAttribute(name, new THREE.BufferAttribute(A, sz, at.normalized));
+  }
+  g.setIndex(new THREE.BufferAttribute(n1 > 65535 ? out : Uint16Array.from(out), 1));
+  for (const gr of geo.groups) g.addGroup(gr.start * 4, gr.count * 4, gr.materialIndex);
+  return g;
+}
+// a shape as plain text (to keep it in the project file) and back
+export function geoToJSON(g) {
+  const attrs = {};
+  for (const [name, at] of Object.entries(g.attributes)) if (name !== 'skinIndex' && name !== 'skinWeight') attrs[name] = { a: b64(at.array), s: at.itemSize, t: at.array.constructor.name, n: at.normalized };
+  return { attrs, index: g.index ? { a: b64(g.index.array), t: g.index.array.constructor.name } : null, groups: g.groups.map((x) => [x.start, x.count, x.materialIndex]) };
+}
+export function geoFromJSON(j) {
+  const g = new THREE.BufferGeometry();
+  for (const [name, at] of Object.entries(j.attrs)) g.setAttribute(name, new THREE.BufferAttribute(unb64(at.a, globalThis[at.t] || Float32Array), at.s, !!at.n));
+  if (j.index) g.setIndex(new THREE.BufferAttribute(unb64(j.index.a, globalThis[j.index.t] || Uint32Array), 1));
+  for (const [a, b, c] of j.groups || []) g.addGroup(a, b, c);
+  if (!g.attributes.normal) g.computeVertexNormals();
+  return g;
+}
+
 // ---- keeping the sculpt between visits ----
 const DB = 'blocky-sculpt', STORE = 'work';
 function idb() { return new Promise((res, rej) => { const r = indexedDB.open(DB, 1); r.onupgradeneeded = () => r.result.createObjectStore(STORE); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
@@ -106,10 +167,11 @@ export function createSculpt({ toast = () => {}, ask = async () => true, onUse =
         <div class="sc-h">Pieces</div>
         <div id="scPieces" class="sc-pieces"></div>
         <div class="sc-row"><button id="scDup" title="Make a copy of the picked piece">Copy</button><button id="scMirror" title="Make a mirrored copy on the other side (for arms, legs, ears)">Mirror copy</button><button id="scDel" title="Remove the picked piece">Remove</button></div>
+        <div class="sc-row"><button id="scMore" title="Give the picked piece more detail (4 times as many triangles), for finer sculpting">＋ More detail</button></div>
         <div class="sc-h">Color</div>
         <div class="sc-row" id="scColors"></div>
-        <div class="sc-h">Start again</div>
-        <div class="sc-row"><button id="scNew" title="Throw this sculpt away and start with a ball">New sculpt</button></div>
+        <div class="sc-h sc-standalone">Start again</div>
+        <div class="sc-row sc-standalone"><button id="scNew" title="Throw this sculpt away and start with a ball">New sculpt</button></div>
         <p class="sc-tip">Tip: build a creature from separate pieces (body, head, arms…). In the animator, the joint tool can then make each piece move.</p>
       </div>
     </div>`;
@@ -137,10 +199,10 @@ export function createSculpt({ toast = () => {}, ask = async () => true, onUse =
   const matFor = (c) => { if (!mats.has(c)) mats.set(c, new THREE.MeshMatcapMaterial({ matcap: makeMatcap(COLORS[c] || c), flatShading: false })); return mats.get(c); };
   let pieces = []; let active = null; let nextNo = 1;
 
-  function addPiece(kind, { geo = null, at = null, name = null, color = null } = {}) {
+  function addPiece(kind, { geo = null, at = null, name = null, color = null, src = null } = {}) {
     const g = geo || shapeGeometry(kind, DETAIL[state.detail]);
     const m = new THREE.Mesh(g, matFor(color || state.color));
-    m.userData = { kind, name: name || (SHAPES.find((s) => s[0] === kind) || [0, 'Piece'])[1] + ' ' + nextNo++, color: color || state.color, adj: neighbours(g) };
+    m.userData = { kind, name: name || (SHAPES.find((s) => s[0] === kind) || [0, 'Piece'])[1] + ' ' + nextNo++, color: color || state.color, adj: neighbours(g), src };
     if (at) m.position.copy(at);
     scene.add(m); pieces.push(m); pick(m);
     return m;
@@ -162,19 +224,49 @@ export function createSculpt({ toast = () => {}, ask = async () => true, onUse =
 
   // ---- undo: whole copies of the shapes (small enough for a few dozen steps) ----
   const undoStack = [], redoStack = [];
-  const snapshot = () => pieces.map((p) => ({ uuid: p.uuid, pos: p.geometry.attributes.position.array.slice(), m: p.matrix.clone(), p }));
+  const snapshot = () => pieces.map((p) => ({ geo: p.geometry, adj: p.userData.adj, src: p.userData.src, pos: p.geometry.attributes.position.array.slice(), m: p.matrix.clone(), p }));
   function pushUndo() { undoStack.push(snapshot()); if (undoStack.length > 30) undoStack.shift(); redoStack.length = 0; }
   function restore(snap) {
     for (const p of [...pieces]) if (!snap.some((s) => s.p === p)) { scene.remove(p); }
     pieces = snap.map((s) => s.p);
     for (const s of snap) {
       if (!s.p.parent) scene.add(s.p);
+      if (s.p.geometry !== s.geo) { s.p.geometry = s.geo; s.p.userData.adj = s.adj; s.p.userData.src = s.src; }
       s.p.geometry.attributes.position.array.set(s.pos); s.p.geometry.attributes.position.needsUpdate = true; s.p.geometry.computeVertexNormals();
       s.p.geometry.computeBoundingSphere(); s.p.geometry.computeBoundingBox();
       s.m.decompose(s.p.position, s.p.quaternion, s.p.scale);
     }
     if (!pieces.includes(active)) active = pieces[0] || null;
     pick(active); save();
+  }
+  // ---- more detail for the picked piece ----
+  function moreDetail(p) {
+    if (!p) return;
+    const tris = (p.userData.src ? p.userData.src.geo : p.geometry).index ? (p.userData.src ? p.userData.src.geo : p.geometry).index.count / 3 : p.geometry.attributes.position.count / 3;
+    if (tris * 4 > 1600000) { toast('This piece already has as much detail as it can take'); return; }
+    pushUndo();
+    if (p.userData.src) {
+      const src = p.userData.src, g = src.geo.clone();
+      writeBack(p, g, false);
+      const sub = subdivide(g), w = weld(sub);
+      p.geometry = w.proxy; p.userData.src = { key: src.key, geo: sub, map: w.map, orig: null };
+    } else {
+      const sub = subdivide(p.geometry); sub.computeVertexNormals(); p.geometry = sub;
+    }
+    p.userData.adj = neighbours(p.geometry); p.geometry.computeBoundingSphere();
+    toast('＋ More detail: ' + Math.round(p.geometry.index.count / 3).toLocaleString() + ' triangles'); save();
+  }
+  // copy the sculpted shape back onto the model's own piece (with its colours and textures)
+  function writeBack(p, g, normals = true) {
+    const src = p.userData.src, P = g.attributes.position, Q = p.geometry.attributes.position.array, map = src.map;
+    const N = g.attributes.normal, QN = p.geometry.attributes.normal.array, orig = src.orig;
+    for (let i = 0; i < P.count; i++) {
+      const j = map[i];
+      const moved = !orig || Math.abs(orig[i * 3] - Q[j * 3]) + Math.abs(orig[i * 3 + 1] - Q[j * 3 + 1]) + Math.abs(orig[i * 3 + 2] - Q[j * 3 + 2]) > 1e-6;
+      P.setXYZ(i, Q[j * 3], Q[j * 3 + 1], Q[j * 3 + 2]);
+      if (normals && N && moved) N.setXYZ(i, QN[j * 3], QN[j * 3 + 1], QN[j * 3 + 2]);
+    }
+    P.needsUpdate = true; if (N) N.needsUpdate = true;
   }
   const undo = () => { const u = undoStack.pop(); if (!u) return toast('Nothing to undo'); redoStack.push(snapshot()); restore(u); };
   const redo = () => { const u = redoStack.pop(); if (!u) return toast('Nothing to redo'); undoStack.push(snapshot()); restore(u); };
@@ -343,6 +435,7 @@ export function createSculpt({ toast = () => {}, ask = async () => true, onUse =
     m.position.set(-active.position.x, active.position.y, active.position.z);
     const e = new THREE.Euler().setFromQuaternion(active.quaternion); m.rotation.set(e.x, -e.y, -e.z); m.scale.copy(active.scale); save();
   };
+  $('scMore').onclick = () => moreDetail(active);
   $('scDel').onclick = () => { if (!active) return; pushUndo(); scene.remove(active); pieces = pieces.filter((p) => p !== active); pick(pieces[0] || null); save(); };
   $('scNew').onclick = async () => {
     if (!(await ask('Throw this sculpt away and start again with a ball?', { yes: 'Start again', danger: true }))) return;
@@ -355,10 +448,60 @@ export function createSculpt({ toast = () => {}, ask = async () => true, onUse =
     toast('⤓ sculpt.obj saved to your downloads');
   };
   $('scUse').onclick = async () => {
+    if (edit) { finishEdit(); return; }
     if (!pieces.length) return toast('Nothing to use yet');
     if (onUse) await onUse(toOBJ(), 'Sculpt');
   };
   $('scBack').onclick = () => close();
+
+  // ---- sculpting a model from the animation: openEdit({ pieces: [{ key, geo, name }], title, onDone }) ----
+  let edit = null;
+  async function openEdit({ pieces: list, title = 'Sculpt', onDone }) {
+    if (!started) { started = true; if (!(await loadSaved())) addPiece('sphere'); }
+    edit = { onDone, keys: list.map((x) => x.key), stash: pieces, stashActive: active, stashUndo: [undoStack.splice(0), redoStack.splice(0)] };
+    for (const p of pieces) scene.remove(p);
+    pieces = []; active = null;
+    for (const x of list) {
+      const w = weld(x.geo);
+      addPiece('import', { geo: w.proxy, name: x.name, color: 'clay', src: { key: x.key, geo: x.geo, map: w.map, orig: x.geo.attributes.position.array.slice() } });
+    }
+    el.classList.add('editing');
+    $('scUse').textContent = '✔ Done sculpting'; $('scUse').title = 'Put the sculpted model back into your animation';
+    $('scBack').textContent = '✕ Cancel'; $('scBack').title = 'Go back without changing the model';
+    el.querySelector('.sc-title').textContent = title;
+    el.hidden = false; document.body.classList.add('sculpting');
+    setBrush('draw'); frameAll(); drawPieces();
+    running = true; loop();
+  }
+  function finishEdit() {
+    const res = { edited: [], added: [], removed: [] };
+    for (const p of pieces) {
+      p.updateMatrix();
+      if (p.userData.src) {
+        const g = p.userData.src.geo; writeBack(p, g);
+        if (!p.matrix.equals(new THREE.Matrix4())) g.applyMatrix4(p.matrix);
+        res.edited.push({ key: p.userData.src.key, geo: g });
+      } else {
+        const g = p.geometry.clone(); g.applyMatrix4(p.matrix);
+        res.added.push({ geo: g, color: COLORS[p.userData.color] || p.userData.color, name: p.userData.name });
+      }
+    }
+    const still = new Set(pieces.filter((p) => p.userData.src).map((p) => p.userData.src.key));
+    res.removed = edit.keys.filter((k) => !still.has(k));
+    const done = edit.onDone;
+    endEdit();
+    if (done) done(res);
+  }
+  function endEdit() {
+    for (const p of pieces) scene.remove(p);
+    pieces = edit.stash; active = edit.stashActive; for (const p of pieces) scene.add(p);
+    undoStack.length = 0; redoStack.length = 0; undoStack.push(...edit.stashUndo[0]); redoStack.push(...edit.stashUndo[1]);
+    edit = null; el.classList.remove('editing');
+    $('scUse').textContent = '➜ Use in animation'; $('scUse').title = 'Put this sculpt into your animation as a model';
+    $('scBack').textContent = '← Animation'; $('scBack').title = 'Go back to the animator';
+    el.querySelector('.sc-title').textContent = 'Sculpt';
+    drawPieces(); close();
+  }
 
   // ---- OBJ file: every piece as its own object, with the colour as a material name ----
   function toOBJ() {
@@ -383,6 +526,7 @@ export function createSculpt({ toast = () => {}, ask = async () => true, onUse =
   // ---- keeping it ----
   let saveTimer = null;
   function save() {
+    if (edit) return; // sculpting a model from the scene: nothing is kept until Done
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => idbPut({
       v: 1, pieces: pieces.map((p) => ({ kind: p.userData.kind, name: p.userData.name, color: p.userData.color, m: p.matrix.toArray(), pos: b64(p.geometry.attributes.position.array), idx: b64(p.geometry.index.array), big: p.geometry.index.array instanceof Uint32Array })),
@@ -442,6 +586,8 @@ export function createSculpt({ toast = () => {}, ask = async () => true, onUse =
     if (!started) { started = true; if (!(await loadSaved())) addPiece('sphere'); setBrush('draw'); frameAll(); drawPieces(); }
     running = true; loop();
   }
-  function close() { el.hidden = true; running = false; ring.visible = false; document.body.classList.remove('sculpting'); if (onClose) onClose(); }
-  return { open, close, isOpen: () => !el.hidden, toOBJ };
+  async function close() {
+    if (edit) { if (await ask('Leave without changing the model? The sculpting you did here is thrown away.', { yes: 'Leave', danger: true })) endEdit(); return; }
+    el.hidden = true; running = false; ring.visible = false; document.body.classList.remove('sculpting'); if (onClose) onClose(); }
+  return { open, openEdit, close, isOpen: () => !el.hidden, isEditing: () => !!edit, toOBJ };
 }

@@ -27,7 +27,9 @@ import { QUALITIES, SHAPES, videoSize, canWebCodecs, exportMP4, exportRecorder }
 import { buildPrompt, parseReply, runActions, COMMANDS } from './ai.js';
 import { ask, tell, saveFile, initDialog, dialogOpen } from './dialog.js';
 import * as cloud from './cloud.js';
-import { createSculpt } from './sculpt.js';
+import { createSculpt, geoToJSON, geoFromJSON } from './sculpt.js';
+import { startTour, tourIsOpen } from './tour.js';
+import { RIG_TYPES, RIG_ORDER, allPoints, allBones, isLeft, twin, autoFit, buildArmature, boneAtFace, buildMannequin, MANNEQUIN_POINTS } from './armature.js';
 
 const $ = (id) => document.getElementById(id);
 const VIDEO_ASPECT = 16 / 9;
@@ -246,6 +248,23 @@ function buildMob(obj) {
   setupJoints(obj, rig.J);
 }
 
+// general shapes (box, ball, cylinder…) in one plain color
+const SHAPE_GEOS = {
+  cube: () => new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), sphere: () => new THREE.SphereGeometry(0.5, 40, 24).translate(0, 0.5, 0),
+  cylinder: () => new THREE.CylinderGeometry(0.5, 0.5, 1, 40).translate(0, 0.5, 0), cone: () => new THREE.ConeGeometry(0.5, 1, 40).translate(0, 0.5, 0),
+  capsule: () => new THREE.CapsuleGeometry(0.35, 0.6, 8, 24).translate(0, 0.65, 0), torus: () => new THREE.TorusGeometry(0.4, 0.14, 20, 48).rotateX(-Math.PI / 2).translate(0, 0.14, 0),
+  plane: () => new THREE.BoxGeometry(4, 0.04, 4).translate(0, 0.02, 0),
+};
+const SHAPE_NAMES = { cube: 'Box', sphere: 'Ball', cylinder: 'Cylinder', cone: 'Cone', capsule: 'Capsule', torus: 'Ring', plane: 'Floor' };
+function buildShape(obj) {
+  const mesh = new THREE.Mesh((SHAPE_GEOS[obj.data.shape] || SHAPE_GEOS.cube)(), new THREE.MeshStandardMaterial({ color: obj.data.color || '#8a9bb5', roughness: 0.6 }));
+  obj.root = new THREE.Group(); obj.root.add(mesh);
+  obj.kind = 'object';
+  registerNode(obj.id + '/root', obj.root);
+  obj.joints = { root: obj.id + '/root' };
+  obj.parts = [{ nodeId: obj.id + '/root', label: 'Whole thing' }];
+  markPick(obj.root, obj.id, obj.id + '/root');
+}
 function buildBlock(obj) {
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), blockMaterials(obj.data.blockType));
   mesh.position.y = 0.5;
@@ -396,6 +415,14 @@ function dataURLToBuffer(url) {
   return buf.buffer;
 }
 async function loadModelFile(data) {
+  const model = await loadModelRaw(data);
+  // every piece gets a name that stays the same (m0, m1…), then sculpting done in the app is put on top
+  let i = 0; model.traverse((m) => { if (m.isMesh) m.userData.sculptKey = 'm' + i++; });
+  if (data.sculpted) applySculpted(model, data.sculpted);
+  return model;
+}
+async function loadModelRaw(data) {
+  if (data.builtin === 'mannequin') return buildMannequin(data.color, data.accent);
   const fmt = data.format || 'glb';
   const buf = dataURLToBuffer(data.model);
   if (fmt === 'fbx') return new FBXLoader().parse(buf, '');
@@ -403,9 +430,42 @@ async function loadModelFile(data) {
   const gltf = await new Promise((res, rej) => new GLTFLoader().parse(buf, '', res, rej));
   return gltf.scene;
 }
+// sculpted pieces are kept in the model's own space: { meshes: { m0: geometry, m3: { removed: true }, add1: { …, color } } }
+function applySculpted(model, patch) {
+  model.updateMatrixWorld(true);
+  const byKey = new Map(); model.traverse((m) => { if (m.isMesh) byKey.set(m.userData.sculptKey, m); });
+  for (const [key, j] of Object.entries(patch.meshes || {})) {
+    const old = byKey.get(key);
+    if (old) old.parent.remove(old);
+    if (j.removed) continue;
+    const mat = old ? old.material : new THREE.MeshStandardMaterial({ color: j.color || '#c9a58a', roughness: 0.6 });
+    const m = new THREE.Mesh(geoFromJSON(j), mat); m.name = old ? old.name : j.name || key;
+    m.userData.sculptKey = key; model.add(m);
+  }
+}
+// the model's pieces as they look now, in the model's own space (for sculpting)
+function modelPieces(model) {
+  model.updateMatrixWorld(true);
+  const inv = model.matrixWorld.clone().invert(), out = [], v = new THREE.Vector3();
+  model.traverse((m) => {
+    if (!m.isMesh) return;
+    const g = new THREE.BufferGeometry(), src = m.geometry;
+    for (const [k, a] of Object.entries(src.attributes)) if (!['skinIndex', 'skinWeight'].includes(k)) g.setAttribute(k, a.clone());
+    if (src.index) g.setIndex(src.index.clone()); else g.setIndex([...Array(src.attributes.position.count).keys()]);
+    for (const gr of src.groups) g.addGroup(gr.start, gr.count, gr.materialIndex);
+    if (m.isSkinnedMesh) { m.skeleton.update(); const P = g.attributes.position; for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(src.attributes.position, i); m.applyBoneTransform(i, v); P.setXYZ(i, v.x, v.y, v.z); } }
+    g.applyMatrix4(inv.clone().multiply(m.matrixWorld));
+    if (!g.attributes.normal) g.computeVertexNormals();
+    out.push({ key: m.userData.sculptKey, geo: g, name: m.name || 'Piece' });
+  });
+  return out;
+}
 async function buildModel(obj) {
   const model = await loadModelFile(obj.data);
   model.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; if (o.isSkinnedMesh) o.frustumCulled = false; } });
+  // a rig can turn the model so its front faces +z (the "which way is front" step)
+  const arm = obj.data.armature;
+  if (arm && arm.face) { model.rotation.y = arm.face; model.updateMatrixWorld(true); }
   const box = new THREE.Box3().setFromObject(model);
   const size = box.getSize(new THREE.Vector3());
   const big = Math.max(size.x, size.y, size.z) || 1;
@@ -419,9 +479,21 @@ async function buildModel(obj) {
   // number the pieces and bones as they are in the file, so joints set by hand find them again next time
   let ri = 0, rb = 0;
   model.traverse((o) => { if (o.isMesh) o.userData.rawIndex = ri++; if (o.isBone) o.userData.rawBone = rb++; });
-  obj._model = model;
+  obj._model = model; obj.armature = false;
+  // rigged with an armature (bones placed step by step): the model is tied to real bones
+  if (arm && arm.points && !arm.editing && RIG_TYPES[arm.type]) {
+    const r = buildArmature(holder, model, arm);
+    obj.kind = 'rigged'; obj.family = arm.type; obj.quad = arm.type === 'quad'; obj.F = new THREE.Quaternion(); obj.armature = true;
+    obj.k = 1;
+    if (r.joints.body && (arm.type === 'quad' || arm.type === 'bird')) { r.joints.body.updateWorldMatrix(true, false); obj.k = Math.max(0.6, Math.min(2.2, r.joints.body.getWorldPosition(new THREE.Vector3()).y / 0.9)); }
+    obj.scanLabel = RIG_TYPES[arm.type].icon + ' ' + RIG_TYPES[arm.type].label + ' rig · ' + Object.keys(r.joints).length + ' bones';
+    setupJoints(obj, { root: obj.root, ...r.joints }, 'near');
+    markPick(obj.root, obj.id, '@skin');
+    return;
+  }
   const rig = obj.data.rig;
-  const scan = rig && rig.joints ? applyRig(model, rig) : scanModel(model, { texSize });
+  const asObject = obj.data.asObject || (arm && (!arm.points || arm.editing));
+  const scan = asObject ? { kind: 'object', label: '📦 Object', F: new THREE.Quaternion() } : rig && rig.joints ? applyRig(model, rig) : scanModel(model, { texSize });
   // the joint tool can also just change the body type or which way is front
   if (rig && !rig.joints && scan.kind !== 'object') {
     if (rig.family) { scan.family = rig.family; scan.label = familyLabel(rig.family); }
@@ -455,6 +527,7 @@ async function addObject(type, data = {}, id = null, select = true) {
   if (type === 'pixel') { obj.name = data.name || 'Minecraft guy ' + n; await buildCharacter(obj); }
   if (type === 'blocky') { obj.name = data.name || 'Roblox guy ' + n; await buildCharacter(obj); }
   if (type === 'block') { obj.name = data.name || 'Block'; buildBlock(obj); }
+  if (type === 'shape') { obj.name = data.name || SHAPE_NAMES[data.shape] || 'Shape'; buildShape(obj); }
   if (type === 'model') { obj.name = data.name || 'Model'; await buildModel(obj); }
   if (type === 'mob') { obj.data.mob = obj.data.mob || 'dog'; obj.name = data.name || MOBS[obj.data.mob].label; buildMob(obj); }
   if (type === 'build') { obj.name = data.name || 'Build'; buildBuild(obj); }
@@ -859,7 +932,10 @@ async function restoreObjects(u) {
     for (const k of ['faces', 'glow', 'color', 'range']) if (o.data[k] !== r.data[k]) { o.data[k] = r.data[k]; look = true; }
     if (look) { if (o.type === 'light') updateLightLook(o); else applyLook(o); }
     // joints changed with the joint tool
-    if (o.type === 'model' && o.data.rig !== r.data.rig) { if (r.data.rig) o.data.rig = r.data.rig; else delete o.data.rig; await rebuildModelObj(o, false); }
+    if (o.type === 'model' && ['rig', 'armature', 'asObject', 'model', 'format', 'sculpted'].some((k) => o.data[k] !== r.data[k])) {
+      for (const k of ['rig', 'armature', 'asObject', 'model', 'format', 'sculpted']) { if (r.data[k] !== undefined) o.data[k] = r.data[k]; else delete o.data[k]; }
+      await rebuildModelObj(o, false);
+    }
   }
   const order = u.objs.map((r) => r.id); objects.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
   for (const [id, t] of Object.entries(u.rest || {})) if (nodes.has(id)) restPose.set(id, t);
@@ -984,6 +1060,7 @@ canvas.addEventListener('pointerup', (e) => {
   if (moved > 6 || e.button !== 0) return;
   rayFrom(e);
   if (drawingPath) { addPathPoint(); return; }
+  if (rw.obj) return; // the rig steps handle their own clicks
   if (jt.mode && jtObj()) {
     // the joint tool waits for a click on the model
     const obj = jtObj(), list = []; obj.root.traverse((m) => { if (m.isMesh) { if (m.isSkinnedMesh) m.boundingSphere = null; list.push(m); } });
@@ -1018,6 +1095,7 @@ canvas.addEventListener('pointerup', (e) => {
     if (!wholeGroupPicked && !insideAlready && them.length > 1) { selectMany(them); return; }
   }
   if (nodeId === '@near') { const j = nearestJoint(obj, hit.point); nodeId = (!j || j === 'body') ? obj.joints.root : obj.joints[j]; }
+  if (nodeId === '@skin') { const j = boneAtFace(hit.object, hit.face); nodeId = (!j || j === 'body') ? obj.joints.root : obj.joints[j]; }
   if (obj && selected && !multi.length && selected.nodeId === nodeId && nodeId === obj.joints.root && obj.joints.body) nodeId = obj.joints.body;
   selectNode(nodeId);
 });
@@ -1157,6 +1235,7 @@ function draw() {
   resize();
   fitCamRange(editCam, editCam.position.distanceTo(state.view === 'shot' ? freeTarget : orbit.target)); checkLost();
   for (const b of selBoxes.children) b.update();
+  if (rw.obj && !$('rigPanel').hidden) rwTag();
   const w = canvas.clientWidth, h = canvas.clientHeight;
   if (state.view === 'shot') {
     editorStuff(false); gizmoHelper.visible = !!gizmo.object;
@@ -1748,7 +1827,7 @@ function updateSelUI() {
   $('secLook').hidden = cam || many || (obj && ['light', 'block', 'build'].includes(obj.type));
   const lightOnly = !many && obj && obj.type === 'light';
   $('secLight').hidden = !lightOnly; if (lightOnly) updateLightUI();
-  $('secTex').hidden = cam || !texTargets().length || list.some((o) => o.type !== 'block' && o.type !== 'model');
+  $('secTex').hidden = cam || !texTargets().length || list.some((o) => o.type !== 'block' && o.type !== 'model' && o.type !== 'shape');
   if (!$('secTex').hidden) updateTexUI();
   $('secGlow').hidden = cam || !list.some((o) => o.type !== 'light');
   if (!$('secGlow').hidden) updateGlowUI();
@@ -1872,10 +1951,287 @@ async function setRig(obj, rig, msg) {
   if (msg) toast(msg);
 }
 function jtRoles(fam) { return FAMILY_ROLES[fam] || FAMILY_ROLES.quad; }
+// ===========================================================================
+// Rigging step by step (armatures, js/armature.js): put a skeleton inside a model,
+// move each point to the right place, then the model is tied to the bones.
+// ===========================================================================
+const rw = { obj: null };                 // the rig steps that are open now (rw.obj = the model being rigged)
+const rwGroup = new THREE.Group(); editorOnly.add(rwGroup);
+const rwBall = new THREE.SphereGeometry(1, 16, 12);
+const rwMats = {
+  todo: new THREE.MeshBasicMaterial({ color: 0xf0b429, depthTest: false, transparent: true, opacity: 0.95 }),
+  done: new THREE.MeshBasicMaterial({ color: 0x3ecf8e, depthTest: false, transparent: true, opacity: 0.95 }),
+  now: new THREE.MeshBasicMaterial({ color: 0xff3b5c, depthTest: false, transparent: true, opacity: 1 }),
+  twin: new THREE.MeshBasicMaterial({ color: 0x9aa4b8, depthTest: false, transparent: true, opacity: 0.8 }),
+};
+const rwLineMat = new THREE.LineBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true, opacity: 0.85 });
+const xray = new THREE.MeshStandardMaterial({ color: 0x8fa3c0, transparent: true, opacity: 0.38, depthWrite: false, side: THREE.DoubleSide, roughness: 0.8 });
+const rigHolder = (obj) => obj._model.parent;
+
+// the steps: "which way is front", then each point (left side only while Mirror is on)
+function rwSteps() {
+  const ids = Object.keys(RIG_TYPES[rw.type].points);
+  const out = ['@face'];
+  for (const id of ids) { out.push(id); if (!rw.mirror && isLeft(id)) out.push(twin(id)); }
+  return out;
+}
+const rwPoint = (id) => allPoints(rw.type).find((p) => p.id === id);
+
+// all the model's points in holder space (a sample of them for very big models)
+function modelVerts(obj) {
+  const holder = rigHolder(obj); holder.updateMatrixWorld(true);
+  const inv = holder.matrixWorld.clone().invert(), out = [], v = new THREE.Vector3();
+  let total = 0; obj._model.traverse((m) => { if (m.isMesh) total += m.geometry.attributes.position.count; });
+  const step = Math.max(1, Math.floor(total / 60000));
+  obj._model.traverse((m) => {
+    if (!m.isMesh) return;
+    const P = m.geometry.attributes.position, M = inv.clone().multiply(m.matrixWorld);
+    for (let i = 0; i < P.count; i += step) { v.fromBufferAttribute(P, i); if (m.isSkinnedMesh) m.applyBoneTransform(i, v); v.applyMatrix4(M); out.push(v.x, v.y, v.z); }
+  });
+  return new Float32Array(out);
+}
+
+async function startRig(obj, type, { fresh = false } = {}) {
+  if (rw.obj) return;
+  if (!RIG_TYPES[type]) type = 'humanoid';
+  stop(); setView('free'); jtSetMode(null);
+  pushUndo();
+  const old = obj.data.armature && obj.data.armature.points && obj.data.armature.type === type ? obj.data.armature : null;
+  obj.data = { ...obj.data, armature: { type, face: (obj.data.armature && obj.data.armature.face) || 0, points: old ? old.points : null, editing: true } };
+  delete obj.data.asObject;
+  await rebuildModelObj(obj, false);
+  selectNode(null); gizmo.detach(); gizmoHelper.visible = false;
+  Object.assign(rw, { obj, type, fresh, mirror: !old || old.mirror !== false, step: 0, pts: new Map(), skipped: new Set(), prevArm: fresh ? null : obj.data.armature, hidden: [],
+    cam: { p: editCam.position.clone(), t: orbit.target.clone() } });
+  for (const o of objects) if (o !== obj && o.root.visible) { o.root.visible = false; rw.hidden.push(o); }
+  rwPrepare(old);
+  $('rigPanel').hidden = false; document.body.classList.add('rigging');
+  if (old) rw.step = 1;
+  rwShow();
+  toast(fresh ? '🦴 Let’s rig it. Follow the steps on the right.' : '🦴 Move any point, then press Done.');
+}
+// after the model is (re)built: see-through look, points placed, camera in front
+function rwPrepare(old) {
+  const obj = rw.obj;
+  obj._model.traverse((m) => { if (m.isMesh) { m.userData.realMat = m.material; m.material = xray; } });
+  const holder = rigHolder(obj); holder.updateMatrixWorld(true);
+  const verts = modelVerts(obj);
+  const box = new THREE.Box3(); for (let i = 0; i < verts.length; i += 3) box.expandByPoint(new THREE.Vector3(verts[i], verts[i + 1], verts[i + 2]));
+  rw.box = box; rw.H = box.getSize(new THREE.Vector3()).y * holder.getWorldScale(new THREE.Vector3()).y;
+  rw.pts.clear(); rw.skipped.clear();
+  if (old) {
+    for (const [id, v] of Object.entries(old.points)) { if (v) rw.pts.set(id, obj._model.localToWorld(new THREE.Vector3().fromArray(v))); else rw.skipped.add(id); }
+  } else {
+    const fit = autoFit(rw.type, verts, box);
+    for (const [id, v] of Object.entries(fit)) rw.pts.set(id, holder.localToWorld(v.clone()));
+  }
+  rwView();
+  rwDraw();
+}
+function rwView() {
+  const holder = rigHolder(rw.obj), q = holder.getWorldQuaternion(new THREE.Quaternion());
+  const c = holder.localToWorld(rw.box.getCenter(new THREE.Vector3())), size = rw.box.getSize(new THREE.Vector3()).multiply(holder.getWorldScale(new THREE.Vector3()));
+  const view = RIG_TYPES[rw.type].view, big = Math.max(size.x, size.y, size.z);
+  const dir = view === 'side' ? new THREE.Vector3(1, 0.08, 0.15) : view === 'top' ? new THREE.Vector3(0.15, 1.2, 0.6) : new THREE.Vector3(0, 0.05, 1);
+  orbit.target.copy(c); editCam.position.copy(c).add(dir.normalize().applyQuaternion(q).multiplyScalar(big * 1.9 + 0.5)); orbit.update();
+}
+// mirror a point from one side to the other (the model's middle is x = 0 in holder space)
+function rwMirrorOf(v) {
+  const holder = rigHolder(rw.obj), l = holder.worldToLocal(v.clone()); l.x = -l.x; return holder.localToWorld(l);
+}
+function rwSet(id, v) {
+  rw.pts.set(id, v.clone()); rw.skipped.delete(id);
+  const t = isLeft(id) ? twin(id) : /R$/.test(id) && rwPoint(id.replace(/R$/, 'L')) ? id.replace(/R$/, 'L') : null;
+  if (rw.mirror && t && rwPoint(t)) { rw.pts.set(t, rwMirrorOf(v)); rw.skipped.delete(t); }
+  rwDraw();
+}
+function rwDraw() {
+  rwGroup.clear();
+  const steps = rwSteps(), cur = steps[rw.step], idx = (id) => steps.indexOf(id);
+  const r = Math.max(0.012, rw.H * 0.018);
+  for (const pt of allPoints(rw.type)) {
+    if (rw.skipped.has(pt.id) || !rw.pts.has(pt.id)) continue;
+    const isTwin = rw.mirror && pt.mirrorOf;
+    const mat = pt.id === cur ? rwMats.now : isTwin ? rwMats.twin : idx(pt.id) >= 0 && idx(pt.id) < rw.step ? rwMats.done : rwMats.todo;
+    const m = new THREE.Mesh(rwBall, mat); m.position.copy(rw.pts.get(pt.id)); m.scale.setScalar(pt.id === cur ? r * 1.6 : r);
+    m.renderOrder = 20; m.userData.rigPoint = pt.id; rwGroup.add(m);
+  }
+  const seg = [];
+  for (const [, h, tips] of allBones(rw.type)) {
+    if (!rw.pts.has(h) || rw.skipped.has(h)) continue;
+    const t = tips.find((x) => rw.pts.has(x) && !rw.skipped.has(x)); if (!t) continue;
+    seg.push(rw.pts.get(h), rw.pts.get(t));
+  }
+  if (seg.length) { const l = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(seg), rwLineMat); l.renderOrder = 19; rwGroup.add(l); }
+}
+function rwShow() {
+  const T = RIG_TYPES[rw.type], steps = rwSteps(), cur = steps[rw.step];
+  $('rpTitle').textContent = T.icon + ' ' + T.label + ' rig';
+  $('rpStep').textContent = 'Step ' + (rw.step + 1) + ' of ' + steps.length;
+  $('rpBar').style.width = ((rw.step + 1) / steps.length * 100) + '%';
+  const face = cur === '@face', pt = face ? null : rwPoint(cur);
+  $('rpLabel').textContent = face ? 'Which way is the front?' : pt.label;
+  $('rpHint').textContent = face
+    ? (T.view === 'front' ? 'The model should look at you, with its left hand on your right. If it does not, turn it.' : T.view === 'side' ? 'You see the model from its left side: its head should point to the left of the screen. If it does not, turn it.' : 'The head should point towards you. If it does not, turn it.')
+    : pt.hint + ' Click on the model there, or drag the red dot.';
+  $('rpFace').hidden = !face;
+  $('rpSkip').hidden = face || !pt.optional;
+  $('rpSkip').textContent = pt && rw.skipped.has(cur) ? 'Put it back' : 'It has none';
+  $('rpBack').disabled = rw.step === 0;
+  $('rpNext').textContent = rw.step === steps.length - 1 ? '✔ Done' : 'Next ▶';
+  $('rpMirror').checked = rw.mirror;
+  const list = $('rpList'); list.innerHTML = '';
+  steps.forEach((id, i) => {
+    const b = document.createElement('button');
+    b.textContent = id === '@face' ? 'Front' : rwPoint(id).label;
+    b.className = (i === rw.step ? 'on ' : '') + (rw.skipped.has(id) ? 'skip' : i < rw.step ? 'done' : '');
+    b.onclick = () => { rw.step = i; rwShow(); rwDraw(); };
+    list.appendChild(b);
+  });
+  rwDraw();
+}
+function rwGo(d) {
+  const steps = rwSteps();
+  if (rw.step + d >= steps.length) { finishRig(); return; }
+  rw.step = Math.max(0, Math.min(steps.length - 1, rw.step + d)); rwShow();
+}
+async function rwTurn(angle) {
+  const obj = rw.obj, a = obj.data.armature;
+  obj.data = { ...obj.data, armature: { ...a, face: ((a.face || 0) + angle) % (Math.PI * 2), points: null } };
+  await rebuildModelObj(obj, false); selectNode(null);
+  rwPrepare(null); rwShow();
+}
+function rwTag() {
+  const cur = rwSteps()[rw.step], tag = $('rpTag');
+  if (cur === '@face' || !rw.pts.has(cur) || rw.skipped.has(cur)) { tag.hidden = true; return; }
+  const s = blocky.toScreen(rw.pts.get(cur).toArray()), r = $('viewport').getBoundingClientRect();
+  tag.hidden = false; tag.textContent = rwPoint(cur).label; tag.style.left = (s.x - r.left) + 'px'; tag.style.top = (s.y - r.top) + 'px';
+}
+async function finishRig() {
+  const obj = rw.obj; if (!obj) return;
+  const pts = {};
+  for (const pt of allPoints(rw.type)) {
+    const v = rw.pts.get(pt.id);
+    pts[pt.id] = !v || rw.skipped.has(pt.id) ? null : obj._model.worldToLocal(v.clone()).toArray().map((x) => +x.toFixed(5));
+  }
+  if (!pts.body) { tell('The middle of the body is needed. Please place it.'); return; }
+  const face = obj.data.armature.face || 0;
+  endRig();
+  obj.data = { ...obj.data, armature: { type: rw.type, face, points: pts, mirror: rw.mirror } };
+  delete obj.data.rig; delete obj.data.asObject;
+  await rebuildModelObj(obj, true);
+  toast('✅ Rigged! Pick a ready-made move (walk, run…) or click any part of the body to pose it.');
+  if ($('secMoves')) $('secMoves').open = true;
+  rw.obj = null;
+}
+function endRig() {
+  const obj = rw.obj;
+  for (const o of rw.hidden) o.root.visible = true;
+  if (obj && obj._model) obj._model.traverse((m) => { if (m.isMesh && m.userData.realMat) { m.material = m.userData.realMat; delete m.userData.realMat; } });
+  rwGroup.clear(); $('rigPanel').hidden = true; $('rpTag').hidden = true; document.body.classList.remove('rigging');
+  editCam.position.copy(rw.cam.p); orbit.target.copy(rw.cam.t); orbit.update();
+}
+async function cancelRig() {
+  const obj = rw.obj; if (!obj) return;
+  endRig(); rw.obj = null;
+  if (rw.prevArm && rw.prevArm.points) obj.data = { ...obj.data, armature: { ...rw.prevArm, editing: undefined } };
+  else { obj.data = { ...obj.data, asObject: true }; delete obj.data.armature; }
+  await rebuildModelObj(obj, true);
+  toast(rw.prevArm ? 'Rig left as it was' : '📦 Kept as an object. You can rig it later in 🦴 Rig.');
+}
+function rigKey(e) {
+  if (e.key === 'Escape') cancelRig();
+  else if (e.key === 'Enter' || e.key === 'ArrowRight') rwGo(1);
+  else if (e.key === 'ArrowLeft') rwGo(-1);
+}
+// clicks and drags on the 3D view while rigging: drag a dot, or click on the model to put the current point inside it there
+let rwDrag = null, rwDown = null;
+canvas.addEventListener('pointerdown', (e) => {
+  if (!rw.obj || e.button !== 0) return;
+  rayFrom(e);
+  const h = raycaster.intersectObjects(rwGroup.children.filter((m) => m.isMesh), false)[0];
+  if (h) {
+    e.stopImmediatePropagation(); orbit.enabled = false; canvas.setPointerCapture(e.pointerId);
+    const id = h.object.userData.rigPoint, steps = rwSteps();
+    const si = steps.indexOf(id) >= 0 ? steps.indexOf(id) : steps.indexOf(id.replace(/R$/, 'L'));
+    if (si >= 0 && si !== rw.step) { rw.step = si; rwShow(); }
+    rwDrag = { id, plane: new THREE.Plane().setFromNormalAndCoplanarPoint(editCam.getWorldDirection(new THREE.Vector3()).negate(), rw.pts.get(id)) };
+    return;
+  }
+  rwDown = { x: e.clientX, y: e.clientY };
+}, { capture: true });
+canvas.addEventListener('pointermove', (e) => {
+  if (!rwDrag) return;
+  rayFrom(e); const v = raycaster.ray.intersectPlane(rwDrag.plane, new THREE.Vector3());
+  if (v) rwSet(rwDrag.id, v);
+});
+canvas.addEventListener('pointerup', (e) => {
+  if (rwDrag) { rwDrag = null; orbit.enabled = true; return; }
+  if (!rw.obj || !rwDown) return;
+  const moved = Math.hypot(e.clientX - rwDown.x, e.clientY - rwDown.y); rwDown = null;
+  if (moved > 6) return;
+  const cur = rwSteps()[rw.step]; if (cur === '@face') return;
+  rayFrom(e);
+  const list = []; rw.obj._model.traverse((m) => { if (m.isMesh) list.push(m); });
+  const hits = raycaster.intersectObjects(list, false);
+  if (!hits.length) { toast('Click on the model itself'); return; }
+  // inside the body: halfway between where the click goes in and where it comes out
+  const a = hits[0].point, b = hits.find((x) => x.distance > hits[0].distance + rw.H * 0.004);
+  rwSet(cur, b ? a.clone().lerp(b.point, 0.5) : a);
+  setTimeout(() => { if (rw.obj && rwSteps()[rw.step] === cur) rwGo(1); }, 220);
+});
+$('rpNext').onclick = () => rwGo(1);
+$('rpBack').onclick = () => rwGo(-1);
+$('rpSkip').onclick = () => {
+  const cur = rwSteps()[rw.step], t = isLeft(cur) ? twin(cur) : null;
+  if (rw.skipped.has(cur)) { rw.skipped.delete(cur); if (t) rw.skipped.delete(t); rwShow(); return; }
+  rw.skipped.add(cur); if (t && rw.mirror) rw.skipped.add(t);
+  // a missing start means the parts after it are missing too (no tail start = no tail)
+  const chains = { tail: ['tail2', 'tailEnd'], tail2: [], finL: ['finTipL'], wingL: ['wingTipL'] };
+  for (const x of chains[cur] || []) { rw.skipped.add(x); if (isLeft(x) && rw.mirror) rw.skipped.add(twin(x)); }
+  rwGo(1);
+};
+$('rpMirror').onchange = (e) => {
+  const cur = rwSteps()[rw.step];
+  rw.mirror = e.target.checked;
+  if (rw.mirror) for (const pt of allPoints(rw.type)) if (pt.mirrorOf && rw.pts.has(pt.mirrorOf)) rw.pts.set(pt.id, rwMirrorOf(rw.pts.get(pt.mirrorOf)));
+  const steps = rwSteps(); rw.step = Math.max(0, steps.indexOf(cur) >= 0 ? steps.indexOf(cur) : steps.indexOf(cur.replace(/R$/, 'L'))); rwShow();
+};
+$('rpAuto').onclick = () => { rwPrepare(null); rwShow(); toast('Points placed again by the app'); };
+$('rpTurnL').onclick = () => rwTurn(Math.PI / 2);
+$('rpTurnR').onclick = () => rwTurn(-Math.PI / 2);
+$('rpTurn180').onclick = () => rwTurn(Math.PI);
+$('rpCancel').onclick = cancelRig;
+$('rpDone').onclick = finishRig;
+$('rpView').onclick = rwView;
+
+// ---- the 🦴 Rig box in the right panel ----
+$('rigType').innerHTML = RIG_ORDER.map((t) => `<option value="${t}">${RIG_TYPES[t].icon} ${RIG_TYPES[t].long}</option>`).join('');
+function updateRigBox(obj) {
+  const arm = obj.data.armature, rigged = !!(arm && arm.points);
+  $('rigStartRow').hidden = rigged; $('rigEditRow').hidden = !rigged;
+  $('jtOld').hidden = rigged;
+  if (rigged) $('rigInfo').textContent = 'Rigged with the ' + RIG_TYPES[arm.type].label.toLowerCase() + ' rig (' + Object.keys(obj.joints).length + ' bones). Its ready-made moves are in 🏃 Moves. Click any part of the body to pose it.';
+  else {
+    $('rigInfo').textContent = obj.kind === 'object' ? 'This is an object. To make it move like a body, give it a rig: pick a type, then place the bones step by step.' : 'The app found these joints by itself (' + obj.scanLabel + '). For better bending, give it a rig and place the bones yourself.';
+    $('rigType').value = obj.kind !== 'object' && RIG_TYPES[familyOf(obj)] ? familyOf(obj) : $('rigType').value;
+  }
+}
+$('rigSculpt').onclick = () => { const o = jtObj(); if (o) sculptModel(o); };
+$('rigStart').onclick = () => { const o = jtObj(); if (o) startRig(o, $('rigType').value, { fresh: !(o.data.armature && o.data.armature.points) }); };
+$('rigEdit').onclick = () => { const o = jtObj(); if (o && o.data.armature) startRig(o, o.data.armature.type); };
+$('rigRemove').onclick = async () => {
+  const o = jtObj(); if (!o) return;
+  if (!await ask('Take the rig out? The model becomes an object again, and its moves are removed.', { yes: 'Remove rig', danger: true })) return;
+  pushUndo(); o.data = { ...o.data, asObject: true }; delete o.data.armature; await rebuildModelObj(o); toast('Rig removed');
+};
+
 function updateJointTool() {
   const obj = jtObj(), sec = $('secJoints');
   sec.hidden = !obj;
   if (!obj) { jtSetMode(null); jtMarkers.clear(); return; }
+  updateRigBox(obj);
+  if (obj.armature) { jtSetMode(null); jtMarkers.clear(); return; }
   const fam = familyOf(obj), rig = rigFromObject(obj);
   $('jtFamily').value = fam;
   const names = Object.keys(rig.joints);
@@ -2305,13 +2661,32 @@ $('btnClips').onclick = async () => {
   tell('⚠️ Found ' + list.length + ' place(s) where things pass through each other:\n' + lines.join('\n') + (list.length > 12 ? '\n…and more.' : '') + '\nMove the red line to those frames to fix them.');
 };
 $('addPixel').onclick = () => addAndPlace('pixel', {});
+const PERSON_COLORS = [['#d9b48f', '#3d4250'], ['#8fa8c8', '#2c3340'], ['#c98f7a', '#40362c'], ['#a3c48f', '#33402c'], ['#c8b4e0', '#3a3348']];
+function addPerson(pos = null, name = null) {
+  const n = objects.filter((o) => o.data.builtin === 'mannequin').length, [color, accent] = PERSON_COLORS[n % PERSON_COLORS.length];
+  return addAndPlace('model', { builtin: 'mannequin', color, accent, name: name || 'Person ' + (n + 1), armature: { type: 'humanoid', face: 0, points: MANNEQUIN_POINTS, mirror: true } }, pos);
+}
+$('addPerson').onclick = () => addPerson();
+$('addShape').onclick = () => addAndPlace('shape', { shape: $('shapeType').value, color: $('shapeColor').value });
+$('addSculpt').onclick = () => openSculpt();
 $('addBlocky').onclick = () => addAndPlace('blocky', {});
 for (const m of ['dog', 'golem', 'villager', 'cat', 'horse', 'bird', 'chicken', 'fish', 'snake', 'spider', 'bee']) $('add' + m[0].toUpperCase() + m.slice(1)).onclick = () => addAndPlace('mob', { mob: m });
 $('addBlock').onclick = () => addAndPlace('block', { blockType: $('blockType').value, name: $('blockType').selectedOptions[0].text + ' block' });
 $('addUpload').onclick = () => $('fileUpload').click();
 $('fileUpload').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) handleFile(f); };
 
-async function handleFile(f) {
+// the question after picking a 3D file: an object, or something to rig (and which skeleton)?
+$('upRigType').innerHTML = RIG_ORDER.map((t) => `<option value="${t}">${RIG_TYPES[t].icon} ${RIG_TYPES[t].long}</option>`).join('');
+function askUploadKind(name) {
+  return new Promise((res) => {
+    $('upFile').textContent = name; $('uploadModal').hidden = false;
+    const done = (v) => { $('uploadModal').hidden = true; $('upGo').onclick = $('upCancel').onclick = null; res(v); };
+    $('upGo').onclick = () => { const k = document.querySelector('input[name=upKind]:checked').value; done({ kind: k, type: $('upRigType').value }); };
+    $('upCancel').onclick = () => done(null);
+  });
+}
+$('upRigType').onfocus = () => { document.querySelector('input[name=upKind][value=rig]').checked = true; };
+async function handleFile(f, preset = null) {
   const ext = f.name.split('.').pop().toLowerCase();
   const base = f.name.replace(/\.[^.]+$/, '');
   try {
@@ -2320,10 +2695,16 @@ async function handleFile(f) {
       const obj = await addAndPlace('pixel', { skin: url, skinOriginal: url, name: base });
       toast('🟩 Skin found! Made a Minecraft guy' + (obj.slim ? ' (slim arms)' : '') + ' with it.');
     } else if (['glb', 'gltf', 'fbx', 'obj'].includes(ext)) {
-      toast('🔍 Scanning ' + f.name + '…');
+      const choice = preset || await askUploadKind(f.name);
+      if (!choice) return;
+      toast('🔍 Opening ' + f.name + '…');
       const url = await fileToDataURL(f);
-      const obj = await addAndPlace('model', { model: url, format: ext === 'gltf' ? 'glb' : ext, name: base });
-      toast(obj.kind === 'object' ? '📦 Added as an object (no body parts found). You can move, turn and resize it.' : '✅ Found: ' + obj.scanLabel + '. Ready-made moves work on it!');
+      const data = { model: url, format: ext === 'gltf' ? 'glb' : ext, name: base };
+      if (choice.kind === 'object') data.asObject = true;
+      const obj = await addAndPlace('model', data);
+      if (choice.kind === 'rig') { await startRig(obj, choice.type, { fresh: true }); return; }
+      if (choice.kind === 'object') toast('📦 Added as an object. You can move, turn and resize it.');
+      else toast(obj.kind === 'object' ? '📦 No body parts found, so it is an object. To animate it, use 🦴 Rig it step by step on the right.' : '✅ Found: ' + obj.scanLabel + '. Ready-made moves work on it!');
     } else if (['mp3', 'wav', 'ogg', 'm4a', 'aac', 'webm'].includes(ext) || f.type.startsWith('audio')) {
       await addSound(f);
     } else tell('Please use a .glb, .fbx, .obj model, a .png skin, or a sound file.');
@@ -2533,7 +2914,7 @@ function setSkyTime(h, { save = false } = {}) {
 
 // ---- textures on the faces of blocks (and on uploaded models) ----
 const texFaces = new Set([0, 1, 2, 3, 4, 5]);
-const texTargets = () => selObjs().filter((o) => o.type === 'block' || (o.type === 'model' && o.kind === 'object') || o.type === 'model');
+const texTargets = () => selObjs().filter((o) => o.type === 'block' || o.type === 'model' || o.type === 'shape');
 function defaultFaceTex(o, i) {
   const t = o.data.blockType;
   if (t === 'grass') return [ 'grassSide', 'grassSide', 'grassTop', 'dirt', 'grassSide', 'grassSide' ][i];
@@ -2663,11 +3044,25 @@ $('pipToggle').onchange = updatePip;
 $('pip').onclick = () => setView('shot');
 
 // ===========================================================================
+// Modes: General (any style), Minecraft, Roblox. The mode changes what the Add panel shows and the floor.
+// ===========================================================================
+const floorGrey = new THREE.MeshStandardMaterial({ color: 0x6f737c, roughness: 0.95 }), floorGrass = ground.material;
+function setAppMode(m) {
+  if (!['general', 'minecraft', 'roblox'].includes(m)) m = 'general';
+  state.mode = m; document.body.dataset.mode = m; $('modeSel').value = m;
+  ground.material = m === 'general' ? floorGrey : floorGrass;
+  grid.material.opacity = m === 'general' ? 0.22 : 0.12;
+}
+// projects saved before there were modes: guess from what is in them
+const guessMode = (p) => { const t = (p.objects || []).map((o) => o.type); return t.includes('pixel') || t.includes('block') || t.includes('build') ? 'minecraft' : t.includes('blocky') ? 'roblox' : 'general'; };
+$('modeSel').onchange = (e) => { setAppMode(e.target.value); changed(); toast({ general: 'General mode: any style of animation', minecraft: 'Minecraft mode: blocky characters, mobs, blocks and villages', roblox: 'Roblox mode: Roblox characters, plastic parts and the obby town' }[state.mode]); };
+
+// ===========================================================================
 // Save / open
 // ===========================================================================
 function serialize() {
   return {
-    app: 'blocky-animator', version: 4,
+    app: 'blocky-animator', version: 4, mode: state.mode,
     fps: state.fps, seconds: state.seconds, ease: state.ease, autoKey: state.autoKey, frame: state.frame,
     ground: ground.visible, nextId,
     world: { fog: world.fog, clouds: world.clouds.visible, shadows: sun.castShadow, skyChanges: $('dayAnim').checked },
@@ -2683,6 +3078,7 @@ async function load(p) {
   stop(); setView('free'); selectNode(null);
   for (const o of [...objects]) { scene.remove(o.root); for (const part of o.parts) { nodes.delete(part.nodeId); restPose.delete(part.nodeId); } }
   objects.length = 0; keys.clear(); forgetHistory(); selKeys.clear(); sound.clear(); texts.length = 0; selClip = null; selText = null;
+  setAppMode(p.mode || guessMode(p));
   Object.assign(state, { fps: p.fps || 30, seconds: p.seconds || 5, ease: p.ease || 'smooth', autoKey: p.autoKey !== false });
   nextId = p.nextId || 1;
   plantMats.clear(); await useTexturePack(p.texturePack);
@@ -2717,10 +3113,7 @@ $('fileProject').onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   try { await load(JSON.parse(await f.text())); toast('📂 Project opened'); } catch (err) { console.error(err); tell('Sorry, that file could not be opened.'); }
 };
-$('btnNew').onclick = async () => {
-  if (!await ask('Start a new animation? This one will be thrown away. (Press 💾 Save first if you want to keep it.)', { yes: '🆕 Yes, start new', danger: true, title: '🆕 New animation' })) return;
-  await load({ objects: [] }); await starterScene(); toast('🆕 Fresh start!');
-};
+$('btnNew').onclick = () => openStart();
 $('btnUndo').onclick = undo;
 $('btnRedo').onclick = redo;
 
@@ -2863,7 +3256,7 @@ const aiApi = {
   hold(o, frame, hand, item, grip) { if (!isCharacter(o)) throw new Error(o.name + ' has no hands'); ensureLength(frame); setHold(o, frame, hand || 'R', item === 'none' ? null : item, grip); },
   wear(o, items) { if (!hasFace(o)) throw new Error(o.name + ' cannot wear things'); setWear(o, items || []); },
   remove(o) { removeObject(o); },
-  async clear() { await load({ objects: [], texturePack }); }, // the project's texture pack stays
+  async clear() { await load({ objects: [], texturePack, mode: state.mode }); }, // the project's texture pack stays
   place(o, frame, at, turn) {
     evaluate(frame);
     if (at) o.root.position.set(at[0], at.length > 2 ? at[1] : o.root.position.y, at.length > 2 ? at[2] : at[1]);
@@ -2955,6 +3348,7 @@ $('aiRun').onclick = async () => {
 // ===========================================================================
 window.addEventListener('keydown', (e) => {
   if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
+  if (rw.obj) { rigKey(e); return; }
   if (dialogOpen() || !$('skinModal').hidden || !$('renderModal').hidden || !$('aiModal').hidden) return;
   const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
   if (ctrl && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); redo(); return; }
@@ -3029,8 +3423,9 @@ async function drawStartCloud() {
     }
   } catch (e) { box.innerHTML = ''; const m = document.createElement('p'); m.className = 'soft'; m.textContent = 'Could not load: ' + e.message; box.appendChild(m); }
 }
-async function freshProject(make) {
-  closeStart(); stop(); await load({ objects: [] }); cloudId = null;
+async function freshProject(make, mode = 'general') {
+  if (objects.some((o) => o.type !== 'light') && !await ask('Start a new animation? What is open now will be replaced. (Press 💾 Save or ☁️ Save online first to keep it.)', { yes: 'Start new', danger: true, title: 'New animation' })) throw new Error('cancelled');
+  closeStart(); stop(); await load({ objects: [], mode }); cloudId = null;
   if (make) await make();
   else { editCam.position.set(5, 4, 7); orbit.target.set(0, 1, 0); orbit.update(); shotCam.position.set(0, 1.4, 5.5); shotCam.lookAt(0, 1, 0); }
   forgetHistory(); updateUndoButtons(); changed();
@@ -3040,10 +3435,28 @@ $('stClose').onclick = closeStart;
 $('stHelp').onclick = () => { closeStart(); $('helpModal').hidden = false; };
 $('stShow').onchange = (e) => { try { localStorage.setItem('blocky-start-hide', e.target.checked ? '0' : '1'); } catch (er) { /* ignore */ } };
 $('stContinue').onclick = () => { closeStart(); toast('↻ Your last work is open'); };
-$('stNewEmpty').onclick = () => freshProject(null).then(() => toast('New empty animation. Use ➕ Add on the left.'));
-$('stNewStarter').onclick = () => freshProject(starterScene).then(() => toast('New animation with two characters'));
-$('stNewVillage').onclick = () => freshProject(async () => { await starterScene(); await buildWorld(village, 'Block village', true); });
-$('stNewTown').onclick = () => freshProject(async () => { await starterScene(); await buildWorld(town, 'Obby town', true); });
+$('stNewEmpty').onclick = () => freshProject(null).catch(() => null).then((r) => r !== null && toast('New empty animation. Use ➕ Add on the left.'));
+$('stNewStarter').onclick = () => freshProject(generalStarter).catch(() => null).then((r) => r !== null && toast('Two people with full bone rigs. Click one, then pick a move or click a body part to pose it.'));
+async function generalStarter() {
+  const a = await addObject('model', { builtin: 'mannequin', color: PERSON_COLORS[0][0], accent: PERSON_COLORS[0][1], name: 'Person 1', armature: { type: 'humanoid', face: 0, points: MANNEQUIN_POINTS, mirror: true } }, null, false);
+  const b = await addObject('model', { builtin: 'mannequin', color: PERSON_COLORS[1][0], accent: PERSON_COLORS[1][1], name: 'Person 2', armature: { type: 'humanoid', face: 0, points: MANNEQUIN_POINTS, mirror: true } }, null, false);
+  a.root.position.set(-0.9, 0, 0); b.root.position.set(0.9, 0, 0);
+  for (const o of objects) for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
+  shotCam.position.set(0, 1.4, 5.5); shotCam.lookAt(0, 1, 0);
+  editCam.position.set(4, 3, 6); orbit.target.set(0, 1, 0); orbit.update();
+}
+$('stNewMinecraft').onclick = () => freshProject(async () => {
+  const a = await addObject('pixel', { name: 'Steve' }, null, false); a.root.position.set(-0.8, 0, 0);
+  const b = await addObject('mob', { mob: 'villager', name: 'Villager' }, null, false); b.root.position.set(0.8, 0, 0);
+  for (const o of objects) for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
+  await buildWorld(village, 'Block village', true);
+}, 'minecraft').catch(() => null).then((r) => r !== null && toast('▦ Minecraft animation: everything Minecraft is in ➕ Add on the left'));
+$('stNewRoblox').onclick = () => freshProject(async () => {
+  const a = await addObject('blocky', { name: 'Noob' }, null, false); a.root.position.set(-0.8, 0, 0);
+  const b = await addObject('blocky', { name: 'Guest' }, null, false); b.root.position.set(0.8, 0, 0);
+  for (const o of objects) for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
+  await buildWorld(town, 'Obby town', true);
+}, 'roblox').catch(() => null).then((r) => r !== null && toast('◧ Roblox animation: everything Roblox is in ➕ Add on the left'));
 $('stSculpt').onclick = () => { closeStart(); openSculpt(); };
 $('stOpenFile').onclick = () => { closeStart(); $('fileProject').click(); };
 $('stImport').onclick = () => { closeStart(); $('fileUpload').click(); };
@@ -3053,7 +3466,39 @@ $('startModal').addEventListener('click', (e) => { if (e.target === $('startModa
 // Sculpt workspace (js/sculpt.js)
 // ===========================================================================
 let sculpt = null;
-function openSculpt() {
+function getSculpt() { if (!sculpt) openSculpt(true); return sculpt; }
+// sculpt a model that is in the scene (an upload, a person…): its colours, textures and rig stay
+async function sculptModel(obj) {
+  if (!obj || obj.type !== 'model') return;
+  stop(); selectNode(null);
+  toast('✋ Opening the model for sculpting…');
+  const model = await loadModelFile(obj.data);
+  const list = modelPieces(model);
+  // make it a handy size: about 2 tall, standing in the middle (and turned back on the way out)
+  const box = new THREE.Box3(); for (const x of list) { x.geo.computeBoundingBox(); box.union(x.geo.boundingBox); }
+  const size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+  const k = 2.2 / Math.max(size.x, size.y, size.z, 1e-6);
+  const T = new THREE.Matrix4().makeScale(k, k, k).multiply(new THREE.Matrix4().makeTranslation(-c.x, -c.y, -c.z)), Tinv = T.clone().invert();
+  for (const x of list) x.geo.applyMatrix4(T);
+  const hadBones = !obj.armature && obj.kind !== 'object' && list.length && model.getObjectByProperty('isSkinnedMesh', true);
+  getSculpt().openEdit({
+    pieces: list, title: 'Sculpt: ' + obj.name,
+    onDone: async ({ edited, added, removed }) => {
+      const meshes = { ...((obj.data.sculpted && obj.data.sculpted.meshes) || {}) };
+      for (const e of edited) { e.geo.applyMatrix4(Tinv); meshes[e.key] = geoToJSON(e.geo); }
+      for (const k2 of removed) meshes[k2] = { removed: true };
+      let n = Object.keys(meshes).filter((x) => x.startsWith('add')).length;
+      for (const a of added) { a.geo.applyMatrix4(Tinv); meshes['add' + n++] = { ...geoToJSON(a.geo), color: a.color, name: a.name }; }
+      pushUndo();
+      obj.data = { ...obj.data, sculpted: { meshes } };
+      delete obj.data.rig;
+      toast('✋ Putting the sculpted model back…');
+      await rebuildModelObj(obj, true);
+      toast(obj.armature ? '✋ Sculpt saved. The rig follows the new shape.' : hadBones ? '✋ Sculpt saved. Its bones from the file were replaced: use 🦴 Rig it step by step to animate it.' : '✋ Sculpt saved.');
+    },
+  });
+}
+function openSculpt(onlyMake = false) {
   if (!sculpt) {
     sculpt = createSculpt({
       toast, ask,
@@ -3067,11 +3512,47 @@ function openSculpt() {
       onClose: () => { $('wsSculpt').classList.remove('on'); $('wsAnimate').classList.add('on'); },
     });
   }
+  if (onlyMake) return;
   stop(); sculpt.open();
   $('wsSculpt').classList.add('on'); $('wsAnimate').classList.remove('on');
 }
-$('wsSculpt').onclick = openSculpt;
+$('wsSculpt').onclick = () => openSculpt();
 $('wsAnimate').onclick = () => { if (sculpt && sculpt.isOpen()) sculpt.close(); };
+
+// ===========================================================================
+// Guided tour (js/tour.js): shows by itself on the first visit; also in ❓ Help, ⚙️ and the start screen
+// ===========================================================================
+function tourSteps() {
+  const firstBody = () => objects.find((o) => o.parts.length > 1 && o.joints && o.joints.root);
+  return [
+    { at: null, title: '👋 Welcome to Blocky Animator', text: 'This short tour shows you the main parts of the app, one at a time. It takes about a minute.<br><br>Press <b>Next</b> (or the → key). You can close it any time with <b>Skip tour</b>, and see it again from ❓ Help or ⚙️.' },
+    { at: '#btnStart', title: 'Start here', text: 'The start screen. Begin a <b>new animation</b>: empty, with characters, Minecraft style or Roblox style. You can also <b>sculpt</b> a model or <b>open</b> your saved work.' },
+    { at: '#modeSel', title: 'Pick a style', text: '<b>General</b> is for any kind of animation. <b>Minecraft</b> and <b>Roblox</b> give you their characters, blocks and worlds. The Add panel changes with it.' },
+    { at: '#left', title: '➕ Add things', text: 'Click a tile and it appears in your scene: people, shapes, animals, lights and more.' },
+    { at: '#addUpload', title: '📦 Upload your own model', text: 'Bring in a 3D model (.glb, .fbx, .obj). The app asks: is it an <b>object</b> (a chair, a car) or something to <b>rig</b> (a person, a bird, a snake…)?<br><br>To rig it, you place each bone point on the model, step by step, then press <b>Done</b>. After that it can walk, run and use all the ready-made moves.' },
+    { at: '#addSculpt', title: '✋ Sculpt', text: 'Make your own model from soft clay with brushes, then bring it into the scene. You can also sculpt any model that is already in your scene.' },
+    { at: '#viewport', title: 'The 3D view', text: '<b>Click</b> a character to pick it. <b>Drag</b> on empty space to look around, <b>right-drag</b> to slide, use the <b>mouse wheel</b> to zoom. On a phone: one finger turns, two fingers zoom.' },
+    { at: '#viewHome', title: '⌂ Home view', text: 'Lost? This brings everything back into sight (or press H).' },
+    { at: '#right', title: 'The picked thing', before: () => { const o = firstBody(); if (o) selectNode(o.joints.root); }, text: 'When you pick a character, its body parts show here. Click a part (arm, knee, head…), choose <b>Move</b>, <b>Turn</b> or <b>Size</b>, then drag the coloured arrows or rings in the 3D view.' },
+    { at: '#secMoves', title: '🏃 Ready-made moves', before: () => { $('secMoves').open = true; }, text: 'Walk, run, jump, wave, dance… One click puts the whole move on the timeline. Every rig type has its own moves (birds fly, snakes slither, fish swim).' },
+    { at: '#secJoints', title: '🦴 Rig & joints', before: () => { const s = $('secJoints'); if (!s.hidden) s.open = true; }, text: 'Here you can rig a model, move its bones again, or press <b>✋ Sculpt this model</b> to change its shape. It keeps its colours, textures and rig.' },
+    { at: '#keySave', title: '📸 Save pose', before: () => { $('secJoints').open = false; }, text: 'Make your own moves: pose the character, press <b>Save pose</b>. Move the red line on the timeline to a later time, change the pose, and press Save pose again. The app fills in the movement between.' },
+    { at: '#tPlay', title: '▶️ Play', text: 'Watch your animation (or press Space).' },
+    { at: '#btnSettings', title: '⚙️ Settings', text: 'How long the animation is and how smooth it plays. This tour is in here too, under <b>How to use the app</b>.' },
+    { at: '#btnSave', title: '💾 Save your work', text: 'Your work is kept in this browser by itself. <b>Save</b> downloads it as a file. <b>☁️ Sign in</b> (top right) saves it online so you can open it on any computer.' },
+    { at: '#btnRender', title: '🎬 Export video', text: 'When you are happy, turn your animation into an mp4 video for YouTube, Shorts or TikTok.' },
+    { at: '#btnHelp', title: 'You are ready! 🎉', text: '❓ <b>Help</b> has every shortcut and this tour. A good first try: pick a person, click <b>Walk</b>, then press <b>Play</b>. Have fun animating!' },
+  ];
+}
+function runTour(then) {
+  if (tourIsOpen()) return;
+  closeStart(); $('helpModal').hidden = true; $('settingsPop').hidden = true;
+  if (sculpt && sculpt.isOpen()) sculpt.close();
+  startTour(tourSteps(), { onEnd: () => { try { localStorage.setItem('blocky-tour-done', '1'); } catch (e) { /* ignore */ } if (then) then(); } });
+}
+$('helpTour').onclick = () => runTour();
+$('setTour').onclick = () => runTour();
+$('stTour').onclick = () => runTour();
 
 // ===========================================================================
 // Online projects (Supabase, js/cloud.js)
@@ -3173,12 +3654,14 @@ async function start() {
     const saved = localStorage.getItem('blocky-animator-project');
     if (saved) { await load(JSON.parse(saved)); loaded = objects.length > 0; if (loaded) toast('👋 Welcome back! Your last animation is open.'); }
   } catch (e) { console.error(e); }
-  if (!loaded) await starterScene();
+  if (!loaded) { setAppMode('general'); await generalStarter(); changed(); }
   drawKeyDots(); setFrame(state.frame); updatePip(); updateUndoButtons(); updateSoundUI(); refreshFollowList();
   let showStart = true; try { showStart = localStorage.getItem('blocky-start-hide') !== '1'; } catch (e) { /* ignore */ }
   cloud.readSessionFromURL()?.then?.((u) => { if (u) toast('☁️ Signed in as ' + u.email); }).catch(() => {});
   updateCloudButton();
-  if (showStart) openStart();
+  let toured = true; try { toured = localStorage.getItem('blocky-tour-done') === '1'; } catch (e) { /* ignore */ }
+  if (!toured) setTimeout(() => runTour(() => { if (showStart) openStart(); }), 600); // first visit: the tour, then the start screen
+  else if (showStart) openStart();
   requestAnimationFrame(loop);
 }
 start();
@@ -3187,7 +3670,7 @@ start();
 window.blocky = {
   help: () => COMMANDS, run: runCommands, describe: describeScene,
   state, keys, objects, nodes, setFrame, saveKey, selectNode, selectMany, setView, serialize, load,
-  applyPreset, PRESETS, handleFile, setFace, followPath, cameraMove, autoTalk, autoBlink, play, stop,
+  applyPreset, PRESETS, tour: () => runTour(), handleFile: (f, how = { kind: 'auto' }) => handleFile(f, how), startRig, rig: rw, setFace, followPath, cameraMove, autoTalk, autoBlink, play, stop,
   sound, texts, addText, exportVideo, nextBeat, SFX,
   // for long videos made in pieces: draws any frame at any size (see AI_GUIDE.md)
   frameDrawer: makeFrameDrawer, editorStuff, checkClips,
