@@ -256,7 +256,17 @@ export function buildBlockyGuy(obj) {
 }
 
 export function drawBlockyFace(obj) {
-  drawRobloxFace(obj.faceCanvas.getContext('2d'), 128, obj.face, obj.data.colors.head);
+  const g = obj.faceCanvas.getContext('2d');
+  // a face made in the skin editor replaces the drawn one (its own picture, 128×128)
+  if (obj.data.skinFace) {
+    if (!obj._skinFace || obj._skinFace.url !== obj.data.skinFace) {
+      const img = new Image(); obj._skinFace = { url: obj.data.skinFace, img, ok: false };
+      img.onload = () => { if (obj._skinFace && obj._skinFace.img === img) { obj._skinFace.ok = true; drawBlockyFace(obj); } };
+      img.src = obj.data.skinFace;
+    }
+    if (obj._skinFace.ok) { g.clearRect(0, 0, 128, 128); g.fillStyle = obj.data.colors.head; g.fillRect(0, 0, 128, 128); g.drawImage(obj._skinFace.img, 0, 0, 128, 128); obj.faceTex.needsUpdate = true; showDecal(obj.facePic, obj.face.pic); return; }
+  }
+  drawRobloxFace(g, 128, obj.face, obj.data.colors.head);
   obj.faceTex.needsUpdate = true;
   showDecal(obj.facePic, obj.face.pic);
 }

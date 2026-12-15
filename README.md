@@ -38,7 +38,16 @@ Not made by or connected to Mojang, Microsoft or Roblox.
 - **📝 Words on the video:** a big title, a caption, meme text or a subscribe button.
 - **🎥 Camera:** a preview window, Camera view, and one-click camera moves (zoom, go around, pan, shake, follow).
 - **📦 Upload scanner:** if you choose "let the app find the joints", it works out what the model is (a skeleton, named parts, loose boxes, or just an object) and rigs it. A `.png` makes a Minecraft guy with that skin.
-- **🎨 Skin editor:** see the whole skin and paint it. "Clean a side" wipes one side (for example the face) clean, "Paint a side" colours one whole side, "Only paint inside one side" stops a stroke going over the edge, and "Choose side" puts a picture on any side you click. You can always go back to the original.
+- **🎨 Skin editor with sections:** the skin is split into named sections (Face, Body – front, Right arm – back…). Click a section (or use the quick buttons), then 🗑️ **Delete section**, 🖼️ **Put my picture** in it, or ↩️ **Bring it back** to how it was. Drag to make your own box. You can still paint, fill, erase and pick colours, and 🔄 Whole original puts everything back.
+  - Minecraft guy: the 64×64 skin.
+  - Roblox guy: three tabs, 🙂 Face, 👕 Shirt and 👖 Pants (the real 585×559 Roblox templates, every side of the body, arms and legs).
+  - General mode models: **🎨 Edit its skin pictures** shows the pictures the model is painted with, split into its parts the way Blender's UV editor does. Changes are saved with the project.
+- **🧱 Minecraft mobs from Mojang's own model files:** pig, cow, sheep, chicken, wolf, cats, villagers, zombies, skeletons, creeper, spider, enderman, witch, golems, illagers and more are built from the official Bedrock model files and textures (fetched from Mojang's sample pack while you use the app, never stored in it).
+- **⛏️ Block by block:** click one block of a building to pick it, then break it, place a new one next to it, take it out as its own object, or split the whole building into single blocks.
+- **🏙️ Brick City (Roblox):** a big city with 14 buildings you can go inside (pizza place, café, arcade, cinema, school, hospital, police, fire station, bank, gym, shops, supermarket, apartments, an obby tower), a park, cars, a bus and 34 people. **📍 Go to…** jumps the view inside any building.
+- **🕹️ Two ways to look around:**
+  - Normal: the mouse wheel zooms toward the mouse with no limit, and turning goes around the thing under the mouse, so close up you turn around that small thing, not the whole world.
+  - **Walk & fly** (like Minecraft creative): W A S D or the arrow keys move, Space goes up, Shift goes down, drag the mouse to look around, the wheel sets the speed, Esc stops.
 - **🎬 Export video:**
   - YouTube (16:9), Shorts/TikTok (9:16) or Square
   - 180p, 360p, 480p, 720p, 1080p, **2K or 4K**

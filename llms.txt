@@ -33,7 +33,10 @@ Main features:
 - Phone, iPad and desktop layouts
 - Start screen: new animation, worlds, sculpt, open files, recent online projects
 - Sculpt workspace: shape your own models with brushes, then animate them
-- Unlimited zoom and a Home view button to get back to the scene
+- Unlimited zoom toward the mouse (turns around the thing you are looking at), a Walk & fly mode like Minecraft creative (WASD, Space, Shift, drag to look) and a Home view button
+- Skin editor with sections (face, body sides…) for Minecraft guys, Roblox guys (face, shirt, pants) and textured models: delete a section, put your own picture in it, bring it back
+- Minecraft mobs built from Mojang's official Bedrock model files and textures (loaded at run time); single-block editing of buildings
+- Brick City: a large Roblox-style city with buildings you can go inside
 - Online saving with Supabase; hosting on Cloudflare Pages ([DEPLOY.md](DEPLOY.md))
 - MP4 export from 180p to 4K, in 16:9, 9:16 or 1:1
 

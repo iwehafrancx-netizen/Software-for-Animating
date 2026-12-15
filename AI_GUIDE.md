@@ -360,7 +360,16 @@ Shows by itself on the first visit (then `localStorage['blocky-tour-done'] = '1'
 
 ## Skin editor tools
 
-- `#skinTools`: paint, fill, erase, pick, `side` (paint a whole side), `clean` (clean one side: see-through on the outer layer, one plain colour on the base layer), `aim` (pick the side a picture goes on). `#skinLock` keeps a stroke inside the side where it started.
+- Opened by `btnSkinEdit` (Minecraft guy: one 64×64 sheet), `btnSkinEditR` (Roblox guy: sheets Face 128×128, Shirt and Pants 585×559) and `btnSkinEditM` (a model: the pictures its materials use, split into UV islands "Part 1, 2…").
+- `#skinSheets` switches sheets; `#skinAreas` holds quick section buttons; `#skinPicked` names the picked section.
+- `#skinTools`: `section` (click picks the smallest section under the mouse, drag makes your own box), paint, fill, erase, pick.
+- `#secDelete` clears the picked section (see-through on overlay layers and clothes, plain colour otherwise), `#skinPicBtn` puts a picture in it, `#secBack` brings that section back from the original, `#skinReset` brings the whole sheet back. `#skinLock` keeps a stroke inside one section.
+- Saved data: Minecraft `data.skin`; Roblox `data.skinFace`, `data.shirt`, `data.pants`; models `data.paint` (one picture per texture, put back when the project loads).
+
+## Camera (working view)
+
+- The wheel zooms toward the mouse with no limit; before zooming and turning, the turning point moves to the depth of the thing under the mouse.
+- `#viewFly` (Walk & fly): W A S D / arrows move, Space up, Shift down, drag looks, wheel sets speed, Esc stops.
 
 
 ## Rigs, controls and helpers for scripts

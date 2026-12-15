@@ -559,3 +559,4 @@ body[data-mode=roblox] [data-for]:not([data-for~=roblox]) { display: none !impor
 .mob-villager { gap: 6px; align-items: center; margin-top: 10px; }
 .swatch { width: 22px; height: 22px; min-width: 0; padding: 0; border-radius: 50%; border: 2px solid rgba(255,255,255,.5); }
 #rbx_outfit { width: 100%; margin-top: 6px; }
+canvas.flying { cursor: crosshair; }

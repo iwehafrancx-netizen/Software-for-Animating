@@ -161,3 +161,4 @@ export function outfitPictures(id) {
   }
   return outfitCache.get(id);
 }
+export { TORSO, RIGHT, LEFT };

@@ -14,7 +14,7 @@ import { officialPicture, loadOfficialBlocks, officialSkin, playerSkin, villager
 import { MOBS, buildMobRig } from './mobs.js';
 import { OFFICIAL_MOBS, loadOfficialModel, loadOverlay, buildOfficialMob } from './mcgeo.js';
 import { ACCESSORIES, dressUp, HAIR_COLORS } from './accessories.js';
-import { applyClothes, blankTemplate, OUTFITS, outfitPictures } from './roblox.js';
+import { applyClothes, blankTemplate, OUTFITS, outfitPictures, TORSO, RIGHT as RBX_RIGHT, LEFT as RBX_LEFT } from './roblox.js';
 import { makeItem, clearItemCache, ALL_ITEMS, BOX_ITEMS } from './items.js';
 import { applyLook, applyGlow, FACE_NAMES, faceThumb, shrinkPicture as shrinkTexPicture } from './look.js';
 import { createSky } from './world.js';
@@ -22,7 +22,7 @@ import { village, town } from './worlds.js';
 import { bigVillage } from './bigvillage.js';
 import { hugeVillage } from './hugevillage.js';
 import { robloxCity } from './robloxcity.js';
-import { buildPixelGuy, buildBlockyGuy, setPixelSkin, setBlockyColor, setShirtPicture, applyFace, composeSkin, colorKey } from './characters.js';
+import { buildPixelGuy, buildBlockyGuy, setPixelSkin, setBlockyColor, setShirtPicture, applyFace, composeSkin, colorKey, drawBlockyFace } from './characters.js';
 import { EXPRESSIONS, EYES, BROWS, MOUTHS, DEFAULT_FACE, normalizeFace, expressionFace, matchExpression } from './faces.js';
 import { PRESETS, presetsFor, findPreset, FAMILY_LABEL } from './presets.js';
 import { scanModel, applyRig, islandsOf, FAMILY_ROLES, defaultParent, ANIMAL_LABEL } from './scanner.js';
@@ -84,10 +84,89 @@ const orbit = new OrbitControls(editCam, canvas);
 orbit.target.set(0, 1, 0); orbit.update();
 // zoom has no limit: it zooms towards the mouse, and close to the point it turns around it keeps going ("zoom through")
 orbit.minDistance = 0; orbit.maxDistance = Infinity; orbit.zoomToCursor = true;
+// The turning point follows what you look at (like Blender's "auto depth"): zoom in on a small thing and
+// turning goes around that thing, close by, not around the whole world far behind it.
+const _ndc = new THREE.Vector2(), _fwd = new THREE.Vector3();
+function depthAt(e) {
+  // how far in front of the camera the thing under the mouse is (null: only sky there)
+  const r = canvas.getBoundingClientRect(), cam = orbit.object;
+  _ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(_ndc, cam);
+  const list = ground.visible ? [ground] : [];
+  for (const o of objects) if (o.type !== 'light' && o.root.visible) o.root.traverse((m) => { if (m.isMesh && m.visible && !m.userData.boneShape && !m.isSkinnedMesh) list.push(m); });
+  const h = raycaster.intersectObjects(list, false)[0];
+  return h ? h.point.sub(cam.position).dot(cam.getWorldDirection(_fwd)) : null;
+}
+function pivotAt(e) {
+  // keep looking exactly the same way; only move the turning point to the depth of that thing
+  const d = depthAt(e); if (d === null || d <= 0) return null;
+  const cam = orbit.object; orbit.target.copy(cam.position).addScaledVector(cam.getWorldDirection(_fwd), d);
+  return d;
+}
+let wheelPivotAt = 0;
 canvas.addEventListener('wheel', (e) => {
-  const cam = orbit.object, d = cam.position.distanceTo(orbit.target);
-  if (e.deltaY < 0 && d < 0.4) orbit.target.add(cam.getWorldDirection(new THREE.Vector3()).multiplyScalar(Math.max(0.6, d * 3)));
+  if (fly.on) return;
+  const cam = orbit.object;
+  if (e.deltaY < 0 && performance.now() - wheelPivotAt > 120) { wheelPivotAt = performance.now(); pivotAt(e); }
+  // so close it touches: keep going through ("infinite" zoom)
+  const d = cam.position.distanceTo(orbit.target);
+  if (e.deltaY < 0 && d < 0.01) orbit.target.add(cam.getWorldDirection(_fwd).multiplyScalar(0.3));
 }, { capture: true, passive: true });
+canvas.addEventListener('pointerdown', (e) => {
+  // left button turns the view: turn around the thing under the mouse
+  if (fly.on || e.button !== 0 || !orbit.enabled || gizmo.axis || state.view !== 'free') return;
+  pivotAt(e);
+}, { capture: true });
+
+// ---- Walk & fly (like Minecraft creative): W A S D or arrows move, Space goes up, Shift goes down,
+// drag with the mouse to look around, the mouse wheel sets the speed, Esc stops ----
+const fly = { on: false, keys: new Set(), speed: 5, drag: null };
+const FLY_KEYS = new Set(['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' ', 'shift', 'q', 'e']);
+function setFly(on) {
+  if (on === fly.on) return;
+  if (on && state.view !== 'free') setView('free');
+  fly.on = on; fly.keys.clear(); orbit.enabled = !on;
+  $('viewFly').classList.toggle('on', on); canvas.classList.toggle('flying', on);
+  if (on) toast('🕹️ Walk & fly: W A S D or arrows move · Space up · Shift down · drag to look · wheel = speed · Esc to stop', 5000);
+  else { editCam.up.set(0, 1, 0); orbit.target.copy(editCam.position).addScaledVector(editCam.getWorldDirection(_fwd), 3); orbit.update(); }
+}
+window.addEventListener('keydown', (e) => {
+  if (!fly.on || ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName) || e.ctrlKey || e.metaKey) return;
+  const k = e.key.toLowerCase();
+  if (k === 'escape') { setFly(false); e.stopImmediatePropagation(); return; }
+  if (FLY_KEYS.has(k)) { fly.keys.add(k); e.preventDefault(); e.stopImmediatePropagation(); }
+}, { capture: true });
+window.addEventListener('keyup', (e) => { fly.keys.delete(e.key.toLowerCase()); if (e.key === 'Shift') fly.keys.delete('shift'); }, { capture: true });
+window.addEventListener('blur', () => fly.keys.clear());
+canvas.addEventListener('pointerdown', (e) => { if (fly.on && !gizmo.axis) fly.drag = { x: e.clientX, y: e.clientY }; });
+window.addEventListener('pointermove', (e) => {
+  if (!fly.on || !fly.drag) return;
+  const dx = e.clientX - fly.drag.x, dy = e.clientY - fly.drag.y; fly.drag = { x: e.clientX, y: e.clientY };
+  const eu = new THREE.Euler().setFromQuaternion(editCam.quaternion, 'YXZ');
+  eu.y -= dx * 0.004; eu.x = THREE.MathUtils.clamp(eu.x - dy * 0.004, -1.55, 1.55); eu.z = 0;
+  editCam.quaternion.setFromEuler(eu);
+});
+window.addEventListener('pointerup', () => { fly.drag = null; });
+canvas.addEventListener('wheel', (e) => {
+  if (!fly.on) return;
+  fly.speed = THREE.MathUtils.clamp(fly.speed * (e.deltaY < 0 ? 1.25 : 0.8), 0.05, 400);
+  toast('🕹️ Speed: ' + (fly.speed < 1 ? fly.speed.toFixed(2) : Math.round(fly.speed)) + ' blocks a second');
+}, { passive: true });
+function flyStep(dt) {
+  if (!fly.on || !fly.keys.size) return;
+  const K = fly.keys, f = editCam.getWorldDirection(new THREE.Vector3()); f.y = 0;
+  if (f.lengthSq() < 1e-6) f.set(0, 0, -1); f.normalize();
+  const right = new THREE.Vector3(-f.z, 0, f.x), m = new THREE.Vector3();
+  if (K.has('w') || K.has('arrowup')) m.add(f);
+  if (K.has('s') || K.has('arrowdown')) m.sub(f);
+  if (K.has('d') || K.has('arrowright')) m.add(right);
+  if (K.has('a') || K.has('arrowleft')) m.sub(right);
+  if (K.has(' ') || K.has('e')) m.y += 1;
+  if (K.has('shift') || K.has('q')) m.y -= 1;
+  if (m.lengthSq() === 0) return;
+  editCam.position.addScaledVector(m.normalize(), fly.speed * Math.min(dt, 0.1));
+  orbit.target.copy(editCam.position).addScaledVector(editCam.getWorldDirection(_fwd), 3);
+}
 // near and far edges follow the zoom, so nothing gets cut off close up or far away
 function fitCamRange(cam, d) {
   const near = THREE.MathUtils.clamp(d * 0.002, 0.002, 100), far = Math.max(1000, d * 200);
@@ -759,7 +838,7 @@ async function addObject(type, data = {}, id = null, select = true) {
   if (type === 'blocky') { obj.name = data.name || 'Roblox guy ' + n; await buildCharacter(obj); }
   if (type === 'block') { obj.name = data.name || 'Block'; buildBlock(obj); }
   if (type === 'shape') { obj.name = data.name || SHAPE_NAMES[data.shape] || 'Shape'; buildShape(obj); }
-  if (type === 'model') { obj.name = data.name || 'Model'; await buildModel(obj); }
+  if (type === 'model') { obj.name = data.name || 'Model'; await buildModel(obj); applyModelPaint(obj); }
   if (type === 'armature') { obj.name = data.name || (RIG_TYPES[data.rigType] || RIG_TYPES.humanoid).label + ' bones'; buildArmatureObj(obj); }
   if (type === 'mob') { obj.data.mob = obj.data.mob || 'dog'; obj.name = data.name || MOBS[obj.data.mob].label; await buildMob(obj); }
   if (type === 'build') { obj.name = data.name || 'Build'; buildBuild(obj); }
@@ -1448,6 +1527,7 @@ function updatePathInfo() {
 const freeTarget = orbit.target.clone();
 function setView(v) {
   if (state.playing) stop();
+  if (v !== 'free') setFly(false);
   state.view = v;
   $('viewFree').classList.toggle('on', v === 'free');
   $('viewShot').classList.toggle('on', v === 'shot');
@@ -1702,6 +1782,7 @@ function loop(now) {
     // the screen shows the moment between two frames too, so playing looks smooth on any screen
     if (state.playing) evaluate(Math.min(totalFrames() - 1, state.frame + Math.min(0.999, playAcc * state.fps)));
   }
+  flyStep(dt);
   if (document.body.classList.contains('sculpting')) return;
   if (!rendering) { const undo = state.playing ? addBreath(state.frame) : null; draw(); if (undo) undo(); }
 }
@@ -2145,6 +2226,7 @@ function updateSelUI() {
   $('lookPixel').hidden = !(obj && obj.type === 'pixel');
   $('lookBlocky').hidden = !(obj && obj.type === 'blocky');
   $('lookOther').hidden = !obj || hasFace(obj);
+  $('btnSkinEditM').hidden = !(obj && !many && obj.type === 'model');
   $('lookWear').hidden = !(obj && hasFace(obj) && !many);
   $('lookHold').hidden = !(obj && isCharacter(obj) && !many);
   if (!$('lookHold').hidden) {
@@ -2809,10 +2891,10 @@ function buildControls(o) {
   return list;
 }
 const _cv = new THREE.Vector3(), _cq = new THREE.Quaternion(), _up = new THREE.Vector3(0, 1, 0);
-function updateControls() {
+function updateControls(also = null) {
   const on = ctl.show && editorOn && !rw.obj && !rendering;
-  ctlGroup.visible = on; if (!on) return;
-  const live = new Set(), picked = new Set(selObjs().map((o) => o.id));
+  ctlGroup.visible = on; if (!on && !also) return;
+  const live = new Set(), picked = new Set(selObjs().map((o) => o.id)); if (also) picked.add(also.id);
   // like Blender: only the character (or armature) you have clicked shows its controls
   for (const o of objects) {
     const ok = picked.has(o.id) && o.joints && isCharacter(o) && o.kind !== 'object' && isShown(o.root) && Object.keys(o.joints).length > 1;
@@ -3275,6 +3357,110 @@ $('partColor').oninput = (e) => {
 $('btnSkinEdit').onclick = () => {
   const o = selObj(); if (!o || o.type !== 'pixel') return;
   openSkinEditor(o, (final) => { composeSkin(o); if (final) { o.data.skin = o.skinCanvas.toDataURL(); changed(); } });
+};
+// 🎨 Roblox guy: the face, the shirt and the pants, section by section
+const loadPic = (url) => new Promise((res) => { if (!url) return res(null); const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = url; });
+const sheetCanvas = (w, h, img) => { const c = document.createElement('canvas'); c.width = w; c.height = h; if (img) c.getContext('2d').drawImage(img, 0, 0, w, h); return c; };
+const SIDE6 = (part, names) => names.map((n) => part + ' – ' + n);
+function clothesSections(which) {
+  const sec = (rects, names) => rects.map((r, i) => [names[i], ...r, true]);
+  const torso = sec(TORSO, SIDE6(which === 'shirt' ? 'Body' : 'Hips', ['left side', 'right side', 'top', 'bottom', 'front', 'back']));
+  const limb = which === 'shirt' ? 'arm' : 'leg';
+  return [...torso, ...sec(RBX_RIGHT, SIDE6('Right ' + limb, ['inside', 'outside', 'top', 'bottom', 'front', 'back'])), ...sec(RBX_LEFT, SIDE6('Left ' + limb, ['outside', 'inside', 'top', 'bottom', 'front', 'back']))];
+}
+$('btnSkinEditR').onclick = async () => {
+  const o = selObj(); if (!o || o.type !== 'blocky') return;
+  const [faceImg, shirtImg, pantsImg] = await Promise.all([loadPic(o.data.skinFace), loadPic(o.data.shirt), loadPic(o.data.pants)]);
+  // the face as it is now (its first look is kept, so it can always be brought back)
+  if (!o.data.skinFaceOriginal) { drawBlockyFace(o); o.data.skinFaceOriginal = o.faceCanvas.toDataURL(); }
+  const face = sheetCanvas(128, 128, faceImg || o.faceCanvas);
+  const blank = sheetCanvas(585, 559).toDataURL();
+  const shirt = sheetCanvas(585, 559, shirtImg), pants = sheetCanvas(585, 559, pantsImg);
+  if (o.data.shirtOriginal === undefined) o.data.shirtOriginal = o.data.shirt || null;
+  if (o.data.pantsOriginal === undefined) o.data.pantsOriginal = o.data.pants || null;
+  let wait = null;
+  const live = (key) => {
+    // show the change on the guy (clothes a little later, they are big pictures)
+    if (key === 'face') { o.data.skinFace = face.toDataURL(); drawBlockyFace(o); return; }
+    clearTimeout(wait); wait = setTimeout(() => { o.data = { ...o.data, [key]: (key === 'shirt' ? shirt : pants).toDataURL() }; applyClothes(o); }, 150);
+  };
+  openSkinEditor({
+    name: o.name,
+    sheets: [
+      { key: 'face', label: '🙂 Face', canvas: face, original: o.data.skinFaceOriginal, clearTo: o.data.colors.head,
+        sections: [['Whole face', 0, 0, 128, 128], ['Eyes', 14, 28, 100, 44], ['Right eye', 14, 28, 50, 44], ['Left eye', 64, 28, 50, 44], ['Mouth', 22, 72, 84, 40]],
+        quick: { '🙂 Whole face': 'Whole face', '👀 Eyes': 'Eyes', '👄 Mouth': 'Mouth' } },
+      { key: 'shirt', label: '👕 Shirt', canvas: shirt, original: o.data.shirtOriginal || blank, clearTo: 'clear', sections: clothesSections('shirt'),
+        quick: { '👕 Front': 'Body – front', '🔙 Back': 'Body – back', '💪 Right arm': 'Right arm – front', '💪 Left arm': 'Left arm – front' } },
+      { key: 'pants', label: '👖 Pants', canvas: pants, original: o.data.pantsOriginal || blank, clearTo: 'clear', sections: clothesSections('pants'),
+        quick: { '🦵 Right leg': 'Right leg – front', '🦵 Left leg': 'Left leg – front' } },
+    ],
+  }, (final, key) => {
+    if (key) live(key);
+    if (final) { clearTimeout(wait); o.data = { ...o.data, skinFace: face.toDataURL(), shirt: shirt.toDataURL(), pants: pants.toDataURL() }; drawBlockyFace(o); applyClothes(o); changed(); toast('🎨 Skin saved'); }
+  });
+};
+// 🎨 a model (General mode): the pictures its materials are painted with, split into the parts that use them
+function modelTextures(o) {
+  const list = [], seen = new Map();
+  o.root.traverse((m) => {
+    if (!m.isMesh) return;
+    for (const mat of [].concat(m.userData.realMat || m.material)) { // (while the rig is shown see-through, the real look is kept aside)
+      const t = mat && mat.map; if (!t || !t.image || !t.image.width) continue;
+      if (!seen.has(t)) { seen.set(t, { tex: t, meshes: [] }); list.push(seen.get(t)); }
+      seen.get(t).meshes.push(m);
+    }
+  });
+  return list;
+}
+// the parts of a picture: each piece of the model that uses it, found from its UV map (like Blender's UV islands)
+function uvSections(entry, w, h) {
+  const out = [];
+  for (const m of entry.meshes) {
+    const g = m.geometry, uv = g.attributes.uv; if (!uv) continue;
+    const idx = g.index ? g.index.array : [...Array(uv.count).keys()];
+    const parent = new Int32Array(uv.count).map((_, i) => i);
+    const find = (i) => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+    const join = (x, y) => { x = find(x); y = find(y); if (x !== y) parent[y] = x; };
+    for (let i = 0; i < idx.length; i += 3) { join(idx[i], idx[i + 1]); join(idx[i], idx[i + 2]); }
+    // corners split at a seam but on the same spot of the picture belong to the same island
+    const spot = new Map();
+    for (let i = 0; i < uv.count; i++) { const k = Math.round(uv.getX(i) * 2048) + ',' + Math.round(uv.getY(i) * 2048); if (spot.has(k)) join(spot.get(k), i); else spot.set(k, i); }
+    const boxes = new Map();
+    for (let i = 0; i < uv.count; i++) {
+      const r = find(i), u = uv.getX(i) - Math.floor(uv.getX(i)), v = uv.getY(i) - Math.floor(uv.getY(i));
+      const x = u * w, y = (entry.tex.flipY ? 1 - v : v) * h;
+      const b = boxes.get(r) || [x, y, x, y, 0]; boxes.set(r, [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y), b[4] + 1]);
+    }
+    for (const b of boxes.values()) if ((b[2] - b[0]) * (b[3] - b[1]) > w * h * 0.002) out.push(b);
+  }
+  out.sort((a, b) => (b[2] - b[0]) * (b[3] - b[1]) - (a[2] - a[0]) * (a[3] - a[1]));
+  return out.slice(0, 40).map((b, i) => ['Part ' + (i + 1), Math.floor(b[0]), Math.floor(b[1]), Math.max(1, Math.ceil(b[2] - b[0])), Math.max(1, Math.ceil(b[3] - b[1]))]);
+}
+// edits are kept in the project and put back on the model each time it is loaded
+function applyModelPaint(o) {
+  if (!o.data.paint) return;
+  modelTextures(o).forEach((e, i) => {
+    const url = o.data.paint['t' + i]; if (!url) return;
+    loadPic(url).then((img) => { if (!img) return; const c = sheetCanvas(img.width, img.height, img); e.tex.image = c; e.tex.needsUpdate = true; });
+  });
+}
+$('btnSkinEditM').onclick = () => {
+  const o = selObj(); if (!o) return;
+  const list = modelTextures(o);
+  if (!list.length) { toast('This model has no skin pictures: it is painted with plain colours. Use 🖼️ Texture to change them.'); return; }
+  o.data.paintOriginal = o.data.paintOriginal || {};
+  const sheets = list.slice(0, 6).map((e, i) => {
+    const img = e.tex.image, c = sheetCanvas(img.width, img.height, img);
+    if (!o.data.paintOriginal['t' + i]) o.data.paintOriginal['t' + i] = c.toDataURL();
+    e.tex.image = c; e.tex.needsUpdate = true; // the model shows the edits straight away
+    const secs = [['Whole picture', 0, 0, c.width, c.height], ...uvSections(e, c.width, c.height)];
+    return { key: 't' + i, label: '🖼️ Picture ' + (i + 1), canvas: c, original: o.data.paintOriginal['t' + i], sections: secs, tex: e.tex, quick: { '🖼️ Whole picture': 'Whole picture' } };
+  });
+  openSkinEditor({ name: o.name, sheets }, (final, key) => {
+    if (key) { const sh = sheets.find((x) => x.key === key); sh.tex.needsUpdate = true; }
+    if (final) { o.data = { ...o.data, paint: Object.fromEntries(sheets.map((sh) => [sh.key, sh.canvas.toDataURL()])) }; changed(); toast('🎨 Skin pictures saved'); }
+  });
 };
 $('btnSkinUpload').onclick = () => $('fileSkin').click();
 $('fileSkin').onchange = async (e) => {
@@ -3925,6 +4111,7 @@ $('addLamp').onclick = () => addLight('lamp');
 $('addSpot').onclick = () => addLight('spot');
 $('viewFree').onclick = () => setView('free');
 $('viewShot').onclick = () => setView('shot');
+$('viewFly').onclick = () => setFly(!fly.on);
 $('camHere').onclick = putCameraHere;
 if ($('camCut')) $('camCut').onclick = cutCameraHere;
 $('pipToggle').onchange = updatePip;
@@ -4287,7 +4474,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'Escape') { if (drawingPath) stopPathDrawing(); else if (selKeys.size) unpickKeys(); else selectNode(null); }
 });
 let toastTimer = null;
-function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2800); }
+function toast(msg, ms = 2800) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), ms); }
 $('viewHome').onclick = homeView;
 $('lostPill').onclick = homeView;
 $('btnHelp').onclick = () => { $('helpModal').hidden = false; };
@@ -4591,13 +4778,13 @@ window.blocky = {
   // Roblox-style clothes: blocky.outfits() → names; blocky.putOutfit('hoodie', guy); blocky.clothes(guy, shirtUrl, pantsUrl); blocky.hairColor(guy, '#e8c66a')
   // rig controls (IK): blocky.reach(guy, 'handL' | 'handR' | 'footL' | 'footR' | 'footFL'…, [x, y, z]) moves a hand or foot there and bends the limb
   reach: (o, limb, at) => {
-    updateControls(); const rec = ctl.byObj.get(o.id); if (!rec) throw new Error(o.name + ' has no controls');
+    updateControls(o); const rec = ctl.byObj.get(o.id); if (!rec) throw new Error(o.name + ' has no controls');
     const side = limb.replace(/^(hand|foot|paw)/, ''), arm = /^hand/.test(limb);
     const c = rec.list.map((g) => g.userData.ctl).find((x) => x.chain && (arm ? x.chain[0] === 'arm' + side : x.chain[0] === 'leg' + side));
     if (!c) throw new Error('no ' + limb + ' control on ' + o.name);
     solveIK(c, new THREE.Vector3(...at)); saveKey(state.frame, c.chain.map((n) => o.joints[n])); return true;
   },
-  controls: (o) => { updateControls(); const r = ctl.byObj.get(o.id); return r ? r.list.map((g) => ({ joint: g.userData.ctl.joint, kind: g.userData.ctl.kind, at: g.position.toArray().map((n) => +n.toFixed(3)) })) : []; },
+  controls: (o) => { updateControls(o); const r = ctl.byObj.get(o.id); return r ? r.list.map((g) => ({ joint: g.userData.ctl.joint, kind: g.userData.ctl.kind, at: g.position.toArray().map((n) => +n.toFixed(3)) })) : []; },
   outfits: () => Object.keys(OUTFITS),
   putOutfit: (id, o) => { const pic = outfitPictures(id); if (!pic) throw new Error('unknown outfit ' + id); return setClothes(o, pic.shirt, pic.pants); },
   clothes: (o, shirt = null, pants = null) => setClothes(o, shirt, pants),

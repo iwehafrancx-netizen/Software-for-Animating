@@ -168,6 +168,7 @@
         <button id="viewFree" class="on" title="Move around freely to set up the scene">👀 <span class="lbl">Look around</span></button>
         <button id="viewShot" title="See exactly what the video camera films">🎥 <span class="lbl">Camera view</span></button>
       </div>
+      <button id="viewFly" title="Walk &amp; fly like Minecraft creative: W A S D or arrow keys move, Space goes up, Shift goes down, drag with the mouse to look around, mouse wheel = speed, Esc to stop">🕹️ <span class="lbl">Walk &amp; fly</span></button>
       <button id="camHere" class="green" title="Move the video camera to where you are looking now">📍 <span class="lbl">Put camera here</span></button>
       <select id="placeGo" hidden title="Jump the view to a place in this world (inside a building, the park…)"><option value="">📍 Go to…</option></select>
       <button id="camCut" title="Camera cut: on this frame the video jumps straight to the view you see now (no gliding). Move the red line first.">✂️ <span class="lbl">Cut to here</span></button>
@@ -460,6 +461,7 @@
           <button class="wide" id="btnSkinOfficial" title="Steve, Alex, Zombie, Husk or Drowned, from Mojang's official sample pack (needs internet)">⛏️ Official skins</button>
         </div>
         <div id="lookBlocky">
+          <button class="wide" id="btnSkinEditR" title="Edit the face, shirt and pants section by section: delete a section, put your own picture in it, or bring it back">🎨 Open skin editor</button>
           <label class="field row">Color of picked part <input type="color" id="partColor" title="Color of the picked body part"></label>
           <div class="row wrap">
             <button id="shirtPicBtn" title="Put a picture on the shirt">👕 Picture on shirt</button>
@@ -486,6 +488,7 @@
           <label class="field">🤚 Left hand holds <select id="holdL"></select></label>
         </div>
         <div id="lookOther" class="tip">This one keeps the colors and pictures it came with.</div>
+        <button class="wide" id="btnSkinEditM" hidden title="Edit the pictures this model is painted with, part by part (like Blender's image editor)">🎨 Edit its skin pictures</button>
       </details>
 
       <div class="row wrap actions" id="actions">
@@ -577,7 +580,6 @@
 <input type="file" id="fileProject" accept=".json,.blocky" hidden>
 <input type="file" id="fileSound" accept="audio/*" hidden>
 <input type="file" id="fileTex" accept="image/*" hidden>
-<input type="file" id="skinPicFile" accept="image/*" hidden>
 
 <!-- ======================= AI HELPER ======================= -->
 <div id="aiModal" class="modal" hidden>
@@ -605,31 +607,38 @@
 <!-- ======================= SKIN EDITOR ======================= -->
 <div id="skinModal" class="modal" hidden>
   <div class="modal-box wide-box">
-    <h2>🎨 Skin editor</h2>
+    <h2 id="skinTitle">🎨 Skin editor</h2>
+    <div id="skinSheets" class="seg" aria-label="Which picture to edit"></div>
     <div class="skin-layout">
       <div class="skin-left">
-        <canvas id="skinView" width="512" height="512" aria-label="The whole skin. Click to paint."></canvas>
+        <canvas id="skinView" width="512" height="512" aria-label="The skin picture. Click a section to pick it, or paint on it."></canvas>
         <div id="skinWhere" class="tip">Point at the skin to see which part it is</div>
       </div>
       <div class="skin-right">
-        <div class="field">Tools</div>
-        <div id="skinTools" class="seg">
-          <button data-tool="paint" title="Paint pixels">✏️ Paint</button><button data-tool="fill" title="Fill an area of one color">🪣 Fill</button>
-          <button data-tool="erase" title="Make pixels see-through">🧽 Erase</button><button data-tool="pick" title="Take a color from the skin">💧 Pick</button>
-          <button data-tool="side" title="Click a side (like the face or the front of an arm) to paint the whole side the chosen color">🟥 Paint a side</button>
-          <button data-tool="clean" title="Click a side to clean it: faces, marks and drawings on it go away">🧼 Clean a side</button>
-          <button data-tool="aim" title="Click a side to put a picture on it with 🖼️ Choose picture">📌 Choose side</button>
+        <div class="field">1. Pick a section</div>
+        <div id="skinQuick"><div id="skinAreas" class="seg wrap"></div></div>
+        <div id="skinPicked" class="tip"></div>
+        <div class="field">2. Change it</div>
+        <div class="row wrap">
+          <button id="secDelete" title="Take this section away (clothes and outer layers become see-through, the body part becomes one plain colour)">🗑️ Delete section</button>
+          <button id="skinPicBtn" class="green" title="Put your own picture in this section">🖼️ Put my picture</button>
+          <button id="secBack" title="Bring this section back the way it was">↩️ Bring it back</button>
         </div>
-        <label class="field row" title="When on, a paint stroke stays inside the side where it started, so you can't paint over the edge"><input type="checkbox" id="skinLock" checked> Only paint inside one side</label>
-        <label class="field row">Color <input type="color" id="skinColor" value="#ff0000"></label>
-        <div class="field">Put a picture on</div>
-        <div id="skinAreas" class="seg wrap"></div>
-        <button id="skinPicBtn" class="wide green" title="Choose a picture for the highlighted area">🖼️ Choose picture</button>
-        <p class="tip">Tip: for a face only in some scenes, use <b>😀 Face → Picture on face</b> instead. It can be switched off later.</p>
+        <div class="field">Or paint</div>
+        <div id="skinTools" class="seg">
+          <button data-tool="section" title="Click a section to pick it; drag to pick your own box">👆 Pick section</button>
+          <button data-tool="paint" title="Paint pixels">✏️ Paint</button><button data-tool="fill" title="Fill an area of one colour">🪣 Fill</button>
+          <button data-tool="erase" title="Make pixels see-through">🧽 Erase</button><button data-tool="pick" title="Take a colour from the skin">💧 Colour picker</button>
+        </div>
+        <div id="skinTip" class="tip"></div>
+        <label class="field row">Colour <input type="color" id="skinColor" value="#ff0000"></label>
+        <label class="field row">Brush size <input type="range" id="skinBrush" min="1" max="6" step="1" value="1"></label>
+        <label class="field row" title="When on, a paint stroke stays inside the section where it started"><input type="checkbox" id="skinLock" checked> Only paint inside one section</label>
+        <input type="file" id="skinPicFile" accept="image/*" hidden>
         <div class="row wrap">
           <button id="skinUndo" title="Undo">↩️ Undo</button>
-          <button id="skinReset" title="Go back to the skin it had at first">🔄 Original skin</button>
-          <button id="skinDownload" title="Download this skin as a .png">⬇️ Download</button>
+          <button id="skinReset" title="Go back to the whole picture it had at first">🔄 Whole original</button>
+          <button id="skinDownload" title="Download this picture as a .png">⬇️ Download</button>
         </div>
         <button id="skinDone" class="wide yellow">✅ Done</button>
       </div>
