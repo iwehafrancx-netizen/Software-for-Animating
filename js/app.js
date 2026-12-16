@@ -1006,6 +1006,7 @@ function evaluate(frame) {
     if (obj._faceShown !== s) { obj._faceShown = s; applyFace(obj, f); }
   }
   for (const obj of objects) if (obj.data.holdKeys && obj.data.holdKeys.length) showHeld(obj, frame);
+  for (const obj of objects) if (obj.data.skinKeys && obj.data.skinKeys.length) showSkinAt(obj, frame);
   updateWorld(frame);
 }
 // sky, clouds and lights follow the animation
@@ -1015,8 +1016,12 @@ function updateWorld(frame) {
   world.drift(frame / state.fps);
   for (const o of objects) if (o.type === 'light') o.light.intensity = lightIntensity(o);
 }
+// 🚫 Discard changes: where the undo history stood when you came to this frame
+let frameMark = { frame: 0, at: 0 };
 function setFrame(f) {
-  state.frame = Math.max(0, Math.min(totalFrames() - 1, Math.round(f)));
+  const nf = Math.max(0, Math.min(totalFrames() - 1, Math.round(f)));
+  if (nf !== state.frame && typeof undoStack !== 'undefined') { frameMark = { frame: nf, at: undoStack.length }; }
+  state.frame = nf;
   evaluate(state.frame); updateTimelineUI();
 }
 function ensureLength(endFrame) {
@@ -1313,6 +1318,12 @@ async function restoreObjects(u) {
     let look = false;
     for (const k of ['faces', 'glow', 'color', 'range']) if (o.data[k] !== r.data[k]) { o.data[k] = r.data[k]; look = true; }
     if (look) { if (o.type === 'light') updateLightLook(o); else applyLook(o); }
+    // skin keyframes
+    if (o.data.skinKeys !== r.data.skinKeys || o.data.skinBase !== r.data.skinBase) {
+      if (o.data.skinBase && !r.data.skinBase) applySkinUrls(o, o.data.skinBase, true);
+      for (const k of ['skinKeys', 'skinBase']) { if (r.data[k] !== undefined) o.data[k] = r.data[k]; else delete o.data[k]; }
+      o._skinIdx = undefined;
+    }
     // joints changed with the joint tool
     if (o.type === 'armature' && ['points', 'rigType', 'mirror'].some((k) => o.data[k] !== r.data[k])) {
       for (const k of ['points', 'rigType', 'mirror']) o.data[k] = r.data[k];
@@ -1362,7 +1373,19 @@ async function redo() {
   updateUndoButtons(); toast('↪️ Redone');
 }
 function forgetHistory() { undoStack.length = 0; redoStack.length = 0; updateUndoButtons(); }
-function updateUndoButtons() { $('btnUndo').disabled = !undoStack.length; $('btnRedo').disabled = !redoStack.length; }
+function updateUndoButtons() {
+  $('btnUndo').disabled = !undoStack.length; $('btnRedo').disabled = !redoStack.length;
+  if (frameMark.at > undoStack.length) frameMark.at = undoStack.length; // (undone past it)
+  $('keyDiscard').disabled = undoStack.length <= frameMark.at;
+}
+// throw away every change made since you came to this frame (then you can move on along the timeline)
+async function discardHere() {
+  if (undoBusy || undoStack.length <= frameMark.at) { toast('No changes here to discard'); return; }
+  const n = undoStack.length - frameMark.at;
+  undoStack.length = frameMark.at + 1; // keep only the picture of how it was before the first change
+  await undo();
+  toast(n > 1 ? `🚫 ${n} changes here discarded` : '🚫 Change discarded');
+}
 
 // ===========================================================================
 // Picking (one thing, or several with Shift)
@@ -1944,6 +1967,9 @@ function drawKeyDots() {
   }
   for (const o of selObjs()) if (o.data.faceKeys) for (const [f] of o.data.faceKeys) {
     const d = document.createElement('div'); d.className = 'facedot' + (moving.has(f) ? ' sel' : ''); d.style.left = pct(f) + '%'; el.appendChild(d);
+  }
+  for (const o of selObjs()) for (const [f] of o.data.skinKeys || []) {
+    const d = document.createElement('div'); d.className = 'facedot skindot'; d.style.left = pct(f) + '%'; d.title = '🎨 The skin changes here (frame ' + f + ')'; el.appendChild(d);
   }
   const n = selKeys.size;
   $('keySelBar').hidden = !n;
@@ -3589,9 +3615,73 @@ $('partColor').oninput = (e) => {
   if (o.clothes) applyClothes(o); // the clothes sit over the colours, so draw them again
   changed();
 };
+// ---- 🎨 skin keyframes: the skin can change at a frame and stays that way until the next skin keyframe ----
+// o.data.skinBase = the skin before the first skin keyframe; o.data.skinKeys = [[frame, {picture name: picture}]]
+const skinImgs = new Map();
+function skinImg(url) {
+  let e = skinImgs.get(url);
+  if (!e) { const img = new Image(); e = { img, ok: false }; img.onload = () => { e.ok = true; }; img.src = url; skinImgs.set(url, e); }
+  return e;
+}
+// the pictures that make up its skin now, as data URLs
+function skinUrls(o) {
+  if (o.type === 'pixel') return { skin: o.skinCanvas.toDataURL() };
+  if (o.type === 'blocky') { if (!o.data.skinFace) drawBlockyFace(o); return { skinFace: o.data.skinFace || o.faceCanvas.toDataURL(), shirt: o.data.shirt || '', pants: o.data.pants || '' }; }
+  ownTexturesOnce(o);
+  return Object.fromEntries(modelTextures(o).slice(0, 6).map((e, i) => [('t' + i), toCanvasTex(e.tex).toDataURL()]));
+}
+function ownTexturesOnce(o) { if (!modelTextures(o).every((e) => e.tex.userData.owner === o.id)) ownTextures(o); }
+function toCanvasTex(t) {
+  if (!(t.image instanceof HTMLCanvasElement)) { const img = t.image; t.image = sheetCanvas(img.width, img.height, img); t.needsUpdate = true; }
+  return t.image;
+}
+// show these pictures on it (true once every picture was ready)
+function applySkinUrls(o, urls, force = false) {
+  const list = Object.values(urls).filter(Boolean).map(skinImg);
+  if (!force && list.some((e) => !e.ok)) return false;
+  if (o.type === 'pixel') {
+    const e = skinImg(urls.skin); if (!e.ok) return false;
+    const g = o.skinCanvas.getContext('2d'); g.clearRect(0, 0, 64, 64); g.drawImage(e.img, 0, 0, 64, 64); composeSkin(o);
+  } else if (o.type === 'blocky') {
+    o.data = { ...o.data, skinFace: urls.skinFace || undefined, shirt: urls.shirt || null, pants: urls.pants || null };
+    drawBlockyFace(o); applyClothes(o);
+  } else {
+    ownTexturesOnce(o);
+    modelTextures(o).slice(0, 6).forEach((e, i) => {
+      const u = urls['t' + i]; if (!u) return; const pic = skinImg(u); if (!pic.ok) return;
+      const c = toCanvasTex(e.tex), g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height); g.drawImage(pic.img, 0, 0, c.width, c.height); e.tex.needsUpdate = true;
+    });
+  }
+  return true;
+}
+function skinIndexAt(o, frame) { let i = -1; (o.data.skinKeys || []).forEach(([f], k) => { if (f <= frame) i = k; }); return i; }
+function showSkinAt(o, frame) {
+  const i = skinIndexAt(o, frame), sig = i + ':' + (i >= 0 ? o.data.skinKeys[i][0] : 'base') + ':' + o.data.skinKeys.length;
+  if (o._skinIdx === sig) return;
+  const urls = i >= 0 ? o.data.skinKeys[i][1] : o.data.skinBase;
+  if (urls && applySkinUrls(o, urls)) o._skinIdx = sig;
+}
+// after the skin editor: 'key' = from this frame on, 'all' = the whole video
+function finishSkinEdit(o, how, before) {
+  if (how === 'key') {
+    pushUndo();
+    const now = skinUrls(o), f = state.frame;
+    const keysList = o.data.skinKeys || [];
+    const base = o.data.skinBase || before;
+    o.data = { ...o.data, skinBase: base, skinKeys: keysList.filter(([k]) => k !== f).concat([[f, now]]).sort((a, b) => a[0] - b[0]) };
+    for (const u of [base, ...o.data.skinKeys.map((k) => k[1])]) for (const v of Object.values(u)) if (v) skinImg(v);
+    o._skinIdx = undefined; changed(); drawKeyDots();
+    toast(`🎬 Skin keyframe on frame ${f}: it looks like this from here until the next skin keyframe.`, 5000);
+  } else if (how === 'all' && o.data.skinKeys) {
+    pushUndo();
+    const d = { ...o.data }; delete d.skinKeys; delete d.skinBase; o.data = d; o._skinIdx = undefined; changed(); drawKeyDots();
+    toast('🎨 This skin is now used for the whole video (the skin keyframes were taken away).', 5000);
+  }
+}
 $('btnSkinEdit').onclick = () => {
   const o = selObj(); if (!o || o.type !== 'pixel') return;
-  openSkinEditor(o, (final) => { composeSkin(o); if (final) { o.data.skin = o.skinCanvas.toDataURL(); changed(); } });
+  const before = skinUrls(o);
+  openSkinEditor(o, (final, key, how) => { composeSkin(o); if (final) { if (how !== 'key' || !o.data.skinKeys) o.data.skin = o.skinCanvas.toDataURL(); changed(); finishSkinEdit(o, how, before); } });
 };
 // 🎨 Roblox guy: the face, the shirt and the pants, section by section
 const loadPic = (url) => new Promise((res) => { if (!url) return res(null); const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = url; });
@@ -3605,6 +3695,7 @@ function clothesSections(which) {
 }
 $('btnSkinEditR').onclick = async () => {
   const o = selObj(); if (!o || o.type !== 'blocky') return;
+  const before = skinUrls(o);
   const [faceImg, shirtImg, pantsImg] = await Promise.all([loadPic(o.data.skinFace), loadPic(o.data.shirt), loadPic(o.data.pants)]);
   // the face as it is now (its first look is kept, so it can always be brought back)
   if (!o.data.skinFaceOriginal) { drawBlockyFace(o); o.data.skinFaceOriginal = o.faceCanvas.toDataURL(); }
@@ -3630,9 +3721,9 @@ $('btnSkinEditR').onclick = async () => {
       { key: 'pants', label: '👖 Pants', canvas: pants, original: o.data.pantsOriginal || blank, clearTo: 'clear', sections: clothesSections('pants'),
         quick: { '🦵 Right leg': 'Right leg – front', '🦵 Left leg': 'Left leg – front' } },
     ],
-  }, (final, key) => {
+  }, (final, key, how) => {
     if (key) live(key);
-    if (final) { clearTimeout(wait); o.data = { ...o.data, skinFace: face.toDataURL(), shirt: shirt.toDataURL(), pants: pants.toDataURL() }; drawBlockyFace(o); applyClothes(o); changed(); toast('🎨 Skin saved'); }
+    if (final) { clearTimeout(wait); o.data = { ...o.data, skinFace: face.toDataURL(), shirt: shirt.toDataURL(), pants: pants.toDataURL() }; drawBlockyFace(o); applyClothes(o); changed(); if (how === 'all' || !how) toast('🎨 Skin saved'); finishSkinEdit(o, how, before); }
   });
 };
 // 🎨 a model (General mode): the pictures its materials are painted with, split into the parts that use them
@@ -3649,6 +3740,17 @@ function modelTextures(o) {
   return list;
 }
 // the parts of a picture: each piece of the model that uses it, found from its UV map (like Blender's UV islands)
+// boxes made from Minecraft model files know which part of the picture each of their 6 sides uses
+function boxSides(entry, w, h) {
+  const out = [], seen = new Set();
+  const nice = (n) => n.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+  for (const m of entry.meshes) for (const [side, x, y, sw, sh] of m.userData.skinSides || []) {
+    const r = [Math.round(x * w), Math.round(y * h), Math.max(1, Math.round(sw * w)), Math.max(1, Math.round(sh * h))], k = r.join();
+    if (seen.has(k)) continue; seen.add(k);
+    out.push([nice(m.userData.skinPart || 'Part') + ' – ' + side, ...r]);
+  }
+  return out;
+}
 function uvSections(entry, w, h) {
   const out = [];
   for (const m of entry.meshes) {
@@ -3683,7 +3785,7 @@ function ownTextures(o) {
       let t = copies.get(mat.map);
       if (!t) {
         const img = mat.map.image, c = sheetCanvas(img.width, img.height, img);
-        t = mat.map.clone(); t.source = new THREE.Source(c); t.needsUpdate = true; copies.set(mat.map, t);
+        t = mat.map.clone(); t.source = new THREE.Source(c); t.userData = { owner: o.id }; t.needsUpdate = true; copies.set(mat.map, t);
       }
       const nm = mat.clone(); nm.map = t; return nm;
     };
@@ -3703,19 +3805,24 @@ $('btnSkinEditM').onclick = () => {
   const o = selObj(); if (!o) return;
   const list = modelTextures(o);
   if (!list.length) { toast(o.type === 'mob' ? 'This one has plain colours, no skin picture (the real Minecraft skin needs internet). Turn on real textures, add it again, then edit its skin.' : 'This model has no skin pictures: it is painted with plain colours. Use 🖼️ Texture to change them.', 6000); return; }
-  if (!o.data.paint) ownTextures(o);
+  const before = skinUrls(o);
   const own = modelTextures(o);
   o.data.paintOriginal = o.data.paintOriginal || {};
   const sheets = own.slice(0, 6).map((e, i) => {
     const img = e.tex.image, c = sheetCanvas(img.width, img.height, img);
     if (!o.data.paintOriginal['t' + i]) o.data.paintOriginal['t' + i] = c.toDataURL();
     e.tex.image = c; e.tex.needsUpdate = true; // the model shows the edits straight away
-    const secs = [['Whole picture', 0, 0, c.width, c.height], ...uvSections(e, c.width, c.height)];
-    return { key: 't' + i, label: own.length > 1 ? '🖼️ Picture ' + (i + 1) : '🧍 Skin', canvas: c, original: o.data.paintOriginal['t' + i], sections: secs, tex: e.tex, quick: { '🖼️ Whole picture': 'Whole picture' } };
+    const sides = boxSides(e, c.width, c.height);
+    const secs = [['Whole picture', 0, 0, c.width, c.height], ...(sides.length ? sides : uvSections(e, c.width, c.height))];
+    const quick = { '🖼️ Whole skin': 'Whole picture' };
+    const face = secs.find((x) => /^head( 1)? – front$/i.test(x[0]));
+    if (face) { face[0] = 'Face (' + face[0] + ')'; quick['🙂 Face'] = face[0]; }
+    for (const [lab, re] of [['👕 Body front', /^body( 1)? – front$/i], ['🔙 Body back', /^body( 1)? – back$/i]]) { const f = secs.find((x) => re.test(x[0])); if (f) quick[lab] = f[0]; }
+    return { key: 't' + i, label: own.length > 1 ? '🖼️ Picture ' + (i + 1) : '🧍 Skin', canvas: c, original: o.data.paintOriginal['t' + i], sections: secs, tex: e.tex, quick };
   });
-  openSkinEditor({ name: o.name, sheets }, (final, key) => {
+  openSkinEditor({ name: o.name, sheets }, (final, key, how) => {
     if (key) { const sh = sheets.find((x) => x.key === key); sh.tex.needsUpdate = true; }
-    if (final) { o.data = { ...o.data, paint: Object.fromEntries(sheets.map((sh) => [sh.key, sh.canvas.toDataURL()])) }; changed(); toast('🎨 Skin pictures saved'); }
+    if (final) { if (how !== 'key' || !o.data.skinKeys) o.data = { ...o.data, paint: Object.fromEntries(sheets.map((sh) => [sh.key, sh.canvas.toDataURL()])) }; changed(); if (how !== 'key') toast('🎨 Skin pictures saved'); finishSkinEdit(o, how, before); }
   });
 };
 // the 🎨 Skin button under the name: opens the right skin editor for what is picked
@@ -4524,6 +4631,7 @@ $('fileProject').onchange = async (e) => {
   try { await load(JSON.parse(await f.text())); toast('📂 Project opened'); } catch (err) { console.error(err); tell('Sorry, that file could not be opened.'); }
 };
 $('btnNew').onclick = () => openStart();
+$('keyDiscard').onclick = discardHere;
 $('btnUndo').onclick = undo;
 $('btnRedo').onclick = redo;
 

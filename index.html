@@ -525,6 +525,7 @@
     <div class="seg">
       <button id="keySave" class="green" title="Remember how the picked thing looks on this frame">📸 <span class="lbl">Save pose</span></button>
       <button id="keyDelete" title="Forget the saved pose on this frame">❌ <span class="lbl">Remove pose</span></button>
+      <button id="keyDiscard" disabled title="Throw away every change you made since you came to this spot of the timeline">🚫 <span class="lbl">Discard changes</span></button>
     </div>
     <label class="small" title="Save the pose by itself every time you move something"><input type="checkbox" id="autoKey" checked> <span class="lbl">Auto-save</span></label>
     <div id="keySelBar" class="seg key-sel" hidden>
@@ -613,12 +614,15 @@
     <div class="skin-layout">
       <div class="skin-left">
         <canvas id="skinView" width="512" height="512" aria-label="The skin picture. Click a section to pick it, or paint on it."></canvas>
+        <div id="skinZoomName" class="field" hidden></div>
         <div id="skinWhere" class="tip">Point at the skin to see which part it is</div>
       </div>
       <div class="skin-right">
         <div class="field">1. Pick a section</div>
         <div id="skinQuick"><div id="skinAreas" class="seg wrap"></div></div>
         <div id="skinPicked" class="tip"></div>
+        <button id="skinZoom" class="wide green" title="Show only this part, big, so you can draw on each little square">🔍 Edit only this part (big)</button>
+        <button id="skinUnzoom" class="wide" hidden title="Show the whole skin again">⬅️ Back to the whole skin</button>
         <div class="field">2. Change it</div>
         <div class="row wrap">
           <button id="secDelete" title="Take this section away (clothes and outer layers become see-through, the body part becomes one plain colour)">🗑️ Delete section</button>
@@ -638,12 +642,16 @@
         <input type="file" id="skinPicFile" accept="image/*" hidden>
         <input type="file" id="skinAllFile" accept="image/*" hidden>
         <div class="row wrap">
-          <button id="skinUndo" title="Undo">↩️ Undo</button>
+          <button id="skinUndo" title="Undo (Ctrl+Z)">↩️ Undo</button><button id="skinRedo" title="Redo (Ctrl+Y)">↪️ Redo</button>
           <button id="skinReset" title="Go back to the whole picture it had at first">🔄 Whole original</button>
           <button id="skinDownload" title="Download this picture as a .png">⬇️ Download</button>
           <button id="skinUploadAll" title="Upload a skin picture: for the whole skin, or only for the part you picked">📁 Upload a skin</button>
         </div>
-        <button id="skinDone" class="wide yellow">✅ Done</button>
+        <div class="row">
+          <button id="skinDiscard" title="Throw away everything you changed since you opened the skin editor, and close it">🚫 Discard changes</button>
+          <button id="skinDone" class="wide yellow" title="Use this skin in the whole video">✅ Done (whole video)</button>
+        </div>
+        <button id="skinDoneKey" class="wide green" title="Keyframe: the skin looks like this from this frame on, until the next skin keyframe. Before this frame it stays as it was.">🎬 Done: change it from this frame on</button>
       </div>
     </div>
   </div>

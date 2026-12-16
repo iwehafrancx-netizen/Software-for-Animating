@@ -141,9 +141,17 @@ function cubeMesh(c, mat, TW, TH) {
     keepTri.push(...idx.slice(s * 6, s * 6 + 6));
   });
   if (keepTri.length < idx.length) geo.setIndex(keepTri);
+  const SIDE_NAME = { north: 'front', south: 'back', east: 'right side', west: 'left side', up: 'top', down: 'bottom' };
+  const sides = [];
+  for (const k of ['north', 'south', 'east', 'west', 'up', 'down']) {
+    const r = faces[k]; if (!r) continue;
+    const x = Math.min(r[0], r[2]), y = Math.min(r[1], r[3]), sw = Math.abs(r[2] - r[0]), sh = Math.abs(r[3] - r[1]);
+    if (sw >= 1 && sh >= 1) sides.push([SIDE_NAME[k], x / TW, y / TH, sw / TW, sh / TH]);
+  }
   // the sides above are named as the modelling tools name them (looking at the mob from its front); turn it to face us
   geo.rotateY(Math.PI); geo.scale(PX, PX, PX);
   const m = new THREE.Mesh(geo, mat); m.castShadow = true; m.receiveShadow = true;
+  m.userData.skinSides = sides; // [side, x, y, w, h] as parts of the picture's width and height
   m.position.copy(P([+c.origin[0] + w / 2, +c.origin[1] + h / 2, +c.origin[2] + d / 2]));
   return m;
 }
@@ -164,15 +172,16 @@ function buildBones(model, mat, TW, TH, opts = {}) {
     if (pose && pose.hold) holder.rotation.copy(turn(pose.hold));
     if (pose && pose.pos) holder.position.copy(P(pose.pos));
     if (!b.neverRender && !hide.has(n)) {
-      for (const c of b.cubes || []) {
+      (b.cubes || []).forEach((c, ci) => {
         const m = cubeMesh({ mirror: b.mirror, ...c }, mat, TW, TH);
+        m.userData.skinPart = b.name + (b.cubes.length > 1 ? ' ' + (ci + 1) : '');
         if (c.rotation) {
           // a turned box turns round its own pivot, or round its middle when it has none
           const cp = c.pivot ? P(c.pivot) : m.position.clone(), pg = new THREE.Group();
           pg.position.copy(cp).sub(pivots[n]); pg.rotation.copy(turn(c.rotation));
           m.position.sub(cp); pg.add(m); holder.add(pg);
         } else { m.position.sub(pivots[n]); holder.add(m); }
-      }
+      });
     }
     bones[n] = grp;
   }

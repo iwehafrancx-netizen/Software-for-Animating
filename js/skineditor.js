@@ -30,12 +30,20 @@ const MC_QUICK = { '🙂 Face': 'Face', '🎩 Over face': 'Hat – front (over t
 
 let sheets = [], sheet = null, onChange = null, tool = 'section', color = '#ff0000';
 let picked = null, undo = [], drawing = false, hover = null, lockTile = null, dragFrom = null;
+let redo = [], atOpen = null; // atOpen: every picture as it was when the editor opened (for 🚫 Discard changes)
+let zoom = null; // [x, y, w, h]: only this part of the picture is shown, big, square by square
+// where the picture sits in the view: the shown part (rx, ry, rw, rh), how big one square is (s), the gap around it (ox, oy)
+function tf() {
+  const c = view(), [rx, ry, rw, rh] = zoom || [0, 0, W(), H()];
+  const s = Math.min(c.width / rw, c.height / rh), z = zoom ? Math.max(1, Math.floor(s)) : s;
+  return { rx, ry, rw, rh, s: z, ox: (c.width - rw * z) / 2, oy: (c.height - rh * z) / 2 };
+}
 const view = () => $('skinView');
 const W = () => sheet.canvas.width, H = () => sheet.canvas.height;
 const ctx = () => sheet.canvas.getContext('2d');
 
 export function openSkinEditor(target, changed) {
-  onChange = changed; undo = [];
+  onChange = changed; undo = []; redo = [];
   if (target.skinCanvas) {
     if (!target.data.skinOriginal) target.data.skinOriginal = target.skinCanvas.toDataURL();
     sheets = [{ key: 'skin', label: '🧍 Skin', canvas: target.skinCanvas, sections: MC_SECTIONS, original: target.data.skinOriginal, quick: MC_QUICK }];
@@ -43,13 +51,16 @@ export function openSkinEditor(target, changed) {
   $('skinTitle').textContent = '🎨 Skin editor' + (target.name ? ' — ' + target.name : '');
   const tabs = $('skinSheets'); tabs.innerHTML = ''; tabs.hidden = sheets.length < 2;
   for (const s of sheets) { const b = document.createElement('button'); b.textContent = s.label; b.dataset.key = s.key; b.onclick = () => useSheet(s.key); tabs.appendChild(b); }
+  atOpen = sheets.map((s) => [s, s.canvas.getContext('2d').getImageData(0, 0, s.canvas.width, s.canvas.height)]);
+  const fr = window.blocky && window.blocky.state ? window.blocky.state.frame : 0;
+  $('skinDoneKey').textContent = `🎬 Done: change it from frame ${fr} on (keyframe)`;
   $('skinModal').hidden = false;
   useSheet(sheets[0].key);
 }
 function useSheet(key) {
   sheet = sheets.find((s) => s.key === key); picked = null; hover = null;
   for (const b of $('skinSheets').children) b.classList.toggle('on', b.dataset.key === key);
-  const c = view(); c.width = VIEW; c.height = Math.round(VIEW * H() / W());
+  const c = view(); c.width = VIEW; c.height = VIEW; zoom = null; showZoom();
   const q = $('skinAreas'); q.innerHTML = '';
   for (const [label, name] of Object.entries(sheet.quick || {})) {
     const b = document.createElement('button'); b.textContent = label; b.onclick = () => pickSection(sheet.sections.find((s) => s[0] === name)); q.appendChild(b);
@@ -59,26 +70,57 @@ function useSheet(key) {
 }
 
 function draw() {
-  const c = view(), g = c.getContext('2d'), k = c.width / W();
+  const c = view(), g = c.getContext('2d'), { rx, ry, rw, rh, s: k, ox, oy } = tf();
   g.imageSmoothingEnabled = false;
+  g.fillStyle = '#1b1c26'; g.fillRect(0, 0, c.width, c.height);
   // checkerboard = see-through
-  const cell = Math.max(4, k * (W() <= 128 ? 1 : 8));
-  for (let y = 0; y < c.height; y += cell) for (let x = 0; x < c.width; x += cell) { g.fillStyle = ((x + y) / cell) % 2 ? '#3a3c55' : '#44466a'; g.fillRect(x, y, cell, cell); }
-  g.drawImage(sheet.canvas, 0, 0, c.width, c.height);
-  g.strokeStyle = 'rgba(255,255,255,0.14)'; g.lineWidth = 1;
-  for (const [, x, y, w, h] of sheet.sections) g.strokeRect(x * k + 0.5, y * k + 0.5, w * k - 1, h * k - 1);
-  if (hover) { g.strokeStyle = '#ffffff'; g.lineWidth = 2; g.strokeRect(hover[1] * k + 1, hover[2] * k + 1, hover[3] * k - 2, hover[4] * k - 2); }
-  if (picked) { g.strokeStyle = '#ffd23f'; g.lineWidth = 3; g.setLineDash([]); g.strokeRect(picked[1] * k + 1.5, picked[2] * k + 1.5, picked[3] * k - 3, picked[4] * k - 3); }
-  if (dragFrom && dragFrom.to) { const [x0, y0, x1, y1] = dragRect(); g.strokeStyle = '#ffd23f'; g.setLineDash([5, 4]); g.strokeRect(x0 * k, y0 * k, (x1 - x0) * k, (y1 - y0) * k); g.setLineDash([]); }
+  const cell = zoom ? k : Math.max(4, k * (W() <= 128 ? 1 : 8));
+  for (let y = 0; y < rh * k; y += cell) for (let x = 0; x < rw * k; x += cell) { g.fillStyle = (Math.round(x / cell) + Math.round(y / cell)) % 2 ? '#3a3c55' : '#44466a'; g.fillRect(ox + x, oy + y, Math.min(cell, rw * k - x), Math.min(cell, rh * k - y)); }
+  g.drawImage(sheet.canvas, rx, ry, rw, rh, ox, oy, rw * k, rh * k);
+  const box = (x, y, w, h, inset) => g.strokeRect(ox + (x - rx) * k + inset, oy + (y - ry) * k + inset, w * k - 2 * inset, h * k - 2 * inset);
+  if (zoom && k >= 6) {
+    // every square of the picture, so each one can be painted on its own
+    g.strokeStyle = 'rgba(0,0,0,0.35)'; g.lineWidth = 1; g.beginPath();
+    for (let i = 0; i <= rw; i++) { g.moveTo(ox + i * k + 0.5, oy); g.lineTo(ox + i * k + 0.5, oy + rh * k); }
+    for (let j = 0; j <= rh; j++) { g.moveTo(ox, oy + j * k + 0.5); g.lineTo(ox + rw * k, oy + j * k + 0.5); }
+    g.stroke();
+  } else {
+    g.strokeStyle = 'rgba(255,255,255,0.14)'; g.lineWidth = 1;
+    for (const [, x, y, w, h] of sheet.sections) box(x, y, w, h, 0.5);
+  }
+  if (hover && !zoom) { g.strokeStyle = '#ffffff'; g.lineWidth = 2; box(hover[1], hover[2], hover[3], hover[4], 1); }
+  if (picked && !zoom) { g.strokeStyle = '#ffd23f'; g.lineWidth = 3; g.setLineDash([]); box(picked[1], picked[2], picked[3], picked[4], 1.5); }
+  if (zoom) { g.strokeStyle = '#ffd23f'; g.lineWidth = 2; g.strokeRect(ox + 1, oy + 1, rw * k - 2, rh * k - 2); }
+  if (dragFrom && dragFrom.to) { const [x0, y0, x1, y1] = dragRect(); g.strokeStyle = '#ffd23f'; g.setLineDash([5, 4]); box(x0, y0, x1 - x0, y1 - y0, 0); g.setLineDash([]); }
 }
 function pixelFrom(e) {
-  const r = view().getBoundingClientRect();
-  return [Math.max(0, Math.min(W() - 1, Math.floor((e.clientX - r.left) / r.width * W()))), Math.max(0, Math.min(H() - 1, Math.floor((e.clientY - r.top) / r.height * H())))];
+  const r = view().getBoundingClientRect(), c = view(), { rx, ry, rw, rh, s, ox, oy } = tf();
+  const cx = (e.clientX - r.left) / r.width * c.width, cy = (e.clientY - r.top) / r.height * c.height;
+  return [Math.max(rx, Math.min(rx + rw - 1, rx + Math.floor((cx - ox) / s))), Math.max(ry, Math.min(ry + rh - 1, ry + Math.floor((cy - oy) / s)))];
+}
+// 🔍 edit only the picked part, big: every square of it can be painted one by one
+function zoomIn() {
+  if (!picked) return;
+  zoom = picked.slice(1, 5); hover = null;
+  if (tool === 'section') setTool('paint');
+  showZoom(); draw();
+}
+function zoomOut() { zoom = null; showZoom(); draw(); }
+function showZoom() {
+  $('skinZoom').hidden = !!zoom; $('skinUnzoom').hidden = !zoom;
+  $('skinZoom').disabled = !picked;
+  $('skinZoomName').hidden = !zoom; if (zoom && picked) $('skinZoomName').textContent = '🔍 Only: ' + picked[0] + ' (' + zoom[2] + ' × ' + zoom[3] + ' squares)';
 }
 // the smallest section under the pointer
 const sectionAt = (x, y) => sheet.sections.filter(([, sx, sy, sw, sh]) => x >= sx && x < sx + sw && y >= sy && y < sy + sh).sort((a, b) => a[3] * a[4] - b[3] * b[4])[0];
 const dragRect = () => { const [ax, ay] = dragFrom.at, [bx, by] = dragFrom.to; return [Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx) + 1, Math.max(ay, by) + 1]; };
-function saveUndo() { undo.push([sheet, ctx().getImageData(0, 0, W(), H())]); if (undo.length > 40) undo.shift(); }
+function saveUndo() { undo.push([sheet, ctx().getImageData(0, 0, W(), H())]); redo = []; if (undo.length > 60) undo.shift(); }
+function stepBack(from, to) {
+  const u = from.pop(); if (!u) return;
+  const [s, d] = u; if (s !== sheet) useSheet(s.key);
+  to.push([sheet, ctx().getImageData(0, 0, W(), H())]);
+  ctx().putImageData(d, 0, 0); changed();
+}
 function changed() { onChange(false, sheet.key); draw(); }
 
 // ---- sections ----
@@ -86,7 +128,7 @@ function pickSection(s) {
   picked = s || null;
   $('skinPicked').textContent = picked ? '🟨 ' + picked[0] : 'No section picked: click one on the skin';
   for (const id of ['secDelete', 'secBack', 'skinPicBtn']) $(id).disabled = !picked;
-  draw();
+  showZoom(); draw();
 }
 // delete a section: overlay layers and clothes become see-through; a base part becomes its plain main colour
 function deleteSection() {
@@ -128,7 +170,7 @@ function pictureInto(file) {
 }
 
 // ---- painting ----
-function brush() { return Math.max(1, Math.round(W() / 64 * (+$('skinBrush').value || 1))); }
+function brush() { return zoom ? (+$('skinBrush').value || 1) : Math.max(1, Math.round(W() / 64 * (+$('skinBrush').value || 1))); }
 function paintAt(x, y) {
   if (lockTile) { const [, tx, ty, tw, th] = lockTile; if (x < tx || y < ty || x >= tx + tw || y >= ty + th) return; }
   const g = ctx(), s = brush(), o = Math.floor(s / 2);
@@ -136,7 +178,7 @@ function paintAt(x, y) {
   else { g.fillStyle = color; g.fillRect(x - o, y - o, s, s); }
 }
 function fillAt(x, y) {
-  const t = sectionAt(x, y); if (!t) return;
+  const t = zoom ? ['', ...zoom] : sectionAt(x, y); if (!t) return;
   const [, tx, ty, tw, th] = t, g = ctx();
   const img = g.getImageData(0, 0, W(), H()), d = img.data, idx = (px, py) => (py * W() + px) * 4;
   const start = d.slice(idx(x, y), idx(x, y) + 4).join();
@@ -171,13 +213,13 @@ export function initSkinEditor() {
     if (tool === 'pick') { pickColour(x, y); return; }
     saveUndo();
     if (tool === 'fill') { fillAt(x, y); changed(); return; }
-    lockTile = $('skinLock').checked ? sectionAt(x, y) || null : null;
+    lockTile = zoom ? ['', ...zoom] : $('skinLock').checked ? sectionAt(x, y) || null : null;
     drawing = true; c.setPointerCapture(e.pointerId); paintAt(x, y); changed();
   });
   c.addEventListener('pointermove', (e) => {
     if (!sheet) return;
     const [x, y] = pixelFrom(e), t = sectionAt(x, y);
-    $('skinWhere').textContent = t ? '👉 ' + t[0] : 'Empty space (not used)';
+    $('skinWhere').textContent = zoom ? '✏️ Square ' + (x - zoom[0] + 1) + ', ' + (y - zoom[1] + 1) : t ? '👉 ' + t[0] + ' (double-click to edit only it, big)' : 'Empty space (not used)';
     hover = t || null;
     if (dragFrom) { dragFrom.to = [x, y]; draw(); return; }
     if (drawing) { paintAt(x, y); changed(); } else draw();
@@ -192,12 +234,28 @@ export function initSkinEditor() {
     }
   });
   c.addEventListener('pointerleave', () => { hover = null; if (sheet) draw(); });
+  c.addEventListener('dblclick', (e) => { if (zoom || tool !== 'section') return; const [x, y] = pixelFrom(e); const t = sectionAt(x, y); if (t) { pickSection(t); zoomIn(); } });
+  $('skinZoom').onclick = zoomIn; $('skinUnzoom').onclick = zoomOut;
 
   for (const b of document.querySelectorAll('#skinTools [data-tool]')) b.onclick = () => setTool(b.dataset.tool);
   $('skinColor').oninput = (e) => { color = e.target.value; if (tool !== 'erase') setTool('paint'); };
   $('secDelete').onclick = deleteSection;
   $('secBack').onclick = () => bringBack(false);
-  $('skinUndo').onclick = () => { const u = undo.pop(); if (u) { const [s, d] = u; if (s !== sheet) useSheet(s.key); ctx().putImageData(d, 0, 0); changed(); } };
+  $('skinUndo').onclick = () => stepBack(undo, redo);
+  $('skinRedo').onclick = () => stepBack(redo, undo);
+  // Ctrl+Z / Ctrl+Y (and Cmd on a Mac) while the skin editor is open
+  window.addEventListener('keydown', (e) => {
+    if ($('skinModal').hidden || !(e.ctrlKey || e.metaKey) || !$('askModal').hidden) return;
+    const k = e.key.toLowerCase();
+    if (k === 'z' && !e.shiftKey) { e.preventDefault(); e.stopImmediatePropagation(); stepBack(undo, redo); }
+    else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); e.stopImmediatePropagation(); stepBack(redo, undo); }
+  }, true);
+  $('skinDiscard').onclick = async () => {
+    if (undo.length && !await ask('Throw away everything you changed on this skin since you opened the editor?', { yes: '🚫 Discard', no: 'Keep editing', danger: true })) return;
+    for (const [s, d] of atOpen || []) { s.canvas.getContext('2d').putImageData(d, 0, 0); onChange(false, s.key); }
+    undo = []; redo = [];
+    $('skinModal').hidden = true; onChange(true, null, 'discard');
+  };
   $('skinPicBtn').onclick = () => $('skinPicFile').click();
   $('skinUploadAll').onclick = () => $('skinAllFile').click();
   $('skinAllFile').onchange = async (e) => {
@@ -217,5 +275,6 @@ export function initSkinEditor() {
   $('skinPicFile').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) pictureInto(f); };
   $('skinReset').onclick = () => bringBack(true);
   $('skinDownload').onclick = () => sheet.canvas.toBlob((b) => b && saveFile(sheet.label.replace(/[^\w -]/g, '').trim() + '.png', b), 'image/png');
-  $('skinDone').onclick = () => { $('skinModal').hidden = true; onChange(true, null); };
+  $('skinDone').onclick = () => { $('skinModal').hidden = true; onChange(true, null, 'all'); };
+  $('skinDoneKey').onclick = () => { $('skinModal').hidden = true; onChange(true, null, 'key'); };
 }
