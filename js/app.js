@@ -4298,23 +4298,34 @@ function updateTextUI() {
 function selectText(id) {
   selText = id; selClip = null;
   const t = texts.find((x) => x.id === id);
-  if (t) { $('textInput').value = t.text; $('textSecs').value = t.secs; textStyle = t.style; }
+  if (t) { $('textInput').value = t.text; $('textSecs').value = t.secs; textStyle = t.style; showTextSize(t.size || 1); }
   updateTextUI(); updateClipUI(); drawLanes();
 }
-function addText(text, style = 'title', start = state.frame / state.fps, secs = 2) {
-  const t = { id: 't' + Date.now().toString(36) + Math.floor(Math.random() * 1000), text, style, start, secs };
+function addText(text, style = 'title', start = state.frame / state.fps, secs = 2, size = 1) {
+  const t = { id: 't' + Date.now().toString(36) + Math.floor(Math.random() * 1000), text, style, start, secs, size };
   texts.push(t); ensureLength(Math.ceil((start + secs) * state.fps)); return t;
 }
 $('textAdd').onclick = () => {
   const text = $('textInput').value.trim(), secs = Math.max(0.5, +$('textSecs').value || 2);
   if (!text && textStyle !== 'subscribe') { toast('📝 Type some words first'); $('textInput').focus(); return; }
   const t = texts.find((x) => x.id === selText);
-  if (t) { t.text = text; t.secs = secs; t.style = textStyle; ensureLength(Math.ceil((t.start + secs) * state.fps)); toast('✅ Words updated'); }
-  else { const n = addText(text, textStyle, state.frame / state.fps, secs); selText = n.id; toast('📝 Words added. Look in 🎥 Camera view to see them.'); }
+  if (t) { t.text = text; t.secs = secs; t.style = textStyle; t.size = +$('textSize').value || 1; ensureLength(Math.ceil((t.start + secs) * state.fps)); toast('✅ Words updated'); }
+  else { const n = addText(text, textStyle, state.frame / state.fps, secs, +$('textSize').value || 1); selText = n.id; toast('📝 Words added. Look in 🎥 Camera view to see them.'); }
   updateTextUI(); drawLanes(); changed();
 };
 $('textRemove').onclick = () => { const i = texts.findIndex((x) => x.id === selText); if (i >= 0) { pushUndo(); texts.splice(i, 1); } selectText(null); $('textInput').value = ''; changed(); };
 $('textNew').onclick = () => { selectText(null); $('textInput').value = ''; $('textInput').focus(); };
+// Size slider: makes the words bigger or smaller (live on the picked words, one undo step per drag)
+function showTextSize(v) { $('textSize').value = v; $('textSizeNum').textContent = Math.round(v * 100) + '%'; }
+let textSizeUndo = null;
+$('textSize').onpointerdown = () => { textSizeUndo = null; };
+$('textSize').oninput = (e) => {
+  const v = +e.target.value; showTextSize(v);
+  const t = texts.find((x) => x.id === selText); if (!t) return;
+  if (!textSizeUndo) { pushUndo(); textSizeUndo = true; }
+  t.size = v; setFrame(state.frame); changed();
+};
+$('textSize').onchange = () => { textSizeUndo = null; };
 updateTextUI();
 
 // drag sounds and words along the timeline
@@ -4358,8 +4369,15 @@ function laneDrag(lane, attr, getItem) {
   });
   lane.addEventListener('pointerup', () => {
     if (drag && drag.moved) { const it = drag.item; ensureLength(Math.ceil((it.start + (attr === 'clip' ? clipLen(it) : it.secs)) * state.fps)); changed(); }
+    else if (drag) showEditBox(attr === 'clip' ? 'clipBox' : 'textSize'); // a plain click: bring its Volume / Size controls into view
     drag = null;
   });
+}
+// scroll the left panel to a sound's (or words') controls and make them blink, so they are easy to find
+function showEditBox(id) {
+  const el = $(id).closest('.clip-box') || $(id).closest('label'); if (!el) return;
+  el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  el.classList.remove('blink'); void el.offsetWidth; el.classList.add('blink');
 }
 laneDrag($('audioLane'), 'clip', (id) => sound.byId(id));
 laneDrag($('textLane'), 'text', (id) => texts.find((x) => x.id === id));
@@ -4906,9 +4924,9 @@ const aiApi = {
     const c = await sound.add(url, { name: SFX.find((x) => x.id === id).label, start: frame / state.fps, kind: 'sfx', volume: volume ?? 1 });
     ensureLength(Math.ceil((c.start + clipLen(c)) * state.fps));
   },
-  text(words, frame, secs, style) {
+  text(words, frame, secs, style, size) {
     if (!TEXT_STYLES.some((x) => x.id === style)) style = 'title';
-    addText(String(words || ''), style, frame / state.fps, secs);
+    addText(String(words || ''), style, frame / state.fps, secs, size || 1);
   },
   nearestBeat(frame) { return nearestBeatFrame(frame) ?? frame; },
 };

@@ -568,3 +568,7 @@ canvas.flying { cursor: crosshair; }
 .clip .trim { position: absolute; top: 0; bottom: 0; width: 6px; background: rgba(255,255,255,0.55); cursor: ew-resize; opacity: 0; }
 .clip .trim.l { left: 0; border-radius: 4px 0 0 4px; } .clip .trim.r { right: 0; border-radius: 0 4px 4px 0; }
 .clip:hover .trim, .clip.on .trim { opacity: 1; }
+
+/* blink when a sound or words are clicked on the timeline, to show where their controls are */
+@keyframes blinkBox { 0%, 60% { box-shadow: 0 0 0 3px #ffd43b; } 100% { box-shadow: 0 0 0 0 transparent; } }
+.blink { animation: blinkBox 1.2s ease-out; border-radius: 6px; }
