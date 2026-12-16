@@ -52,7 +52,7 @@ Each button also has a tooltip (`title`) in plain words, and the ids below are s
 | `addBlock` | Add a block of the type chosen in `blockType` (grass, dirt, stone, planks, log, sand, brick, leaves) |
 | `addDog`, `addGolem`, `addVillager`, `addCat`, `addHorse`, `addBird`, `addChicken`, `addFish`, `addSnake`, `addSpider`, `addBee` | Add an animal. In General mode Cat, Horse, Bird, Chicken, Fish, Snake, Spider and Bee are real 3D models (`models/animals/`, CC0), rigged by the app as they are added; in Minecraft and Roblox modes they are blocky mobs. Each body type has its own ready-made moves |
 | `addBones` | 🦴 Add rig: asks person (no fingers, 2 fingers, 5 fingers) or animal. With a model picked, the rig is fitted inside it. Then click the rig, Shift+click the model, Ctrl+G (or Ctrl+P) binds with automatic weights. Tab edits the bones of the picked rig or rigged model (Enter/Tab = done, Esc = cancel) |
-| `addUpload` | Upload a file: a `.glb`, `.fbx` or `.obj` model (scanned and rigged automatically), a `.png` Minecraft skin (makes a new Minecraft guy), or a sound |
+| `addUpload` | Upload one or more files: a model (`.glb .gltf .vrm .fbx .obj .dae .stl .ply .3mf .3ds`, with its `.mtl`/`.bin`/pictures picked together, or one `.zip`), a `.png` Minecraft skin (makes a new Minecraft guy), or a sound. A person with no skeleton is rigged in one go (`autoRigHuman`) |
 | `soundAdd` | Add music, a voice or any sound file at the red line |
 | `recordVoice` | Record from the microphone while the animation plays. Click again to stop |
 | `sfxGrid` buttons | Built-in sound effects: pop, boing, whoosh, punch, ouch, coin, level up, ding, boom, block break, footsteps, click, drum, fail |
@@ -74,7 +74,7 @@ Each button also has a tooltip (`title`) in plain words, and the ids below are s
 | `camHere` | 📍 Put camera here. Moves the video camera to the current view |
 | `camCut` | ✂️ Cut to here. A camera cut on the current frame: the video keeps the old view until this frame, then jumps to the current view (no gliding). Cut keys have `pose[10] = 3` and show a ✂ on the timeline |
 | `bonesToggle` | 🦴 Armature: show the bones inside rigged characters (hidden by default, also when a character is clicked) |
-| `ctlToggle` | 🎯 Controls: Rigify-like rings, root arrows and IK boxes around rigged characters. Drag a box at a hand or foot and the limb bends to reach it |
+| `ctlToggle` | 🎯 Controls: Rigify-like rings, root arrows and IK boxes around rigged characters. Drag a box at a hand or foot and the limb bends to reach it; pole diamonds aim knees/elbows; rings turn by dragging (no click first) |
 | `pipToggle` | Show or hide the small camera-preview window (`pip`). Clicking `pip` switches to Camera view |
 | `pathBar` | Shown while drawing a path: `pathUndo2` removes the last point, `pathDone` finishes |
 
@@ -378,4 +378,7 @@ Shows by itself on the first visit (then `localStorage['blocky-tour-done'] = '1'
 - `blocky.reach(obj, 'handL' | 'handR' | 'footL' | 'footR' | ..., [x, y, z])` bends the arm or leg so the hand or foot reaches that point (two-bone IK) and saves a key.
 - `blocky.controls(obj)` lists the controls of a rigged character (root arrows, IK boxes, rings).
 - `blocky.lookFrom([x, y, z], [x, y, z])` moves the working view (not the video camera).
+- Voxel fit (`fitHumanVoxel`): the body is filled with up to 900k small cubes; the deepest cube near hip height is the centre; the farthest tips through the body are head, hands and feet; the crotch, neck (narrowest slice) and chest width place the rest. Used for people; falls back to the older shape reading.
+- Automatic weights use distances measured through the inside of the body (`boneField`, like geodesic voxel binding), so skin follows a bone only if the way to it stays inside the body.
+- Extra files of an upload are kept in `data.files` {name: dataURL} and handed to the loaders by name (`fileManager`).
 - Automatic weights (`js/armature.js`, `weigh`): each skin point takes the nearest bones it can "see" from inside the body, left skin never follows right bones, the skin where left meets right follows the middle bone, small separate pieces (hair strands, a tail) follow one bone chain, then the weights are smoothed over the skin.

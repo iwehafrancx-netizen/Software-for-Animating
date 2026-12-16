@@ -18,7 +18,7 @@ Main features:
 - Sculpt new models, or sculpt any model in the scene (keeps colours, textures and rig)
 - Guided tour on the first visit, and from Help, Settings and the start screen
 - Minecraft and Roblox style characters with elbows and knees
-- Upload .glb, .fbx or .obj models (auto-rigged as a person or an animal) and .png skins
+- Upload .glb, .gltf, .vrm, .fbx, .obj+.mtl, .dae, .stl, .ply, .3mf, .3ds or a .zip with the model and its pictures (people with no skeleton are rigged in one click: voxel bone fit + automatic weights measured through the body) and .png skins
 - Animals: dog, cat, horse, bird, chicken, fish, snake, spider, bee (plus golem and villager), each with moves for its body type
 - A joint tool to fix or add joints on models the app rigged by itself
 - 12 ready-made moves for people, and more for each animal body type

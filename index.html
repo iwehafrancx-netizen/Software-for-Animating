@@ -574,7 +574,7 @@
 </footer>
 
 <!-- hidden file inputs -->
-<input type="file" id="fileUpload" accept=".glb,.gltf,.fbx,.obj,.png,audio/*" hidden>
+<input type="file" id="fileUpload" multiple accept=".glb,.gltf,.vrm,.fbx,.obj,.mtl,.dae,.stl,.ply,.3mf,.3ds,.zip,.bin,.png,.jpg,.jpeg,.webp,.tga,.bmp,.ktx2,.blend,audio/*" hidden>
 <input type="file" id="fileSkin" accept="image/png" hidden>
 <input type="file" id="filePic" accept="image/*" hidden>
 <input type="file" id="fileProject" accept=".json,.blocky" hidden>
@@ -782,13 +782,13 @@
   <div class="modal-box up-box">
     <h2 id="upTitle">What is this model?</h2>
     <p class="soft" id="upFile"></p>
-    <label class="up-choice"><input type="radio" name="upKind" value="rig" checked>
-      <span><b>🦴 Something to rig and animate</b><small>A person, an animal, a creature… You put a skeleton inside it, step by step, and it gets ready-made moves.</small>
+    <label class="up-choice"><input type="radio" name="upKind" value="auto" checked>
+      <span><b>✨ Rig it for me (automatic)</b><small>For a person, an animal or a character: the app finds the joints, puts the bones in, does the automatic weights and adds the controls. Nothing to drag. People work best standing in a T or A pose.</small></span></label>
+    <label class="up-choice"><input type="radio" name="upKind" value="rig">
+      <span><b>🦴 Rig it, and let me check the bones</b><small>Same, but first you see where the joints were put and can move any of them, then press ✔ Done.</small>
       <select id="upRigType" title="Which skeleton to put inside it"></select></span></label>
     <label class="up-choice"><input type="radio" name="upKind" value="object">
       <span><b>📦 An object</b><small>It does not bend: a chair, a car, a sword, a house. You can move, turn and resize it.</small></span></label>
-    <label class="up-choice"><input type="radio" name="upKind" value="auto">
-      <span><b>✨ Let the app find the joints</b><small>Quick. Best for models that already have bones in the file (for example from Mixamo) or are made of separate pieces.</small></span></label>
     <div class="ask-buttons">
       <button id="upCancel" class="wide">Cancel</button>
       <button id="upGo" class="wide green">Continue</button>

@@ -272,7 +272,11 @@ export function autoFit(type, verts, box) {
   // a few helpers that look at the model's own points
   const slice = (y0, y1, test = () => true) => { const r = []; for (let i = 0; i < n; i++) { const y = verts[i * 3 + 1]; if (y >= y0 && y <= y1 && test(verts[i * 3], verts[i * 3 + 2])) r.push(i); } return r; };
   const mean = (ids, k) => ids.reduce((s, i) => s + verts[i * 3 + k], 0) / Math.max(1, ids.length);
-  if (T.family === 'humanoid' && n > 20) {
+  let voxelOk = false; lastFit.voxel = false; lastFit.back = false; lastFit.hands = 0;
+  if (T.family === 'humanoid' && verts.tris && verts.tris.length > 90) {
+    try { voxelOk = lastFit.voxel = fitHumanVoxel(verts.tris, box, out); } catch (e) { console.warn('voxel fit failed', e); }
+  }
+  if (T.family === 'humanoid' && n > 20 && !voxelOk) {
     const y0 = box.min.y;
     // the legs: where the gap between them ends (the crotch)
     // going down from the belly: the first height where the middle is empty and stays mostly empty below (the gap between the legs)
@@ -322,7 +326,7 @@ export function autoFit(type, verts, box) {
     }
   }
   // points in the middle of the body: put them in the middle of the model there (front-to-back for people)
-  for (const pt of allPoints(type)) {
+  if (!voxelOk) for (const pt of allPoints(type)) {
     const v = out[pt.id], r = 0.04 * H;
     if (T.units === 'height') {
       const near = slice(v.y - r, v.y + r, (x) => Math.abs(x - v.x) < r);
@@ -332,7 +336,15 @@ export function autoFit(type, verts, box) {
       if (near.length > 2) v.x = (Math.min(...near.map((i) => verts[i * 3])) + Math.max(...near.map((i) => verts[i * 3]))) / 2;
     }
   }
-  if (T.family === 'humanoid') derivePoints(type, out, H, true);
+  if (T.family === 'humanoid') {
+    // the voxel fit found the fingertips and toes itself: keep them
+    if (voxelOk) {
+      // keep what the voxel fit found; work out the rest (collarbones, fingers) from it
+      const core = /^(body|chest|head|headTop|(arm|forearm|hand|handEnd|leg|shin|foot|toe)[LR])$/;
+      for (const k of Object.keys(out)) if (!core.test(k)) delete out[k];
+      derivePoints(type, out, H, false);
+    } else derivePoints(type, out, H, true);
+  }
   else if (n > 20) fitAnimal(type, verts, box, out);
   return out;
 }
@@ -485,9 +497,24 @@ export function buildArmature(holder, model, arm) {
   const segIndex = new Map(order.map((d, i) => [d[0], i + 1]));
   const size = new THREE.Box3().setFromPoints(Object.values(pts)).getSize(new THREE.Vector3()).length() || 1;
   let total = 0; for (const m of meshes) total += m.geometry.attributes.position.count;
-  for (const m of meshes) {
-    const g = bakeGeometry(m, holderInv);
-    weigh(g, segs, segIndex, size, total);
+  // the whole body is measured at once, so every piece (skin, shirt, shoes, hair) agrees on which bone it follows
+  const geos = meshes.map((m) => bakeGeometry(m, holderInv));
+  let field = null;
+  try { field = boneField(geos, segs); } catch (e) { console.warn('voxel weights failed, using the simple way', e); }
+  if (field) {
+    // one "does this line cross the skin?" test for the whole body (all pieces together)
+    let nv = 0, nt = 0; for (const g of geos) { nv += g.attributes.position.count; nt += g.index ? g.index.count : g.attributes.position.count - (g.attributes.position.count % 3); }
+    const allP = new Float32Array(nv * 3), allT = new Uint32Array(nt); let ov = 0, ot = 0;
+    for (const g of geos) {
+      const P = g.attributes.position; allP.set(P.array.length === P.count * 3 ? P.array : Float32Array.from({ length: P.count * 3 }, (_, k) => P.getComponent((k / 3) | 0, k % 3)), ov * 3);
+      if (g.index) for (let k = 0; k < g.index.count; k++) allT[ot++] = g.index.getX(k) + ov; else for (let k = 0; k < P.count - (P.count % 3); k++) allT[ot++] = k + ov;
+      ov += P.count;
+    }
+    field.hit = makeHitTest(new THREE.BufferAttribute(allP, 3), allT, (nt / 3) | 0);
+  }
+  for (let mi = 0; mi < meshes.length; mi++) {
+    const m = meshes[mi], g = geos[mi];
+    weigh(g, segs, segIndex, size, total, field);
     const sm = new THREE.SkinnedMesh(g, m.material);
     sm.name = m.name; sm.castShadow = true; sm.receiveShadow = true; sm.frustumCulled = false;
     holder.add(sm); out.push(sm);
@@ -523,7 +550,7 @@ function bakeGeometry(m, holderInv) {
 //      (a straight line to the bone that does not leave the body). So skin on the chest next to
 //      the arm follows the chest, not the arm, even though the arm bone is close.
 //   2. the weights are then spread smoothly over the skin (like heat), so joints bend softly.
-function weigh(g, segs, segIndex, size, total = 0) {
+function weigh(g, segs, segIndex, size, total = 0, field = null) {
   const P = g.attributes.position, n = P.count, B = segs.length;
   // points at the same spot are one point of the skin (the file may split them for colours or seams)
   const q = size * 2e-4 || 1e-6, key = new Map(), weld = new Int32Array(n), uniq = [];
@@ -544,7 +571,9 @@ function weigh(g, segs, segIndex, size, total = 0) {
   const hit = makeHitTest(P, tri, T);
   const W = new Float32Array(U * B), sideU = new Array(U).fill(''), dU = new Float32Array(U);
   const v = new THREE.Vector3(), ab = new THREE.Vector3(), ap = new THREE.Vector3(), near = new THREE.Vector3();
-  const dist = new Float64Array(B), eps = size * 0.002;
+  const dist = new Float64Array(B), eu = new Float64Array(B), eps = size * 0.002;
+  const limb = segs.map((S) => /^(arm|forearm|leg|shin)(F|B)?[LR]$/.test(S.name));
+  const reach = segs.map((S) => /^(arm|forearm|leg|shin)(F|B)?[LR]$/.test(S.name));
   const order = Array.from({ length: B }, (_, i) => i);
   const sideOf = segs.map((S) => (/[a-z0-9]L$/.test(S.name) ? 'L' : /[a-z0-9]R$/.test(S.name) ? 'R' : ''));
   for (let u = 0; u < U; u++) {
@@ -555,7 +584,18 @@ function weigh(g, segs, segIndex, size, total = 0) {
       return near.copy(S.a).addScaledVector(ab, t);
     };
     for (let s = 0; s < B; s++) dist[s] = nearOn(s).distanceTo(v);
-    const sees = (s) => !hit(v, nearOn(s));
+    // inside-the-body distance (through the voxels): a bone can only be reached by going through flesh,
+    // never by jumping across air, so the chest never follows the arm hanging next to it
+    for (let s = 0; s < B; s++) eu[s] = dist[s];
+    const geo = field && field.at(v, dist);
+    if (geo) {
+      // arms and legs only take skin close to them (a coat front next to a hanging arm stays with the body)
+      let any = false;
+      for (let s = 0; s < B; s++) if (!limb[s] || eu[s] <= Math.max(2.6 * field.radius[s], size * 0.03)) { if (dist[s] < Infinity) any = true; }
+      if (any) for (let s = 0; s < B; s++) if (limb[s] && eu[s] > Math.max(2.6 * field.radius[s], size * 0.03)) dist[s] = Infinity;
+    }
+    // with the voxel distances, arms, hands, legs and feet must also "see" the skin point from inside (nothing in between)
+    const sees = geo ? (field.hit ? (s) => !reach[s] || eu[s] <= Math.max(1.7 * field.radius[s], size * 0.012) || !field.hit(v, nearOn(s)) : () => true) : (s) => !hit(v, nearOn(s));
     order.sort((x, y) => dist[x] - dist[y]);
     // the nearest bone it can see (only among the near ones: a bone just outside a thin part must not lose to a far one);
     // then the others that are nearly as near and can be seen too
@@ -563,7 +603,13 @@ function weigh(g, segs, segIndex, size, total = 0) {
     let first = -1;
     const side0 = sideOf[order[0]];
     for (let k = 0; k < Math.min(B, 6); k++) { const s = order[k]; if (dist[s] > lim) break; if (side0 && sideOf[s] && sideOf[s] !== side0) continue; if (sees(s)) { first = s; break; } }
-    const sight = first >= 0; if (!sight) first = order[0];
+    let sight = first >= 0;
+    if (!sight && geo) {
+      // no near arm or leg can see it: it belongs to the nearest body bone (the coat by a hand stays with the body)
+      const b = order.find((s) => !reach[s] && dist[s] < Infinity);
+      if (b !== undefined) { first = b; sight = true; }
+    }
+    if (!sight) first = order[0];
     const d0 = dist[first], side = sideOf[first]; sideU[u] = side; dU[u] = d0;
     let sum = 0;
     for (let k = 0; k < Math.min(B, 6); k++) {
@@ -656,6 +702,406 @@ function weigh(g, segs, segIndex, size, total = 0) {
   for (let i = 0; i < n; i++) { const u = weld[i]; for (let k = 0; k < 4; k++) { si2[i * 4 + k] = si[u * 4 + k]; sw2[i * 4 + k] = sw[u * 4 + k]; } }
   g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si2, 4));
   g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw2, 4));
+}
+
+// ---- the body as small cubes (voxels) ----
+// eachTri(fn) calls fn(ax, ay, az, bx, by, bz, cx, cy, cz) for every triangle of the skin.
+// Returns the grid: body[i] = 1 for cubes of skin or inside the skin.
+export function voxelize(eachTri, box, cells = 120, maxTotal = 900000) {
+  const sz = box.getSize(new THREE.Vector3()), big = Math.max(sz.x, sz.y, sz.z) || 1;
+  let h = big / cells;
+  while ((sz.x / h + 5) * (sz.y / h + 5) * (sz.z / h + 5) > maxTotal) h *= 1.15;
+  const mn = box.min.clone().subScalar(h * 2);
+  const nx = Math.ceil(sz.x / h) + 5, ny = Math.ceil(sz.y / h) + 5, nz = Math.ceil(sz.z / h) + 5, N = nx * ny * nz;
+  const id = (x, y, z) => (z * ny + y) * nx + x;
+  const cx = (x) => Math.min(nx - 1, Math.max(0, Math.floor((x - mn.x) / h)));
+  const cy = (y) => Math.min(ny - 1, Math.max(0, Math.floor((y - mn.y) / h)));
+  const cz = (z) => Math.min(nz - 1, Math.max(0, Math.floor((z - mn.z) / h)));
+  const solid = new Uint8Array(N);
+  eachTri((ax, ay, az, bx, by, bz, qx, qy, qz) => {
+    const L = Math.max(Math.hypot(ax - bx, ay - by, az - bz), Math.hypot(bx - qx, by - qy, bz - qz), Math.hypot(ax - qx, ay - qy, az - qz));
+    const steps = Math.min(200, Math.ceil(L / (h * 0.5)) + 1);
+    for (let i = 0; i <= steps; i++) for (let j = 0; j <= steps - i; j++) {
+      const a = i / steps, b = j / steps, c = 1 - a - b;
+      solid[id(cx(ax * c + bx * a + qx * b), cy(ay * c + by * a + qy * b), cz(az * c + bz * a + qz * b))] = 1;
+    }
+  });
+  // small holes in the skin (an open neck, gaps between pieces) are closed by growing the skin one cube first
+  const grown = solid.slice();
+  for (let z = 1; z < nz - 1; z++) for (let y = 1; y < ny - 1; y++) for (let x = 1; x < nx - 1; x++) {
+    const i = id(x, y, z); if (!solid[i]) continue;
+    grown[i - 1] = grown[i + 1] = grown[i - nx] = grown[i + nx] = grown[i - nx * ny] = grown[i + nx * ny] = 1;
+  }
+  // the outside: everything reachable from the edge of the box without crossing the (grown) skin
+  const out = new Uint8Array(N), q = new Int32Array(N); let qh = 0, qt = 0;
+  for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
+    if (x && y && z && x < nx - 1 && y < ny - 1 && z < nz - 1) continue;
+    const i = id(x, y, z); if (!grown[i] && !out[i]) { out[i] = 1; q[qt++] = i; }
+  }
+  while (qh < qt) {
+    const i = q[qh++], x = i % nx, y = ((i / nx) | 0) % ny, z = (i / (nx * ny)) | 0;
+    if (x > 0 && !out[i - 1] && !grown[i - 1]) { out[i - 1] = 1; q[qt++] = i - 1; }
+    if (x < nx - 1 && !out[i + 1] && !grown[i + 1]) { out[i + 1] = 1; q[qt++] = i + 1; }
+    if (y > 0 && !out[i - nx] && !grown[i - nx]) { out[i - nx] = 1; q[qt++] = i - nx; }
+    if (y < ny - 1 && !out[i + nx] && !grown[i + nx]) { out[i + nx] = 1; q[qt++] = i + nx; }
+    if (z > 0 && !out[i - nx * ny] && !grown[i - nx * ny]) { out[i - nx * ny] = 1; q[qt++] = i - nx * ny; }
+    if (z < nz - 1 && !out[i + nx * ny] && !grown[i + nx * ny]) { out[i + nx * ny] = 1; q[qt++] = i + nx * ny; }
+  }
+  // body = the skin, the inside, and the grown cubes that touch the inside (not the ones that only fill a narrow gap
+  // between two parts: a hand hanging close to the leg must stay apart from it)
+  const body = new Uint8Array(N); let count = 0;
+  const inner = (i) => !out[i] && !grown[i];
+  for (let i = 0; i < N; i++) {
+    if (solid[i] || inner(i)) { body[i] = 1; count++; continue; }
+    if (out[i]) continue;
+    const x = i % nx, y = ((i / nx) | 0) % ny, z = (i / (nx * ny)) | 0;
+    if (x > 0 && x < nx - 1 && y > 0 && y < ny - 1 && z > 0 && z < nz - 1 &&
+      (inner(i - 1) || inner(i + 1) || inner(i - nx) || inner(i + nx) || inner(i - nx * ny) || inner(i + nx * ny))) { body[i] = 1; count++; }
+  }
+  const pos = (i, v = new THREE.Vector3()) => v.set(mn.x + ((i % nx) + 0.5) * h, mn.y + ((((i / nx) | 0) % ny) + 0.5) * h, mn.z + (((i / (nx * ny)) | 0) + 0.5) * h);
+  return { nx, ny, nz, N, h, mn, id, cx, cy, cz, body, count, pos };
+}
+const OFFS = [], OCOST = [];
+for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+  const k = Math.abs(dx) + Math.abs(dy) + Math.abs(dz); if (!k) continue;
+  OFFS.push([dx, dy, dz]); OCOST.push(k === 1 ? 10 : k === 2 ? 14 : 17);
+}
+// distances through the body from the seed cubes (Dial's bucket queue). step(j) multiplies the cost of entering cube j
+// (whole numbers, 1 or more). prev: optional Int32Array that gets the cube each one was reached from.
+export function flood(G, seeds, D = null, step = null, prev = null, maxStep = 1) {
+  const { nx, ny, nz, body } = G, INF = 0x3fffffff;
+  D = D || new Int32Array(G.N).fill(INF);
+  const NB = 17 * maxStep + 1, buckets = Array.from({ length: NB }, () => []);
+  // starting cubes are let in when the walk reaches their distance (so far-apart starts never mix up in the buckets)
+  const start = seeds.filter(([i, d]) => body[i] && d < D[i]).sort((a, b) => a[1] - b[1]);
+  if (!start.length) return D;
+  let si = 0, cur = start[0][1], empty = 0;
+  for (;;) {
+    while (si < start.length && start[si][1] <= cur) {
+      const [i, d] = start[si++]; if (d < D[i]) { D[i] = d; buckets[d % NB].push(i); if (prev) prev[i] = -1; }
+    }
+    const bk = buckets[cur % NB];
+    if (!bk.length) {
+      if (++empty >= NB) { if (si >= start.length) break; cur = Math.max(cur + 1, start[si][1]); empty = 0; continue; }
+      cur++; continue;
+    }
+    empty = 0;
+    const i = bk.pop(); if (D[i] !== cur) continue;
+    const x = i % nx, y = ((i / nx) | 0) % ny, z = (i / (nx * ny)) | 0;
+    for (let o = 0; o < 26; o++) {
+      const X = x + OFFS[o][0], Y = y + OFFS[o][1], Z = z + OFFS[o][2];
+      if (X < 0 || Y < 0 || Z < 0 || X >= nx || Y >= ny || Z >= nz) continue;
+      const j = (Z * ny + Y) * nx + X; if (!body[j]) continue;
+      const nd = cur + OCOST[o] * (step ? step(j) : 1);
+      if (nd < D[j]) { D[j] = nd; buckets[nd % NB].push(j); if (prev) prev[j] = i; }
+    }
+  }
+  return D;
+}
+
+// ---- people: find the joints from the body's shape (works for T pose, A pose and arms down) ----
+// 1. the body becomes small cubes; 2. how deep each cube is inside the body;
+// 3. the tips (top of the head, hands, feet) are the cubes farthest from the chest, going through the body;
+// 4. each limb is followed along its middle back to the chest, and the joints are put along it.
+// Returns false when the shape is not clear enough (then the usual places are used).
+// what the last fit found: voxel (the shape was read), back (the toes point away from +z: the model faces the other way), hands
+export const lastFit = { voxel: false, back: false, hands: 0 };
+export function fitHumanVoxel(tris, box, out) {
+  const H = box.max.y - box.min.y; if (!(H > 0)) return false;
+  const T = tris.length / 9;
+  const G = voxelize((fn) => { for (let t = 0; t < T; t++) { const o = t * 9; fn(tris[o], tris[o + 1], tris[o + 2], tris[o + 3], tris[o + 4], tris[o + 5], tris[o + 6], tris[o + 7], tris[o + 8]); } }, box, 150, 900000);
+  const { nx, ny, nz, N, h, body, id, cx, cy, cz, pos } = G;
+  if (G.count < 200) return false;
+  const y0 = box.min.y, X = (i) => i % nx, Y = (i) => ((i / nx) | 0) % ny, Z = (i) => (i / (nx * ny)) | 0;
+  const yOf = (i) => G.mn.y + (Y(i) + 0.5) * h, xOf = (i) => G.mn.x + (X(i) + 0.5) * h, zOf = (i) => G.mn.z + (Z(i) + 0.5) * h;
+  // how deep inside the body each cube is
+  const seeds = [];
+  for (let i = 0; i < N; i++) if (!body[i]) continue; else {
+    const x = X(i), y = Y(i), z = Z(i);
+    if (!body[i - 1] || !body[i + 1] || !body[i - nx] || !body[i + nx] || !body[i - nx * ny] || !body[i + nx * ny]) seeds.push([i, 10]);
+    void x; void y; void z;
+  }
+  const depth = flood(G, seeds);
+  // the middle of the chest: the deepest cube between 55% and 78% of the height
+  let root = -1, rd = -1, cxSum = 0, cxN = 0;
+  for (let i = 0; i < N; i++) if (body[i]) { const f = (yOf(i) - y0) / H; if (f > 0.55 && f < 0.78 && depth[i] > rd) { rd = depth[i]; root = i; } }
+  if (root < 0) return false;
+  const c = new THREE.Vector3(xOf(root), 0, zOf(root));
+  // distances from the chest through the body
+  const geo = flood(G, [[root, 0]]);
+  // the tips: cubes farther than everything around them
+  const R = Math.max(2, Math.round(0.035 * H / h)), cand = [];
+  for (let i = 0; i < N; i++) {
+    if (!body[i] || geo[i] >= 0x3fffffff || geo[i] * h / 10 < 0.22 * H) continue;
+    const x = X(i), y = Y(i), z = Z(i); let top = true;
+    for (let dz = -R; dz <= R && top; dz++) for (let dy = -R; dy <= R && top; dy++) for (let dx = -R; dx <= R; dx++) {
+      const a = x + dx, b = y + dy, e = z + dz; if (a < 0 || b < 0 || e < 0 || a >= nx || b >= ny || e >= nz) continue;
+      const j = id(a, b, e); if (body[j] && geo[j] > geo[i] && geo[j] < 0x3fffffff) { top = false; break; }
+    }
+    if (top) cand.push(i);
+  }
+  cand.sort((a, b) => geo[b] - geo[a]);
+  const tips = [];
+  for (const i of cand) { const p = pos(i); if (tips.every((t) => t.p.distanceTo(p) > 0.12 * H)) tips.push({ i, p, g: geo[i] * h / 10 }); if (tips.length >= 9) break; }
+  const lr = (p) => (p.x - c.x >= 0 ? 'L' : 'R');
+  const head = tips.filter((t) => (t.p.y - y0) / H > 0.8 && Math.abs(t.p.x - c.x) < 0.15 * H).sort((a, b) => b.p.y - a.p.y)[0];
+  const feet = {}, hands = {};
+  for (const t of tips) if ((t.p.y - y0) / H < 0.15) { const s = lr(t.p); if (!feet[s] || t.g > feet[s].g) feet[s] = t; }
+  for (const t of tips) {
+    if (t === head || (t.p.y - y0) / H < 0.15) continue;
+    const s = lr(t.p); if (Math.abs(t.p.x - c.x) < 0.06 * H) continue;
+    if (!hands[s] || t.g > hands[s].g) hands[s] = t;
+  }
+  if (!feet.L || !feet.R || !head) return false;
+  // a person stands on two legs: low down, between the two feet, there is no body (a duck or a box has body there)
+  {
+    const gx = cx((feet.L.p.x + feet.R.p.x) / 2), gy = cy(y0 + 0.1 * H);
+    if (Math.abs(feet.L.p.x - feet.R.p.x) < 0.05 * H) return false;
+    for (let z = 0; z < nz; z++) if (body[id(gx, gy, z)]) return false;
+    if (Math.max(feet.L.g, feet.R.g) > 1.5 * Math.min(feet.L.g, feet.R.g)) return false; // the two legs are about as long
+  }
+  // the middle line of a limb: the path from its tip to the chest that keeps to the inside (deep cubes cost less)
+  let dmax = 1; for (let i = 0; i < N; i++) if (body[i] && depth[i] > dmax && depth[i] < 0x3fffffff) dmax = depth[i];
+  const prev = new Int32Array(N).fill(-1);
+  // thin places (where a hand just touches the hip) cost a lot to cross, so the path stays inside the arm
+  flood(G, [[root, 0]], null, (j) => (depth[j] <= 10 ? 14 : depth[j] <= 20 ? 5 : depth[j] <= 30 ? 2 : 1), prev, 14);
+  const pathFrom = (i) => { const r = []; for (let k = 0; i >= 0 && k < N; k++) { r.push(pos(i)); i = prev[i]; } return r; };
+  // the middle of the slice of a limb at height y, around the point p (only the piece of body that p is in)
+  const sliceMid = (p, y, maxR) => {
+    const yy = cy(y), seed = id(cx(p.x), yy, cz(p.z));
+    let s0 = body[seed] ? seed : -1;
+    if (s0 < 0) for (let r = 1; r <= 3 && s0 < 0; r++) for (let dz = -r; dz <= r && s0 < 0; dz++) for (let dx = -r; dx <= r; dx++) { const j = id(Math.min(nx - 1, Math.max(0, cx(p.x) + dx)), yy, Math.min(nz - 1, Math.max(0, cz(p.z) + dz))); if (body[j]) { s0 = j; break; } }
+    if (s0 < 0) return null;
+    const seen = new Set([s0]), list = [s0]; let sx = 0, sz = 0;
+    for (let k = 0; k < list.length && list.length < 20000; k++) {
+      const i = list[k]; sx += xOf(i); sz += zOf(i);
+      for (const j of [i - 1, i + 1, i - nx * ny, i + nx * ny]) if (j >= 0 && j < N && Y(j) === yy && body[j] && !seen.has(j) && Math.hypot(xOf(j) - p.x, zOf(j) - p.z) < maxR) { seen.add(j); list.push(j); }
+    }
+    return new THREE.Vector3(sx / list.length, y, sz / list.length);
+  };
+  // the crotch: going up the middle line between the feet, the first body cube
+  let crotch = 0.47 * H;
+  const mx = (feet.L.p.x + feet.R.p.x) / 2;
+  for (let yy = cy(y0 + 0.2 * H); yy < cy(y0 + 0.62 * H); yy++) {
+    let hit = false;
+    for (let z = 0; z < nz && !hit; z++) for (let dx = -1; dx <= 1; dx++) if (body[id(cx(mx) + dx, yy, z)]) { hit = true; break; }
+    if (hit) { crotch = G.mn.y + yy * h - y0; break; }
+  }
+  if (crotch < 0.3 * H || crotch > 0.6 * H) crotch = 0.47 * H;
+  for (const s of ['L', 'R']) {
+    const f = feet[s], path = pathFrom(f.i);
+    const at = (yy) => path.find((p) => p.y >= y0 + yy) || path[path.length - 1];
+    const ankleY = y0 + 0.045 * H, hipY = y0 + crotch + 0.03 * H;
+    const ankle = sliceMid(at(0.06 * H), y0 + 0.06 * H, 0.08 * H) || at(0.06 * H).clone();
+    const thigh = sliceMid(at(crotch - 0.04 * H), y0 + crotch - 0.04 * H, 0.12 * H) || at(crotch - 0.04 * H).clone();
+    const kneeY = (hipY + ankleY) / 2;
+    const knee = sliceMid(at(kneeY - y0), kneeY, 0.1 * H) || at(kneeY - y0).clone();
+    out['foot' + s].set(ankle.x, ankleY, ankle.z);
+    out['shin' + s].set(knee.x, kneeY, knee.z + 0.008 * H); // a little forward, so the knee bends the right way
+    out['leg' + s].set(thigh.x, hipY, thigh.z);
+    out['toe' + s] = new THREE.Vector3(f.p.x, y0 + 0.01 * H, f.p.z);
+  }
+  lastFit.back = (feet.L.p.z + feet.R.p.z) / 2 < (out.footL.z + out.footR.z) / 2 - 0.005 * H;
+  lastFit.hands = Object.keys(hands).length;
+  // the spine
+  const hipMid = out.legL.clone().lerp(out.legR, 0.5);
+  out.body.set(hipMid.x, y0 + crotch + 0.05 * H, hipMid.z);
+  // the neck: the narrowest place above the chest
+  let neckY = 0.84 * H, best = Infinity;
+  const top = head ? head.p.y : box.max.y;
+  for (let f = 0.74; f < 0.92; f += 0.01) {
+    const yy = y0 + f * H; if (yy > top - 0.08 * H) break;
+    const m = sliceMid(new THREE.Vector3(c.x, yy, c.z), yy, 0.2 * H); if (!m) continue;
+    let w = 0; for (let x = 0; x < nx; x++) if (body[id(x, cy(yy), cz(m.z))] && Math.abs(xOf(id(x, 0, 0)) - c.x) < 0.2 * H) w++;
+    if (w < best - 0.5) { best = w; neckY = f * H; }
+  }
+  const neck = sliceMid(new THREE.Vector3(c.x, y0 + neckY, c.z), y0 + neckY, 0.1 * H) || new THREE.Vector3(c.x, y0 + neckY, c.z);
+  out.head.set(neck.x, y0 + neckY, neck.z);
+  out.headTop.set(neck.x, head ? head.p.y + h * 0.5 : box.max.y, neck.z);
+  out.chest = out.body.clone().lerp(out.head, 0.55);
+  // the arms. The shoulder: below the neck, a little in from the outside of the chest (unless the arm sticks out there).
+  // The wrist and elbow: between the shoulder and the fingertips, each pushed into the middle of the arm there.
+  // the middle of the arm near p, across the direction d (only cubes within r of p, in a thin slab across d)
+  const across = (p, d, r) => {
+    const R = Math.ceil(r / h); let n = 0; const m = new THREE.Vector3(), q = new THREE.Vector3();
+    for (let dz = -R; dz <= R; dz++) for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+      const a = cx(p.x) + dx, b = cy(p.y) + dy, e = cz(p.z) + dz; if (a < 0 || b < 0 || e < 0 || a >= nx || b >= ny || e >= nz) continue;
+      const j = id(a, b, e); if (!body[j]) continue;
+      pos(j, q).sub(p); if (Math.abs(q.dot(d)) > h * 0.9 || q.length() > r) continue;
+      m.add(q); n++;
+    }
+    return n > 3 ? p.clone().addScaledVector(m, 1 / n) : p.clone();
+  };
+  const shY = y0 + neckY - 0.035 * H, shoulders = {}, halves = {};
+  for (const s of ['L', 'R']) {
+    const sg = s === 'L' ? 1 : -1;
+    // how far the chest reaches out to this side at shoulder height
+    let xo = null; const zr = cz(out.head.z), yr = cy(shY);
+    let gap = 0;
+    for (let k = 0; k < nx; k++) {
+      const x = cx(c.x) + sg * k; if (x < 0 || x >= nx) break;
+      let any = false; for (let dz = -3; dz <= 3; dz++) for (let dy = -1; dy <= 1; dy++) if (body[id(x, Math.min(ny - 1, Math.max(0, yr + dy)), Math.min(nz - 1, Math.max(0, zr + dz)))]) any = true;
+      if (any) { xo = G.mn.x + (x + 0.5) * h; gap = 0; } else if (++gap > 3 && k > 3) break;
+    }
+    const prior = 0.13 * neckY;
+    halves[s] = xo !== null ? Math.min(1.25 * prior, Math.max(0.85 * prior, Math.abs(xo - c.x) - 0.045 * H)) : prior;
+  }
+  // people are the same on both sides: both shoulders as wide as the wider guess
+  const half = Math.max(halves.L, halves.R);
+  for (const s of ['L', 'R']) {
+    const shoulder = new THREE.Vector3(c.x + (s === 'L' ? 1 : -1) * half, shY, out.head.z);
+    out['arm' + s].copy(shoulder);
+    shoulders[s] = shoulder;
+  }
+  // a hand must be about an arm's length from its shoulder; if one is missing or wrong, it mirrors the other
+  const goodHand = (s) => hands[s] && !hands[s].mirror && shoulders[s] && (() => { const L = hands[s].p.distanceTo(shoulders[s]); return L > 0.3 * H && L < 0.62 * H && (hands[s].p.x - c.x) * (s === 'L' ? 1 : -1) > 0.03 * H; })();
+  for (const s of ['L', 'R']) if (!goodHand(s)) hands[s] = null;
+  if (!hands.L && hands.R) hands.L = { p: hands.R.p.clone().setX(2 * c.x - hands.R.p.x), mirror: true };
+  if (!hands.R && hands.L) hands.R = { p: hands.L.p.clone().setX(2 * c.x - hands.L.p.x), mirror: true };
+  for (const s of ['L', 'R']) {
+    const t = hands[s], shoulder = shoulders[s];
+    if (!t) continue;
+    const tip = t.p.clone(), d = tip.clone().sub(shoulder), L = d.length(); d.normalize();
+    if (L < 0.2 * H) continue;
+    // a hand is about a quarter of the arm, the upper arm a bit longer than the forearm
+    let wrist = shoulder.clone().addScaledVector(d, L * 0.76), elbow = shoulder.clone().addScaledVector(d, L * 0.42);
+    wrist = across(wrist, d, 0.045 * H); elbow = across(elbow, d, 0.05 * H);
+    out['forearm' + s].copy(elbow).setZ(elbow.z - 0.006 * H); out['hand' + s].copy(wrist);
+    out['handEnd' + s] = tip;
+  }
+  return true;
+}
+
+// ---- geodesic voxel distances (like "geodesic voxel binding" in big 3D programs) ----
+// 1. the space around the model is cut into small cubes; cubes the skin passes through are "body"
+// 2. cubes closed in by the skin (the inside of the body) are body too
+// 3. from each bone, the distance is spread through body cubes only (26 neighbours, like a flood)
+// field.at(point, out) fills out[bone] with the distance from that point to each bone, going through the body.
+export function boneField(geos, segs) {
+  const box = new THREE.Box3(), v = new THREE.Vector3();
+  for (const g of geos) { g.computeBoundingBox(); box.union(g.boundingBox); }
+  for (const S of segs) { box.expandByPoint(S.a); box.expandByPoint(S.b); }
+  const sz = box.getSize(new THREE.Vector3()), big = Math.max(sz.x, sz.y, sz.z) || 1;
+  let h = big / 120;
+  while ((sz.x / h + 5) * (sz.y / h + 5) * (sz.z / h + 5) > 900000) h *= 1.15;
+  const mn = box.min.clone().subScalar(h * 2);
+  const nx = Math.ceil(sz.x / h) + 5, ny = Math.ceil(sz.y / h) + 5, nz = Math.ceil(sz.z / h) + 5, N = nx * ny * nz;
+  const id = (x, y, z) => (z * ny + y) * nx + x;
+  const cx = (x) => Math.min(nx - 1, Math.max(0, Math.floor((x - mn.x) / h)));
+  const cy = (y) => Math.min(ny - 1, Math.max(0, Math.floor((y - mn.y) / h)));
+  const cz = (z) => Math.min(nz - 1, Math.max(0, Math.floor((z - mn.z) / h)));
+  const solid = new Uint8Array(N);
+  // 1. the skin
+  const A = new THREE.Vector3(), Bv = new THREE.Vector3(), C = new THREE.Vector3();
+  for (const g of geos) {
+    const P = g.attributes.position, n = P.count;
+    const tri = g.index ? g.index.array : null, T = tri ? tri.length / 3 : (n / 3) | 0;
+    for (let t = 0; t < T; t++) {
+      const i0 = tri ? tri[t * 3] : t * 3, i1 = tri ? tri[t * 3 + 1] : t * 3 + 1, i2 = tri ? tri[t * 3 + 2] : t * 3 + 2;
+      A.fromBufferAttribute(P, i0); Bv.fromBufferAttribute(P, i1); C.fromBufferAttribute(P, i2);
+      const steps = Math.min(200, Math.ceil(Math.max(A.distanceTo(Bv), Bv.distanceTo(C), A.distanceTo(C)) / (h * 0.5)) + 1);
+      for (let i = 0; i <= steps; i++) for (let j = 0; j <= steps - i; j++) {
+        const a = i / steps, b = j / steps, c = 1 - a - b;
+        solid[id(cx(A.x * c + Bv.x * a + C.x * b), cy(A.y * c + Bv.y * a + C.y * b), cz(A.z * c + Bv.z * a + C.z * b))] = 1;
+      }
+    }
+  }
+  // small holes in the skin (an open neck, gaps between pieces) are closed by growing the skin one cube first
+  const grown = solid.slice();
+  for (let z = 1; z < nz - 1; z++) for (let y = 1; y < ny - 1; y++) for (let x = 1; x < nx - 1; x++) {
+    const i = id(x, y, z); if (!solid[i]) continue;
+    grown[i - 1] = grown[i + 1] = grown[i - nx] = grown[i + nx] = grown[i - nx * ny] = grown[i + nx * ny] = 1;
+  }
+  // 2. the outside is everything reachable from the edge of the box without crossing the (grown) skin
+  const out = new Uint8Array(N), q = new Int32Array(N); let qh = 0, qt = 0;
+  for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
+    if (x && y && z && x < nx - 1 && y < ny - 1 && z < nz - 1) continue;
+    const i = id(x, y, z); if (!grown[i] && !out[i]) { out[i] = 1; q[qt++] = i; }
+  }
+  while (qh < qt) {
+    const i = q[qh++], x = i % nx, y = ((i / nx) | 0) % ny, z = (i / (nx * ny)) | 0;
+    const nb6 = [x > 0 ? i - 1 : -1, x < nx - 1 ? i + 1 : -1, y > 0 ? i - nx : -1, y < ny - 1 ? i + nx : -1, z > 0 ? i - nx * ny : -1, z < nz - 1 ? i + nx * ny : -1];
+    for (const j of nb6) if (j >= 0 && !out[j] && !grown[j]) { out[j] = 1; q[qt++] = j; }
+  }
+  // body = the skin itself, or closed in by it
+  const body = new Uint8Array(N); let count = 0;
+  for (let i = 0; i < N; i++) if (solid[i] || !out[i]) { body[i] = 1; count++; }
+  // 3. distances from each bone, through the body (Dial's bucket queue, steps of 10 / 14 / 17 for 1, √2, √3)
+  const offs = [], cost = [];
+  for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    const k = Math.abs(dx) + Math.abs(dy) + Math.abs(dz); if (!k) continue;
+    offs.push([dx, dy, dz]); cost.push(k === 1 ? 10 : k === 2 ? 14 : 17);
+  }
+  const B = segs.length, INF = 0x3fffffff;
+  const dist = Array.from({ length: B }, () => new Int32Array(N).fill(INF));
+  const ab = new THREE.Vector3();
+  for (let s = 0; s < B; s++) {
+    const S = segs[s], D = dist[s], buckets = Array.from({ length: 18 }, () => []);
+    let seeded = 0, start = 0;
+    ab.subVectors(S.b, S.a); const L = ab.length(), k = Math.max(1, Math.ceil(L / (h * 0.5)));
+    for (let i = 0; i <= k; i++) {
+      v.copy(S.a).addScaledVector(ab, i / k);
+      const j = id(cx(v.x), cy(v.y), cz(v.z));
+      if (body[j] && D[j]) { D[j] = 0; buckets[0].push(j); seeded++; }
+    }
+    if (!seeded) {
+      // the bone is outside the body (badly placed): start from the body cube nearest to its middle
+      v.copy(S.a).lerp(S.b, 0.5); let best = -1, bd = Infinity;
+      for (let i = 0; i < N; i++) if (body[i]) {
+        const x = i % nx, y = ((i / nx) | 0) % ny, z = (i / (nx * ny)) | 0;
+        const d = (mn.x + (x + 0.5) * h - v.x) ** 2 + (mn.y + (y + 0.5) * h - v.y) ** 2 + (mn.z + (z + 0.5) * h - v.z) ** 2;
+        if (d < bd) { bd = d; best = i; }
+      }
+      if (best < 0) continue;
+      start = D[best] = Math.round(Math.sqrt(bd) / h * 10); buckets[start % 18].push(best);
+    }
+    let cur = start, empty = 0;
+    while (empty < 18) {
+      const bk = buckets[cur % 18];
+      if (!bk.length) { cur++; empty++; continue; }
+      empty = 0;
+      const i = bk.pop(); if (D[i] !== cur) continue;
+      const x = i % nx, y = ((i / nx) | 0) % ny, z = (i / (nx * ny)) | 0;
+      for (let o = 0; o < 26; o++) {
+        const X = x + offs[o][0], Y = y + offs[o][1], Z = z + offs[o][2];
+        if (X < 0 || Y < 0 || Z < 0 || X >= nx || Y >= ny || Z >= nz) continue;
+        const j = id(X, Y, Z); if (!body[j]) continue;
+        const nd = cur + cost[o]; if (nd < D[j]) { D[j] = nd; buckets[nd % 18].push(j); }
+      }
+    }
+  }
+  // how thick the body is around each bone (for arms and legs: skin much farther away than that is not theirs)
+  const radius = new Float32Array(B);
+  {
+    const G2 = { nx, ny, nz, N, body };
+    const seeds = [];
+    for (let i = 0; i < N; i++) if (body[i]) { const x = i % nx, y = ((i / nx) | 0) % ny, z = (i / (nx * ny)) | 0; if (!x || !y || !z || x === nx - 1 || y === ny - 1 || z === nz - 1 || !body[i - 1] || !body[i + 1] || !body[i - nx] || !body[i + nx] || !body[i - nx * ny] || !body[i + nx * ny]) seeds.push([i, 10]); }
+    const depth = flood(G2, seeds);
+    for (let s = 0; s < B; s++) {
+      const S = segs[s], vals = [];
+      for (let k = 1; k < 8; k++) { v.copy(S.a).lerp(S.b, k / 8); const j = id(cx(v.x), cy(v.y), cz(v.z)); if (body[j] && depth[j] < INF) vals.push(depth[j] * h / 10); }
+      vals.sort((a, b) => a - b); radius[s] = vals.length ? vals[vals.length >> 1] : 0;
+    }
+  }
+  return {
+    count, size: h, radius,
+    // distance from a point of the skin to each bone; false when the point is not in the body (then the caller measures straight)
+    at(p, outD) {
+      let j = id(cx(p.x), cy(p.y), cz(p.z));
+      if (!body[j]) {
+        // look around for the nearest body cube
+        let found = -1; const X0 = cx(p.x), Y0 = cy(p.y), Z0 = cz(p.z);
+        for (let r = 1; r <= 2 && found < 0; r++) for (let dz = -r; dz <= r && found < 0; dz++) for (let dy = -r; dy <= r && found < 0; dy++) for (let dx = -r; dx <= r; dx++) {
+          const X = X0 + dx, Y = Y0 + dy, Z = Z0 + dz; if (X < 0 || Y < 0 || Z < 0 || X >= nx || Y >= ny || Z >= nz) continue;
+          if (body[id(X, Y, Z)]) { found = id(X, Y, Z); break; }
+        }
+        if (found < 0) return false; j = found;
+      }
+      let any = false;
+      for (let s = 0; s < B; s++) { const d = dist[s][j]; if (d < INF) { outD[s] = Math.max(outD[s], d * h / 10); any = true; } else outD[s] = Infinity; }
+      return any;
+    },
+  };
 }
 
 // "does the straight line from a to b go through the skin?" — fast, with the triangles sorted into a grid
