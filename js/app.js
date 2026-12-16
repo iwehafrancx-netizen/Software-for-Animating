@@ -38,7 +38,7 @@ import { EXPRESSIONS, EYES, BROWS, MOUTHS, DEFAULT_FACE, normalizeFace, expressi
 import { PRESETS, presetsFor, findPreset, FAMILY_LABEL } from './presets.js';
 import { scanModel, applyRig, islandsOf, FAMILY_ROLES, defaultParent, ANIMAL_LABEL } from './scanner.js';
 import { openSkinEditor, initSkinEditor } from './skineditor.js';
-import { AudioMix, blobToDataURL } from './sound.js';
+import { AudioMix, blobToDataURL, clipLen, peaks } from './sound.js';
 import { SFX, sfxDataURL } from './sfx.js';
 import { drawTexts, TEXT_STYLES } from './captions.js';
 import { QUALITIES, SHAPES, videoSize, canWebCodecs, exportMP4, exportRecorder } from './exporter.js';
@@ -1295,7 +1295,7 @@ const undoStack = [], redoStack = [];
 function snapshot() {
   return { keys: JSON.stringify([...keys]), pose: Object.fromEntries([...nodes].map(([id, o]) => [id, pack(o)])),
     faces: objects.map((o) => [o.id, JSON.stringify(o.data.faceKeys || [])]), paths: objects.map((o) => [o.id, JSON.stringify(o.data.path || null)]),
-    seconds: state.seconds, texts: JSON.stringify(texts), clips: sound.clips.map((c) => [c.id, c.start, c.volume, c.kind]), picked: [...selKeys], groups: objects.map((o) => [o.id, o.data.group || null, o.data.groupName || null]),
+    seconds: state.seconds, texts: JSON.stringify(texts), clips: sound.clips.map((c) => ({ ...c })), picked: [...selKeys], groups: objects.map((o) => [o.id, o.data.group || null, o.data.groupName || null]),
     // the things themselves, so adding, copying and deleting can be undone too.
     // (big pictures and models inside data are shared, not copied, so this stays small)
     objs: objects.map((o) => ({ id: o.id, type: o.type, data: { ...o.data, faceKeys: o.data.faceKeys && JSON.parse(JSON.stringify(o.data.faceKeys)), path: o.data.path && JSON.parse(JSON.stringify(o.data.path)) } })),
@@ -1347,7 +1347,7 @@ function restore(u) {
   for (const [id, p] of u.paths) { const o = objectById(id); if (o) o.data.path = JSON.parse(p) || undefined; }
   if (u.texts) { texts.length = 0; texts.push(...JSON.parse(u.texts)); }
   if (u.groups) for (const [id, g, gn] of u.groups) { const o = objectById(id); if (!o) continue; if (g) { o.data.group = g; o.data.groupName = gn; } else { delete o.data.group; delete o.data.groupName; } }
-  if (u.clips) for (const [id, start, volume, kind] of u.clips) { const c = sound.byId(id); if (c) { c.start = start; c.volume = volume; c.kind = kind; } }
+  if (u.clips) { sound.stop(); sound.clips = u.clips.map((c) => ({ ...c })); if (selClip && !sound.byId(selClip)) selClip = null; drawLanes(); }
   state.seconds = u.seconds; syncLen(); drawTicks();
   tracksDirty = true;
   selKeys.clear(); const still = keyFramesShown(); for (const f of u.picked || []) if (still.has(f)) selKeys.add(f); // picks come back too
@@ -1893,23 +1893,32 @@ function drawLanes() {
     el.style.left = (a / total * 100) + '%'; el.style.width = Math.max(0.6, (z - a) / total * 100) + '%';
   };
   // things that overlap go on separate rows
-  const stack = (items, len, lane) => {
+  const stack = (items, len, lane, rowH = 20) => {
     const ends = []; const rows = new Map();
     for (const it of [...items].sort((a, b) => a.start - b.start)) {
       let r = ends.findIndex((e) => e <= it.start + 0.001); if (r < 0) { r = ends.length; ends.push(0); }
       ends[r] = it.start + len(it); rows.set(it.id, r);
     }
-    lane.style.height = (Math.max(1, ends.length) * 20 + 4) + 'px';
+    lane.style.height = (Math.max(1, ends.length) * rowH + 4) + 'px';
     return rows;
   };
-  const crow = stack(sound.clips, (c) => c.buffer.duration, $('audioLane'));
+  const crow = stack(sound.clips, clipLen, $('audioLane'), 28);
   const al = $('audioLaneIn'); al.innerHTML = '<div class="lanehead"></div>';
   for (const c of sound.clips) {
     const d = document.createElement('div');
-    d.className = 'clip ' + c.kind + (c.id === selClip ? ' on' : '');
-    d.textContent = (c.kind === 'music' ? '🎵 ' : c.kind === 'voice' ? '🗣️ ' : '💥 ') + c.name;
-    d.title = c.name + ' — drag to move, click to change';
-    d.dataset.clip = c.id; place(d, c.start, c.buffer.duration); d.style.top = (2 + crow.get(c.id) * 20) + 'px'; al.appendChild(d);
+    d.className = 'clip wave ' + c.kind + (c.id === selClip ? ' on' : '');
+    // its sound wave, like in CapCut (taller = louder)
+    const cv = document.createElement('canvas'); cv.width = 160; cv.height = 24; cv.className = 'clipwave';
+    const g = cv.getContext('2d'), pk = c._peaks && c._peaksKey === (c.trim || 0) + ':' + clipLen(c) ? c._peaks : (c._peaks = peaks(c, 160)); c._peaksKey = (c.trim || 0) + ':' + clipLen(c);
+    g.fillStyle = 'rgba(0,0,0,0.35)'; const v = Math.min(1.6, c.volume);
+    for (let i = 0; i < 160; i++) { const h = Math.max(1, pk[i] * 22 * v); g.fillRect(i, 12 - h / 2, 1, h); }
+    d.appendChild(cv);
+    const lab = document.createElement('span'); lab.className = 'cliplab';
+    lab.textContent = (c.kind === 'music' ? '🎵 ' : c.kind === 'voice' ? '🗣️ ' : '💥 ') + c.name + (Math.abs(c.volume - 1) > 0.01 ? ' · 🔊' + Math.round(c.volume * 100) + '%' : '');
+    d.appendChild(lab);
+    d.insertAdjacentHTML('beforeend', '<i class="trim l"></i><i class="trim r"></i>');
+    d.title = c.name + ' — drag to move · drag the ends to make it shorter or longer · click to change the volume, fades, split…';
+    d.dataset.clip = c.id; place(d, c.start, clipLen(c)); d.style.top = (2 + crow.get(c.id) * 28) + 'px'; al.appendChild(d);
   }
   $('audioEmpty').hidden = sound.clips.length > 0; $('timeline').classList.toggle('has-audio', sound.clips.length > 0);
   const trow = stack(texts, (t) => t.secs, $('textLane'));
@@ -1918,7 +1927,8 @@ function drawLanes() {
     const d = document.createElement('div');
     d.className = 'clip text' + (t.id === selText ? ' on' : '');
     d.textContent = (TEXT_STYLES.find((x) => x.id === t.style) || {}).emoji + ' ' + (t.text || 'Subscribe');
-    d.title = 'Words: drag to move, click to edit';
+    d.insertAdjacentHTML('beforeend', '<i class="trim l"></i><i class="trim r"></i>');
+    d.title = 'Words: drag to move · drag the ends to show them shorter or longer · click to edit';
     d.dataset.text = t.id; place(d, t.start, t.secs); d.style.top = (2 + trow.get(t.id) * 20) + 'px'; tl.appendChild(d);
   }
   $('textEmpty').hidden = texts.length > 0; $('timeline').classList.toggle('has-text', texts.length > 0);
@@ -4179,7 +4189,7 @@ async function handleFile(f, preset = null, extra = null) {
 let selClip = null, selText = null;
 async function addSoundURL(url, name, kind = null, start = state.frame / state.fps) {
   const c = await sound.add(url, { name, start, kind });
-  ensureLength(Math.ceil((c.start + c.buffer.duration) * state.fps));
+  ensureLength(Math.ceil((c.start + clipLen(c)) * state.fps));
   selClip = c.id; selText = null; drawLanes(); updateClipUI(); changed();
   return c;
 }
@@ -4191,8 +4201,9 @@ async function addSound(f) {
 function updateClipUI() {
   const c = sound.byId(selClip);
   $('clipBox').hidden = !c; if (!c) return;
-  $('clipName').textContent = `${c.name} · starts ${c.start.toFixed(1)}s · ${c.buffer.duration.toFixed(1)}s long`;
-  $('clipKind').value = c.kind; $('clipVol').value = c.volume;
+  $('clipName').textContent = `${c.name} · starts ${c.start.toFixed(1)}s · ${clipLen(c).toFixed(1)}s long` + (c.trim || c.len != null ? ` (cut from ${c.buffer.duration.toFixed(1)}s)` : '');
+  $('clipKind').value = c.kind; $('clipVol').value = c.volume; $('clipVolNum').textContent = Math.round(c.volume * 100) + '%';
+  $('clipFadeIn').value = c.fadeIn || 0; $('clipFadeOut').value = c.fadeOut || 0;
   const colors = { music: '#48c774', voice: '#5fb3ff', sfx: '#ffa94d' }; $('clipBox').style.borderColor = colors[c.kind];
   $('beatInfo').hidden = !(c.kind === 'music' && c.bpm);
   if (c.bpm) $('beatInfo').textContent = `🥁 About ${c.bpm} beats per minute. Press B to jump to the next beat. Moves follow the beat.`;
@@ -4201,10 +4212,44 @@ function updateSoundUI() { drawLanes(); updateClipUI(); }
 $('soundAdd').onclick = () => $('fileSound').click();
 $('fileSound').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) { try { await addSound(f); } catch (err) { console.error(err); tell('Sorry, this sound could not be opened. Try an .mp3 or .wav file.'); } } };
 $('clipKind').onchange = (e) => { const c = sound.byId(selClip); if (!c) return; sound.setKind(c, e.target.value); updateSoundUI(); changed(); };
-$('clipVol').oninput = (e) => { const c = sound.byId(selClip); if (c) { c.volume = +e.target.value; changed(); } };
+let clipEditUndo = null; // one undo step for one slider drag
+const clipSlider = (id, set) => {
+  $(id).onpointerdown = () => { clipEditUndo = null; };
+  $(id).oninput = (e) => { const c = sound.byId(selClip); if (!c) return; if (!clipEditUndo) { pushUndo(); clipEditUndo = true; } set(c, +e.target.value); updateClipUI(); drawLanes(); changed(); };
+  $(id).onchange = () => { clipEditUndo = null; };
+};
+clipSlider('clipVol', (c, v) => { c.volume = v; });
+clipSlider('clipFadeIn', (c, v) => { c.fadeIn = v; });
+clipSlider('clipFadeOut', (c, v) => { c.fadeOut = v; });
+// ✂️ split at the red line, 📄 copy (put right after it)
+function splitClip() {
+  const c = sound.byId(selClip); if (!c) return;
+  const t = state.frame / state.fps;
+  if (t <= c.start + 0.05 || t >= c.start + clipLen(c) - 0.05) { toast('✂️ Put the red line on the sound first, then split'); return; }
+  pushUndo(); const r = sound.split(c, t); selClip = r.id; updateSoundUI(); changed(); toast('✂️ Cut in two at the red line');
+}
+function copyClip() {
+  const c = sound.byId(selClip); if (!c) return;
+  pushUndo(); const n = sound.copy(c); selClip = n.id; ensureLength(Math.ceil((n.start + clipLen(n)) * state.fps)); updateSoundUI(); changed(); toast('📄 Copy put right after it');
+}
+function splitText() {
+  const t = texts.find((x) => x.id === selText); if (!t) return;
+  const at = state.frame / state.fps;
+  if (at <= t.start + 0.1 || at >= t.start + t.secs - 0.1) { toast('✂️ Put the red line on the words first, then split'); return; }
+  pushUndo();
+  const right = { ...t, id: 't' + Date.now().toString(36) + Math.floor(Math.random() * 1000), start: +at.toFixed(3), secs: +(t.start + t.secs - at).toFixed(3) };
+  t.secs = +(at - t.start).toFixed(3); texts.splice(texts.indexOf(t) + 1, 0, right); selectText(right.id); changed(); toast('✂️ Words cut in two at the red line');
+}
+function copyText() {
+  const t = texts.find((x) => x.id === selText); if (!t) return;
+  pushUndo(); const n = { ...t, id: 't' + Date.now().toString(36) + Math.floor(Math.random() * 1000), start: +(t.start + t.secs).toFixed(3) };
+  texts.push(n); ensureLength(Math.ceil((n.start + n.secs) * state.fps)); selectText(n.id); changed(); toast('📄 Copy put right after it');
+}
+$('clipSplit').onclick = splitClip; $('clipCopy').onclick = copyClip;
+$('textSplit').onclick = splitText; $('textCopy').onclick = copyText;
 $('clipPlay').onclick = () => { const c = sound.byId(selClip); if (c) sound.preview(c); };
-$('clipHere').onclick = () => { const c = sound.byId(selClip); if (!c) return; c.start = state.frame / state.fps; ensureLength(Math.ceil((c.start + c.buffer.duration) * state.fps)); updateSoundUI(); changed(); };
-$('clipRemove').onclick = () => { if (!selClip) return; sound.remove(selClip); selClip = null; updateSoundUI(); changed(); toast('🗑️ Sound removed'); };
+$('clipHere').onclick = () => { const c = sound.byId(selClip); if (!c) return; c.start = state.frame / state.fps; ensureLength(Math.ceil((c.start + clipLen(c)) * state.fps)); updateSoundUI(); changed(); };
+$('clipRemove').onclick = () => { if (!selClip) return; pushUndo(); sound.remove(selClip); selClip = null; updateSoundUI(); changed(); toast('🗑️ Sound removed'); };
 for (const S of SFX) {
   const b = document.createElement('button'); b.textContent = S.emoji + ' ' + S.label; b.title = 'Add the ' + S.label + ' sound at the red line';
   b.onclick = async () => { const c = await addSoundURL(sfxDataURL(S.id), S.label, 'sfx'); sound.preview(c); toast(S.emoji + ' ' + S.label + ' added at ' + c.start.toFixed(1) + 's'); };
@@ -4248,7 +4293,7 @@ function updateTextUI() {
   for (const b of $('textStyles').querySelectorAll('button')) b.classList.toggle('on', b.dataset.style === textStyle);
   const t = texts.find((x) => x.id === selText);
   $('textAdd').textContent = t ? '✅ Update words' : '➕ Add words';
-  $('textRemove').hidden = !t; $('textNew').hidden = !t;
+  $('textRemove').hidden = !t; $('textNew').hidden = !t; $('textSplit').hidden = !t; $('textCopy').hidden = !t;
 }
 function selectText(id) {
   selText = id; selClip = null;
@@ -4268,7 +4313,7 @@ $('textAdd').onclick = () => {
   else { const n = addText(text, textStyle, state.frame / state.fps, secs); selText = n.id; toast('📝 Words added. Look in 🎥 Camera view to see them.'); }
   updateTextUI(); drawLanes(); changed();
 };
-$('textRemove').onclick = () => { const i = texts.findIndex((x) => x.id === selText); if (i >= 0) texts.splice(i, 1); selectText(null); $('textInput').value = ''; changed(); };
+$('textRemove').onclick = () => { const i = texts.findIndex((x) => x.id === selText); if (i >= 0) { pushUndo(); texts.splice(i, 1); } selectText(null); $('textInput').value = ''; changed(); };
 $('textNew').onclick = () => { selectText(null); $('textInput').value = ''; $('textInput').focus(); };
 updateTextUI();
 
@@ -4280,23 +4325,41 @@ function laneDrag(lane, attr, getItem) {
     const item = getItem(el.dataset[attr]); if (!item) return;
     e.preventDefault(); stop();
     if (attr === 'clip') { selClip = item.id; selText = null; updateClipUI(); updateTextUI(); } else selectText(item.id);
-    drag = { item, x: e.clientX, start: item.start, moved: false };
+    // grab an end to make it shorter or longer (like CapCut), or the middle to move it
+    const r = el.getBoundingClientRect(), edge = Math.min(10, r.width / 4);
+    const mode = e.clientX - r.left < edge ? 'left' : r.right - e.clientX < edge ? 'right' : 'move';
+    drag = { item, x: e.clientX, start: item.start, mode, moved: false, trim: item.trim || 0, len: attr === 'clip' ? clipLen(item) : item.secs };
     lane.setPointerCapture(e.pointerId); drawLanes();
   });
   lane.addEventListener('pointermove', (e) => {
-    if (!drag) return;
+    if (!drag) {
+      const el = e.target.closest && e.target.closest('.clip');
+      if (el) { const r = el.getBoundingClientRect(), edge = Math.min(10, r.width / 4); lane.style.cursor = e.clientX - r.left < edge || r.right - e.clientX < edge ? 'ew-resize' : ''; } else lane.style.cursor = '';
+      return;
+    }
     const r = lane.querySelector('.laneIn').getBoundingClientRect();
     const dx = (e.clientX - drag.x) / r.width * ((totalFrames() - 1) / state.fps);
-    if (Math.abs(e.clientX - drag.x) > 3) drag.moved = true;
-    if (!drag.moved) return;
-    let t = Math.max(0, drag.start + dx);
-    // snap to the red line or a beat when close
-    const snaps = [state.frame / state.fps, ...sound.beats()];
-    for (const sn of snaps) if (Math.abs(sn - t) < 0.08) { t = sn; break; }
-    drag.item.start = +t.toFixed(3);
-    drawLanes(); if (attr === 'clip') updateClipUI();
+    if (!drag.moved) { if (Math.abs(e.clientX - drag.x) <= 3) return; drag.moved = true; pushUndo(); }
+    const snap = (t) => { for (const sn of [state.frame / state.fps, ...sound.beats()]) if (Math.abs(sn - t) < 0.08) return sn; return t; };
+    const it = drag.item, isClip = attr === 'clip', MIN = 0.1;
+    if (drag.mode === 'move') it.start = +Math.max(0, snap(drag.start + dx)).toFixed(3);
+    else if (drag.mode === 'left') {
+      // the start moves, the end stays (a sound cannot start before its own beginning)
+      let ns = snap(drag.start + dx), d = ns - drag.start;
+      d = Math.min(d, drag.len - MIN); d = Math.max(d, -drag.start); if (isClip) d = Math.max(d, -drag.trim);
+      it.start = +(drag.start + d).toFixed(3);
+      if (isClip) { it.trim = +(drag.trim + d).toFixed(3); it.len = +(drag.len - d).toFixed(3); } else it.secs = +(drag.len - d).toFixed(3);
+    } else {
+      let ne = snap(drag.start + drag.len + dx), L = ne - drag.start;
+      L = Math.max(MIN, L); if (isClip) L = Math.min(L, it.buffer.duration - drag.trim);
+      if (isClip) it.len = +L.toFixed(3); else it.secs = +L.toFixed(3);
+    }
+    drawLanes(); if (isClip) updateClipUI(); else if (it.id === selText) $('textSecs').value = it.secs;
   });
-  lane.addEventListener('pointerup', () => { if (drag && drag.moved) changed(); drag = null; });
+  lane.addEventListener('pointerup', () => {
+    if (drag && drag.moved) { const it = drag.item; ensureLength(Math.ceil((it.start + (attr === 'clip' ? clipLen(it) : it.secs)) * state.fps)); changed(); }
+    drag = null;
+  });
 }
 laneDrag($('audioLane'), 'clip', (id) => sound.byId(id));
 laneDrag($('textLane'), 'text', (id) => texts.find((x) => x.id === id));
@@ -4751,7 +4814,7 @@ function describeScene() {
       joints: isCharacter(o) ? Object.keys(o.joints).filter((j) => j !== 'root') : undefined,
       hasFace: hasFace(o) || undefined,
     })),
-    sounds: sound.clips.map((c) => ({ name: c.name, type: c.kind, startsAt: +c.start.toFixed(2), seconds: +c.buffer.duration.toFixed(2), beatsPerMinute: c.bpm || undefined })),
+    sounds: sound.clips.map((c) => ({ name: c.name, type: c.kind, startsAt: +c.start.toFixed(2), seconds: +clipLen(c).toFixed(2), beatsPerMinute: c.bpm || undefined })),
     beats: sound.beats().length ? sound.beats().slice(0, 64).map((b) => Math.round(b * state.fps)) : undefined,
     words: texts.map((t) => ({ text: t.text, style: t.style, startsAt: t.start, seconds: t.secs })),
   };
@@ -4841,7 +4904,7 @@ const aiApi = {
   async sfx(id, frame, volume) {
     const url = sfxDataURL(id); if (!url) throw new Error('unknown sound effect ' + id + '. Use: ' + SFX.map((x) => x.id).join(' '));
     const c = await sound.add(url, { name: SFX.find((x) => x.id === id).label, start: frame / state.fps, kind: 'sfx', volume: volume ?? 1 });
-    ensureLength(Math.ceil((c.start + c.buffer.duration) * state.fps));
+    ensureLength(Math.ceil((c.start + clipLen(c)) * state.fps));
   },
   text(words, frame, secs, style) {
     if (!TEXT_STYLES.some((x) => x.id === style)) style = 'title';
@@ -4904,7 +4967,11 @@ window.addEventListener('keydown', (e) => {
   if (e.key === ' ') { e.preventDefault(); state.playing ? stop() : play(); }
   else if (e.key === 'ArrowRight') { stop(); setFrame(state.frame + 1); updateFaceUI(); }
   else if (e.key === 'ArrowLeft') { stop(); setFrame(state.frame - 1); updateFaceUI(); }
-  else if (e.key === 'Delete' || e.key === 'Backspace') { if (!deletePickedKeys() && selObjs().length) $('btnDelete').click(); }
+  else if (e.key === 'Delete' || e.key === 'Backspace') {
+    if (selClip && sound.byId(selClip)) $('clipRemove').click();
+    else if (selText && texts.some((x) => x.id === selText)) $('textRemove').click();
+    else if (!deletePickedKeys() && selObjs().length) $('btnDelete').click();
+  }
   else if (k === 'b') nextBeat();
   else if (k === 'w') setMode('translate');
   else if (k === 'e') setMode('rotate');

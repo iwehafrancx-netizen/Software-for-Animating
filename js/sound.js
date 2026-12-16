@@ -4,22 +4,34 @@
 // Music clips are scanned for the beat (so moves can follow the music).
 
 let nextClip = 1;
+// how long a clip plays (it can be cut shorter at either end, like in CapCut)
+export const clipLen = (c) => Math.max(0.05, c.len != null ? c.len : c.buffer.duration - (c.trim || 0));
+// the loud and quiet parts of a sound, for drawing its wave on the timeline
+export function peaks(c, n) {
+  const d = c.buffer.getChannelData(0), sr = c.buffer.sampleRate, a0 = Math.floor((c.trim || 0) * sr), span = clipLen(c) * sr, out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = a0 + Math.floor(span * i / n), b = Math.min(d.length, a0 + Math.floor(span * (i + 1) / n)); let m = 0;
+    for (let j = a; j < b; j += 8) { const v = Math.abs(d[j]); if (v > m) m = v; }
+    out[i] = m;
+  }
+  return out;
+}
 
 export class AudioMix {
   constructor() { this.ctx = null; this.clips = []; this.playing = []; }
 
   audio() { if (!this.ctx) this.ctx = new (window.AudioContext || window.webkitAudioContext)(); return this.ctx; }
   get loaded() { return this.clips.length > 0; }
-  get end() { return this.clips.reduce((m, c) => Math.max(m, c.start + c.buffer.duration), 0); }
+  get end() { return this.clips.reduce((m, c) => Math.max(m, c.start + clipLen(c)), 0); }
   byId(id) { return this.clips.find((c) => c.id === id); }
 
   // kind: 'music' | 'voice' | 'sfx'
-  async add(dataURL, { name = 'Sound', start = 0, kind = null, volume = 1, id = null } = {}) {
+  async add(dataURL, { name = 'Sound', start = 0, kind = null, volume = 1, id = null, trim = 0, len = null, fadeIn = 0, fadeOut = 0 } = {}) {
     const bin = atob(dataURL.split(',')[1]); const buf = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
     const buffer = await this.audio().decodeAudioData(buf.buffer);
     if (!kind) kind = buffer.duration > 20 || /music|song|beat|bgm|track|remix|mix|loop|instrumental|ncs/i.test(name) ? 'music' : 'voice';
-    const clip = { id: id || 'c' + Date.now().toString(36) + (nextClip++), name, data: dataURL, start, kind, volume, buffer, bpm: 0, beats: [] };
+    const clip = { id: id || 'c' + Date.now().toString(36) + (nextClip++), name, data: dataURL, start, kind, volume, buffer, bpm: 0, beats: [], trim, len, fadeIn, fadeOut };
     if (kind === 'music') findBeats(clip);
     this.clips.push(clip);
     return clip;
@@ -27,19 +39,42 @@ export class AudioMix {
   remove(id) { this.stop(); this.clips = this.clips.filter((c) => c.id !== id); }
   clear() { this.stop(); this.clips = []; }
   setKind(clip, kind) { clip.kind = kind; if (kind === 'music' && !clip.bpm) findBeats(clip); }
-  toJSON() { return this.clips.map(({ id, name, data, start, kind, volume }) => ({ id, name, data, start, kind, volume })); }
+  toJSON() { return this.clips.map(({ id, name, data, start, kind, volume, trim, len, fadeIn, fadeOut }) => ({ id, name, data, start, kind, volume, trim, len, fadeIn, fadeOut })); }
+  // ✂️ cut a clip in two at a moment of the animation (seconds); returns the new right-hand piece
+  split(clip, atSec) {
+    const cut = atSec - clip.start, L = clipLen(clip);
+    if (cut <= 0.05 || cut >= L - 0.05) return null;
+    const right = { ...clip, id: 'c' + Date.now().toString(36) + (nextClip++), start: atSec, trim: (clip.trim || 0) + cut, len: L - cut, fadeIn: 0 };
+    clip.len = cut; clip.fadeOut = 0;
+    this.clips.splice(this.clips.indexOf(clip) + 1, 0, right);
+    return right;
+  }
+  copy(clip) {
+    const c = { ...clip, id: 'c' + Date.now().toString(36) + (nextClip++), start: clip.start + clipLen(clip) };
+    this.clips.push(c); return c;
+  }
+  // a gain that follows the clip's volume, fade in and fade out; `at` = when (context time) the clip's first sound plays, from = seconds into the clip
+  gainFor(ctx, c, at, from) {
+    const g = ctx.createGain(), L = clipLen(c), v = c.volume, fi = Math.min(c.fadeIn || 0, L / 2), fo = Math.min(c.fadeOut || 0, L / 2);
+    const level = (t) => v * Math.min(1, fi > 0 ? t / fi : 1, fo > 0 ? (L - t) / fo : 1);
+    g.gain.setValueAtTime(Math.max(0, level(from)), at);
+    if (fi > 0 && from < fi) g.gain.linearRampToValueAtTime(v * Math.min(1, fo > 0 ? (L - fi) / fo : 1), at + (fi - from));
+    if (fo > 0) { const s = Math.max(from, L - fo); g.gain.setValueAtTime(Math.max(0, level(s)), at + (s - from)); g.gain.linearRampToValueAtTime(0, at + (L - from)); }
+    return g;
+  }
 
   // play everything from a moment of the animation (seconds)
   play(timeSec, dest = null) {
     this.stop();
     const ctx = this.audio(); ctx.resume();
     for (const c of this.clips) {
-      const offset = timeSec - c.start;
-      if (offset >= c.buffer.duration) continue;
+      const offset = timeSec - c.start, L = clipLen(c);
+      if (offset >= L) continue;
       const src = ctx.createBufferSource(); src.buffer = c.buffer;
-      const g = ctx.createGain(); g.gain.value = c.volume;
+      const from = Math.max(0, offset), at = ctx.currentTime + Math.max(0, -offset);
+      const g = this.gainFor(ctx, c, at, from);
       src.connect(g); g.connect(ctx.destination); if (dest) g.connect(dest);
-      if (offset < 0) src.start(ctx.currentTime - offset, 0); else src.start(0, offset);
+      src.start(at, (c.trim || 0) + from, L - from);
       this.playing.push(src);
     }
   }
@@ -51,7 +86,7 @@ export class AudioMix {
     const ctx = this.audio(); ctx.resume();
     const src = ctx.createBufferSource(); src.buffer = clip.buffer;
     const g = ctx.createGain(); g.gain.value = clip.volume; src.connect(g); g.connect(ctx.destination);
-    src.start(0, 0, Math.min(3, clip.buffer.duration)); this.playing.push(src);
+    src.start(0, clip.trim || 0, Math.min(3, clipLen(clip))); this.playing.push(src);
   }
 
   // how loud the voices are between two moments (0 = silent). Used for lip-sync.
@@ -61,7 +96,8 @@ export class AudioMix {
     let best = 0;
     for (const c of list) {
       const d = c.buffer.getChannelData(0), sr = c.buffer.sampleRate;
-      const a = Math.max(0, Math.floor((t0 - c.start) * sr)), b = Math.min(d.length, Math.floor((t1 - c.start) * sr));
+      const tr = c.trim || 0, L = clipLen(c);
+      const a = Math.max(0, Math.floor((Math.max(t0 - c.start, 0) + tr) * sr)), b = Math.min(d.length, Math.floor((Math.min(t1 - c.start, L) + tr) * sr));
       if (b <= a) continue;
       let sum = 0; for (let i = a; i < b; i++) sum += d[i] * d[i];
       best = Math.max(best, Math.sqrt(sum / (b - a)) * c.volume);
@@ -72,7 +108,7 @@ export class AudioMix {
   // all beats (seconds on the animation's clock) of all music clips
   beats() {
     const out = [];
-    for (const c of this.clips) if (c.kind === 'music') for (const b of c.beats) out.push(c.start + b);
+    for (const c of this.clips) if (c.kind === 'music') { const tr = c.trim || 0, L = clipLen(c); for (const b of c.beats) if (b >= tr && b <= tr + L) out.push(c.start + b - tr); }
     return out.sort((a, b) => a - b);
   }
   bpm() { const m = this.clips.find((c) => c.kind === 'music' && c.bpm); return m ? m.bpm : 0; }
@@ -89,10 +125,11 @@ export class AudioMix {
     }
     for (const c of this.clips) {
       if (c.start >= seconds) continue;
+      const L = clipLen(c), from = Math.max(0, -c.start); if (from >= L) continue;
       const src = off.createBufferSource(); src.buffer = c.buffer;
-      const g = off.createGain(); g.gain.value = c.volume;
+      const at = Math.max(0, c.start), g = this.gainFor(off, c, at, from);
       src.connect(g); g.connect(master);
-      if (c.start >= 0) src.start(c.start); else src.start(0, -c.start);
+      src.start(at, (c.trim || 0) + from, L - from);
     }
     return off.startRendering();
   }

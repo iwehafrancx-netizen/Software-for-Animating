@@ -112,12 +112,17 @@
           <option value="music">🎵 Music</option><option value="voice">🗣️ Voice</option><option value="sfx">💥 Effect</option>
         </select>
       </label>
-      <label class="field row">Volume <input type="range" id="clipVol" min="0" max="2" step="0.05" value="1" title="How loud this sound is"></label>
+      <label class="field row">🔊 Volume <input type="range" id="clipVol" min="0" max="2" step="0.05" value="1" title="How loud this sound is (100% = as it was, up to 200%)"> <b id="clipVolNum">100%</b></label>
+      <label class="field row">Fade in <input type="range" id="clipFadeIn" min="0" max="5" step="0.1" value="0" title="Seconds it takes to get loud at the start"></label>
+      <label class="field row">Fade out <input type="range" id="clipFadeOut" min="0" max="5" step="0.1" value="0" title="Seconds it takes to go quiet at the end"></label>
+      <div class="tip">Drag the sound on the timeline to move it. Drag its left or right end to cut it shorter (or longer again).</div>
       <div id="beatInfo" class="tip" hidden></div>
       <div class="row wrap">
         <button id="clipPlay" title="Listen to this sound">🔊</button>
         <button id="clipHere" title="Make this sound start at the red line">⏱️ To red line</button>
-        <button id="clipRemove" title="Remove this sound">🗑️</button>
+        <button id="clipSplit" title="Cut this sound in two at the red line">✂️ Split</button>
+        <button id="clipCopy" title="Put a copy right after it">📄 Copy</button>
+        <button id="clipRemove" title="Remove this sound (Delete key)">🗑️</button>
       </div>
     </div>
     <p class="tip">Sounds show under the timeline. <b>Drag them</b> to move them.</p>
@@ -128,7 +133,9 @@
     <label class="field row">Show for <input type="number" id="textSecs" min="0.5" max="60" step="0.5" value="2" title="How many seconds the words stay"> sec</label>
     <div class="row wrap">
       <button id="textAdd" class="green" title="Show these words on the video from the red line">➕ Add words</button>
-      <button id="textRemove" hidden title="Remove the picked words">🗑️</button>
+      <button id="textRemove" hidden title="Remove the picked words (Delete key)">🗑️</button>
+      <button id="textSplit" hidden title="Cut the words in two at the red line">✂️ Split</button>
+      <button id="textCopy" hidden title="Put a copy right after them">📄 Copy</button>
       <button id="textNew" hidden title="Stop editing and write new words">✨ New</button>
     </div>
 

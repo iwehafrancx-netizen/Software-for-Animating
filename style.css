@@ -561,3 +561,10 @@ body[data-mode=roblox] [data-for]:not([data-for~=roblox]) { display: none !impor
 #rbx_outfit { width: 100%; margin-top: 6px; }
 canvas.flying { cursor: crosshair; }
 .facedot.skindot { background: #c77dff; }
+/* CapCut-like clips: a sound wave inside, ends you can drag */
+.clip.wave { height: 26px; padding: 0 8px; line-height: 26px; }
+.clip .clipwave { position: absolute; inset: 1px 0; width: 100%; height: calc(100% - 2px); pointer-events: none; }
+.clip .cliplab { position: relative; text-shadow: 0 1px 0 rgba(255,255,255,0.35); }
+.clip .trim { position: absolute; top: 0; bottom: 0; width: 6px; background: rgba(255,255,255,0.55); cursor: ew-resize; opacity: 0; }
+.clip .trim.l { left: 0; border-radius: 4px 0 0 4px; } .clip .trim.r { right: 0; border-radius: 0 4px 4px 0; }
+.clip:hover .trim, .clip.on .trim { opacity: 1; }
