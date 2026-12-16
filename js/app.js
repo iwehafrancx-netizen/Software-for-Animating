@@ -2024,7 +2024,26 @@ function deletePickedKeys() {
   toast(`🗑️ ${n} keyframe${n > 1 ? 's' : ''} deleted`);
   return true;
 }
-let keyClip = null, lastCopied = null;
+let keyClip = null, lastCopied = null, picked = null, soundCopied = null, wordsCopied = null;
+// Ctrl+C / Ctrl+V on a sound or on words (like CapCut): copy it with its cuts, volume and fades, paste it at the red line
+function copyPicked() {
+  const c = picked === 'clip' && sound.byId(selClip), t = picked === 'text' && texts.find((x) => x.id === selText);
+  if (c) { soundCopied = { ...c }; lastCopied = 'clip'; toast('📋 Sound copied. Move the red line and press Ctrl+V to paste it.'); return true; }
+  if (t) { wordsCopied = { ...t }; lastCopied = 'text'; toast('📋 Words copied. Move the red line and press Ctrl+V to paste them.'); return true; }
+  return false;
+}
+function pastePicked() {
+  const at = +(state.frame / state.fps).toFixed(3);
+  if (lastCopied === 'clip' && soundCopied) {
+    pushUndo(); const n = sound.copy(soundCopied); n.start = at; selClip = n.id; selText = null; picked = 'clip';
+    ensureLength(Math.ceil((n.start + clipLen(n)) * state.fps)); updateSoundUI(); updateTextUI(); changed(); toast('📥 Sound pasted at the red line'); return true;
+  }
+  if (lastCopied === 'text' && wordsCopied) {
+    pushUndo(); const n = { ...wordsCopied, id: 't' + Date.now().toString(36) + Math.floor(Math.random() * 1000), start: at };
+    texts.push(n); ensureLength(Math.ceil((n.start + n.secs) * state.fps)); selectText(n.id); picked = 'text'; changed(); toast('📥 Words pasted at the red line'); return true;
+  }
+  return false;
+}
 function copyPickedKeys() {
   if (!selKeys.size) return false;
   const ids = new Set(keyIds()), first = Math.min(...selKeys);
@@ -2060,6 +2079,7 @@ $('track').addEventListener('pointerdown', (e) => {
     const wasPicked = selKeys.has(f);
     if (e.shiftKey) { if (wasPicked) selKeys.delete(f); else selKeys.add(f); }
     else if (!wasPicked) { selKeys.clear(); selKeys.add(f); }
+    picked = 'keys';
     if (selKeys.has(f)) keyDrag = { x: e.clientX, base: snapshot(), frames: [...selKeys], delta: 0, f, shift: e.shiftKey, wasPicked };
     setFrame(f); drawKeyDots(); updateFaceUI();
     return;
@@ -2112,7 +2132,13 @@ $('track').addEventListener('pointerup', (e) => {
   }
   scrubbing = false;
 });
-document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#timeline')) lastArea = 'scene'; }, true);
+document.addEventListener('pointerdown', (e) => {
+  if (!e.target.closest('#timeline')) lastArea = 'scene';
+  // what was clicked last decides what Ctrl+C copies: a sound, words, keyframes or a character/thing in the 3D view
+  if (e.target.closest('#audioLane .clip')) picked = 'clip';
+  else if (e.target.closest('#textLane .clip')) picked = 'text';
+  else if (e.target.closest('#viewport')) picked = 'obj';
+}, true);
 function pickAllKeys() { selKeys.clear(); for (const f of keyFramesShown()) selKeys.add(f); drawKeyDots(); toast(`🟡 All ${selKeys.size} keyframes picked`); }
 
 // ---- timeline zoom ----
@@ -4961,7 +4987,9 @@ window.addEventListener('keydown', (e) => {
   const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
   if (ctrl && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); redo(); return; }
   if (ctrl && k === 'z') { e.preventDefault(); undo(); return; }
-  if (ctrl && k === 'c' && selKeys.size) { e.preventDefault(); copyPickedKeys(); return; }
+  if (ctrl && k === 'c' && copyPicked()) { e.preventDefault(); return; }
+  if (ctrl && k === 'c' && selKeys.size && picked !== 'obj') { e.preventDefault(); copyPickedKeys(); return; }
+  if (ctrl && k === 'v' && !e.shiftKey && pastePicked()) { e.preventDefault(); return; }
   if (ctrl && k === 'v' && !e.shiftKey && lastCopied === 'keys') { e.preventDefault(); pasteKeys(); return; }
   if (ctrl && k === 'c') { e.preventDefault(); copyPose(); return; }
   if (ctrl && k === 'v') { e.preventDefault(); pastePose(e.shiftKey); return; }
@@ -4986,8 +5014,9 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowRight') { stop(); setFrame(state.frame + 1); updateFaceUI(); }
   else if (e.key === 'ArrowLeft') { stop(); setFrame(state.frame - 1); updateFaceUI(); }
   else if (e.key === 'Delete' || e.key === 'Backspace') {
-    if (selClip && sound.byId(selClip)) $('clipRemove').click();
-    else if (selText && texts.some((x) => x.id === selText)) $('textRemove').click();
+    if (picked === 'clip' && selClip && sound.byId(selClip)) $('clipRemove').click();
+    else if (picked === 'text' && selText && texts.some((x) => x.id === selText)) $('textRemove').click();
+    else if (picked === 'obj' && selObjs().length) $('btnDelete').click();
     else if (!deletePickedKeys() && selObjs().length) $('btnDelete').click();
   }
   else if (k === 'b') nextBeat();
