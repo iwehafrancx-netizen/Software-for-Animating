@@ -885,7 +885,7 @@ async function addObject(type, data = {}, id = null, select = true) {
   if (type === 'shape') { obj.name = data.name || SHAPE_NAMES[data.shape] || 'Shape'; buildShape(obj); }
   if (type === 'model') { obj.name = data.name || 'Model'; await buildModel(obj); applyModelPaint(obj); }
   if (type === 'armature') { obj.name = data.name || (RIG_TYPES[data.rigType] || RIG_TYPES.humanoid).label + ' bones'; buildArmatureObj(obj); }
-  if (type === 'mob') { obj.data.mob = obj.data.mob || 'dog'; obj.name = data.name || MOBS[obj.data.mob].label; await buildMob(obj); }
+  if (type === 'mob') { obj.data.mob = obj.data.mob || 'dog'; obj.name = data.name || MOBS[obj.data.mob].label; await buildMob(obj); applyModelPaint(obj); }
   if (type === 'build') { obj.name = data.name || 'Build'; buildBuild(obj); }
   if (type === 'light') { obj.name = data.name || (obj.data.kind === 'spot' ? 'Spotlight' : 'Lamp light'); buildLight(obj); }
   obj.data.name = obj.name;
@@ -2272,7 +2272,8 @@ function updateSelUI() {
   $('lookPixel').hidden = !(obj && obj.type === 'pixel');
   $('lookBlocky').hidden = !(obj && obj.type === 'blocky');
   $('lookOther').hidden = !obj || hasFace(obj);
-  $('btnSkinEditM').hidden = !(obj && !many && obj.type === 'model');
+  $('btnSkinEditM').hidden = !(obj && !many && (obj.type === 'model' || obj.type === 'mob'));
+  $('btnSkinQuick').hidden = !(obj && !many && !cam && ['pixel', 'blocky', 'model', 'mob'].includes(obj.type));
   $('lookWear').hidden = !(obj && hasFace(obj) && !many);
   $('lookHold').hidden = !(obj && isCharacter(obj) && !many);
   if (!$('lookHold').hidden) {
@@ -2374,7 +2375,7 @@ async function rebuildModelObj(obj, pick = true) {
   selectNode(null); // let go of the move arrows before the old parts go away
   scene.remove(obj.root);
   for (const p of obj.parts) { nodes.delete(p.nodeId); restPose.delete(p.nodeId); }
-  if (obj.type === 'armature') buildArmatureObj(obj); else await buildModel(obj);
+  if (obj.type === 'armature') buildArmatureObj(obj); else { await buildModel(obj); applyModelPaint(obj); }
   unpack(obj.root, pose); if (rootRest) restPose.set(obj.joints.root, rootRest);
   if (obj.data.faces || obj.data.glow) applyLook(obj);
   scene.add(obj.root);
@@ -3672,8 +3673,27 @@ function uvSections(entry, w, h) {
   return out.slice(0, 40).map((b, i) => ['Part ' + (i + 1), Math.floor(b[0]), Math.floor(b[1]), Math.max(1, Math.ceil(b[2] - b[0])), Math.max(1, Math.ceil(b[3] - b[1]))]);
 }
 // edits are kept in the project and put back on the model each time it is loaded
+// each thing gets its own copy of its skin pictures (two villagers share one picture until one of them is painted)
+function ownTextures(o) {
+  const copies = new Map();
+  o.root.traverse((m) => {
+    if (!m.isMesh) return;
+    const own = (mat) => {
+      if (!mat || !mat.map || !mat.map.image || !mat.map.image.width) return mat;
+      let t = copies.get(mat.map);
+      if (!t) {
+        const img = mat.map.image, c = sheetCanvas(img.width, img.height, img);
+        t = mat.map.clone(); t.source = new THREE.Source(c); t.needsUpdate = true; copies.set(mat.map, t);
+      }
+      const nm = mat.clone(); nm.map = t; return nm;
+    };
+    const fix = (v) => (Array.isArray(v) ? v.map(own) : own(v));
+    if (m.userData.realMat) m.userData.realMat = fix(m.userData.realMat); else m.material = fix(m.material);
+  });
+}
 function applyModelPaint(o) {
   if (!o.data.paint) return;
+  ownTextures(o);
   modelTextures(o).forEach((e, i) => {
     const url = o.data.paint['t' + i]; if (!url) return;
     loadPic(url).then((img) => { if (!img) return; const c = sheetCanvas(img.width, img.height, img); e.tex.image = c; e.tex.needsUpdate = true; });
@@ -3682,19 +3702,27 @@ function applyModelPaint(o) {
 $('btnSkinEditM').onclick = () => {
   const o = selObj(); if (!o) return;
   const list = modelTextures(o);
-  if (!list.length) { toast('This model has no skin pictures: it is painted with plain colours. Use 🖼️ Texture to change them.'); return; }
+  if (!list.length) { toast(o.type === 'mob' ? 'This one has plain colours, no skin picture (the real Minecraft skin needs internet). Turn on real textures, add it again, then edit its skin.' : 'This model has no skin pictures: it is painted with plain colours. Use 🖼️ Texture to change them.', 6000); return; }
+  if (!o.data.paint) ownTextures(o);
+  const own = modelTextures(o);
   o.data.paintOriginal = o.data.paintOriginal || {};
-  const sheets = list.slice(0, 6).map((e, i) => {
+  const sheets = own.slice(0, 6).map((e, i) => {
     const img = e.tex.image, c = sheetCanvas(img.width, img.height, img);
     if (!o.data.paintOriginal['t' + i]) o.data.paintOriginal['t' + i] = c.toDataURL();
     e.tex.image = c; e.tex.needsUpdate = true; // the model shows the edits straight away
     const secs = [['Whole picture', 0, 0, c.width, c.height], ...uvSections(e, c.width, c.height)];
-    return { key: 't' + i, label: '🖼️ Picture ' + (i + 1), canvas: c, original: o.data.paintOriginal['t' + i], sections: secs, tex: e.tex, quick: { '🖼️ Whole picture': 'Whole picture' } };
+    return { key: 't' + i, label: own.length > 1 ? '🖼️ Picture ' + (i + 1) : '🧍 Skin', canvas: c, original: o.data.paintOriginal['t' + i], sections: secs, tex: e.tex, quick: { '🖼️ Whole picture': 'Whole picture' } };
   });
   openSkinEditor({ name: o.name, sheets }, (final, key) => {
     if (key) { const sh = sheets.find((x) => x.key === key); sh.tex.needsUpdate = true; }
     if (final) { o.data = { ...o.data, paint: Object.fromEntries(sheets.map((sh) => [sh.key, sh.canvas.toDataURL()])) }; changed(); toast('🎨 Skin pictures saved'); }
   });
+};
+// the 🎨 Skin button under the name: opens the right skin editor for what is picked
+$('btnSkinQuick').onclick = () => {
+  const o = selObj(); if (!o) return;
+  $('secLook').open = true;
+  ({ pixel: $('btnSkinEdit'), blocky: $('btnSkinEditR') }[o.type] || $('btnSkinEditM')).click();
 };
 $('btnSkinUpload').onclick = () => $('fileSkin').click();
 $('fileSkin').onchange = async (e) => {

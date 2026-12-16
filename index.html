@@ -232,6 +232,7 @@
       <div class="sel-head">
         <div id="selName" class="selname"></div>
         <div id="selKind" class="tip"></div>
+        <button id="btnSkinQuick" class="green" hidden title="Edit the skin: paint, erase, pick colours, put your own picture on one part or upload a whole skin">🎨 Skin</button>
       </div>
       <div id="armBox" class="arm-box" hidden>
         <div class="row">
@@ -635,10 +636,12 @@
         <label class="field row">Brush size <input type="range" id="skinBrush" min="1" max="6" step="1" value="1"></label>
         <label class="field row" title="When on, a paint stroke stays inside the section where it started"><input type="checkbox" id="skinLock" checked> Only paint inside one section</label>
         <input type="file" id="skinPicFile" accept="image/*" hidden>
+        <input type="file" id="skinAllFile" accept="image/*" hidden>
         <div class="row wrap">
           <button id="skinUndo" title="Undo">↩️ Undo</button>
           <button id="skinReset" title="Go back to the whole picture it had at first">🔄 Whole original</button>
           <button id="skinDownload" title="Download this picture as a .png">⬇️ Download</button>
+          <button id="skinUploadAll" title="Upload a skin picture: for the whole skin, or only for the part you picked">📁 Upload a skin</button>
         </div>
         <button id="skinDone" class="wide yellow">✅ Done</button>
       </div>

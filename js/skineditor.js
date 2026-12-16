@@ -1,4 +1,4 @@
-import { saveFile } from './dialog.js';
+import { saveFile, ask } from './dialog.js';
 // Skin editor: shows a skin picture big, split into its sections (the face, the front of the body…).
 //   · click a section to pick it, then 🗑️ delete it, 🖼️ put your own picture in it, or ↩️ bring it back
 //   · or paint on it pixel by pixel
@@ -199,6 +199,21 @@ export function initSkinEditor() {
   $('secBack').onclick = () => bringBack(false);
   $('skinUndo').onclick = () => { const u = undo.pop(); if (u) { const [s, d] = u; if (s !== sheet) useSheet(s.key); ctx().putImageData(d, 0, 0); changed(); } };
   $('skinPicBtn').onclick = () => $('skinPicFile').click();
+  $('skinUploadAll').onclick = () => $('skinAllFile').click();
+  $('skinAllFile').onchange = async (e) => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    // one part, or the whole skin?
+    const whole = !picked || picked[0] === 'Whole picture' || await ask(`Put this picture on the whole skin, or only on the part you picked ("${picked[0]}")?`, { yes: '🧍 Whole skin', no: '✂️ Only this part', title: 'Where should it go?' });
+    if (!whole) { pictureInto(f); return; }
+    const img = new Image();
+    img.onload = () => {
+      saveUndo(); const g = ctx();
+      g.imageSmoothingEnabled = img.width > W(); // small pixel skins made bigger stay sharp
+      g.clearRect(0, 0, W(), H()); g.drawImage(img, 0, 0, W(), H());
+      URL.revokeObjectURL(img.src); changed();
+    };
+    img.src = URL.createObjectURL(f);
+  };
   $('skinPicFile').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) pictureInto(f); };
   $('skinReset').onclick = () => bringBack(true);
   $('skinDownload').onclick = () => sheet.canvas.toBlob((b) => b && saveFile(sheet.label.replace(/[^\w -]/g, '').trim() + '.png', b), 'image/png');
