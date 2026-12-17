@@ -1692,7 +1692,7 @@ function draw() {
     const v = viewRect(); renderShot(v.x, v.y, v.w, v.h);
   } else {
     editorStuff(true);
-    { const pp = posingPart(); if (pp) gizmoHelper.visible = false; gizmo.enabled = !pp && !state.playing; }
+    { const pp = posingPart(); if (pp || !gizmo.object) gizmoHelper.visible = false; gizmo.enabled = !pp && !state.playing; }
     renderer.setViewport(0, 0, w, h);
     renderer.render(scene, editCam);
     if (!$('pip').hidden) {
@@ -3368,6 +3368,9 @@ window.addEventListener('pointerup', () => {
   if (d.pins) for (const pin of d.pins) { for (const n of pin.c.chain) ids.push(o.joints[n]); if (pin.foot) ids.push(o.joints['foot' + pin.c.chain[0].slice(3)]); }
   if (state.autoKey) { saveKey(state.frame, ids); firstKeyHint(); } else changed();
 });
+// the 👁️ Show menu opens just under its button (the bar itself may scroll sideways)
+$('showMenu').addEventListener('toggle', () => { const m = $('showMenu'); if (!m.open) return; const r = m.querySelector('summary').getBoundingClientRect(), list = m.querySelector('.show-list'); list.style.top = (r.bottom + 4) + 'px'; list.style.left = Math.min(r.left, window.innerWidth - 220) + 'px'; });
+document.addEventListener('pointerdown', (e) => { const m = $('showMenu'); if (m.open && !m.contains(e.target)) m.open = false; });
 $('ctlToggle').onchange = (e) => { ctl.show = e.target.checked; if (!ctl.show && ctl.ik) selectNode(selected ? selected.nodeId : null); };
 $('btnBind').onclick = () => bindToBones();
 $('armEdit').onclick = () => { const o = selObj(); if (o && o.type === 'armature') startBoneEdit(o); };

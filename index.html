@@ -48,11 +48,9 @@
     <h2>➕ Add</h2>
     <div class="add-grid">
       <button class="tile" id="addPerson" data-for="general" title="Add a person: a smooth character with a full bone rig, ready to pose and animate"><span class="ico">🧍</span>Person</button>
-      <button class="tile" id="addShape" data-for="general" title="Add a shape of the kind chosen below (box, ball, cylinder…)"><span class="ico">⬢</span>Shape</button>
       <button class="tile" id="addSculpt" title="Sculpt a new model from clay, then it comes into this scene"><span class="ico">✋</span>Sculpt new</button>
       <button class="tile" id="addPixel" data-for="minecraft" title="Add a Minecraft-style character"><span class="ico">🟩</span>Minecraft guy</button>
       <button class="tile" id="addBlocky" data-for="roblox" title="Add a Roblox-style character"><span class="ico">🟨</span>Roblox guy</button>
-      <button class="tile" id="addBlock" data-for="minecraft roblox" title="Add a block of the type chosen below"><span class="ico">🧱</span>Block</button>
       <button class="tile" id="addBones" title="Add a rig (armature): a human with no fingers, 2 or 5 fingers, or an animal. Pick a model first to put the rig inside it. Then click the rig, Shift+click the model and press Ctrl+G to join them"><span class="ico">🦴</span>Add rig</button>
       <button class="tile" id="addUpload" title="Upload a 3D model (.glb .fbx .obj) or a Minecraft skin (.png)"><span class="ico">📦</span>Upload</button>
       <button class="tile" id="addLamp" title="Add a lamp light: it lights up everything around it (it is invisible in the video, only its light shows)"><span class="ico">💡</span>Lamp light</button>
@@ -78,9 +76,11 @@
         </select>
       </label>
       <label class="field">Color <input type="color" id="shapeColor" value="#8a9bb5" title="The color of the next shape"></label>
+      <button class="add-next" id="addShape" title="Add a shape of the kind chosen here (box, ball, cylinder…)">➕ Add shape</button>
     </div>
-    <label class="field" data-for="minecraft roblox">Block type
-      <select id="blockType" title="Which block the Block button adds">
+    <div class="row shape-row" data-for="minecraft roblox">
+    <label class="field">Block type
+      <select id="blockType" title="Which block the Add block button adds">
         <option value="grass">Grass</option><option value="dirt">Dirt</option><option value="stone">Stone</option>
         <option value="planks">Wood</option><option value="log">Log</option><option value="sand">Sand</option>
         <option value="brick">Brick</option><option value="leaves">Leaves</option><option value="cobble">Cobblestone</option>
@@ -92,6 +92,8 @@
         <option value="studs">Studs (plastic)</option><option value="smooth">Smooth plastic</option><option value="neon">Neon</option>
       </select>
     </label>
+    <button class="add-next" id="addBlock" title="Add a block of the type chosen here">➕ Add block</button>
+    </div>
     <label class="field row" data-for="minecraft" title="Use the real block pictures and mob skins. They are fetched from Mojang's own public sample pack on GitHub when you turn this on (needs internet). Off = the app's own drawn look-alikes."><span>🧱 Real Minecraft textures <small id="realTexState" class="soft"></small></span> <input type="checkbox" id="realTex"></label>
     <p class="tip">📦 Upload takes <b>3D models</b> (.glb .fbx .obj)<span data-for="minecraft"> and <b>skins</b> (.png)</span>. It asks if it is an object or something to rig. You can also drop files on the 3D view.</p>
 
@@ -180,9 +182,13 @@
       <button id="camHere" class="green" title="Move the video camera to where you are looking now">📍 <span class="lbl">Put camera here</span></button>
       <select id="placeGo" hidden title="Jump the view to a place in this world (inside a building, the park…)"><option value="">📍 Go to…</option></select>
       <button id="camCut" title="Camera cut: on this frame the video jumps straight to the view you see now (no gliding). Move the red line first.">✂️ <span class="lbl">Cut to here</span></button>
-      <label class="small" title="Show a small window with what the camera films"><input type="checkbox" id="pipToggle" checked> <span class="lbl">Camera preview</span></label>
-      <label class="small" title="Show the armature (the bones) inside rigged characters, to see them and edit them (Tab)"><input type="checkbox" id="bonesToggle"> <span class="lbl">🦴 Armature</span></label>
-      <label class="small" title="Show the controls around rigged characters: drag a box to move a hand or foot, click a ring to turn that part"><input type="checkbox" id="ctlToggle" checked> <span class="lbl">🎯 Controls</span></label>
+      <details class="show-menu" id="showMenu"><summary title="What to show in the 3D view">👁️ <span class="lbl">Show</span> ▾</summary>
+        <div class="show-list">
+          <label title="Show a small window with what the camera films"><input type="checkbox" id="pipToggle" checked> 🎥 Camera preview</label>
+          <label title="Show the armature (the bones) inside rigged characters, to see them and edit them (Tab)"><input type="checkbox" id="bonesToggle"> 🦴 Armature (bones)</label>
+          <label title="Show the boxes on rigged characters: drag a box at a hand or foot and the arm or leg follows; drag any other box to turn that part"><input type="checkbox" id="ctlToggle" checked> 🎯 Pose boxes</label>
+        </div>
+      </details>
       <span class="spacer"></span>
       <button id="viewHome" title="Lost? Bring the view back so you see your whole scene (H)">⌂ <span class="lbl">Home view</span></button>
       <button id="btnBig" title="Big view: hide the side panels to make the 3D view bigger (Tab)">⛶ <span class="lbl">Big view</span></button>
