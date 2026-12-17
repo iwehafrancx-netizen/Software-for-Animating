@@ -171,9 +171,85 @@ function withFingers(names, label, long) {
 RIG_TYPES.humanoid2 = withFingers(['thumb', 'fingers'], 'Human, 2 fingers', 'Human with a thumb and a mitten hand');
 RIG_TYPES.humanoid5 = withFingers(FINGERS5, 'Human, 5 fingers', 'Human with 5 fingers on each hand');
 RIG_TYPES.humanoid2.icon = '✌️'; RIG_TYPES.humanoid5.icon = '🖐️';
-export const RIG_ORDER = ['humanoid', 'humanoid2', 'humanoid5', 'quad', 'bird', 'fish', 'snake', 'spider', 'insect'];
+// ---- face rigs: small bones on the head (jaw, eyebrows, eyelids, mouth corners), posed with small boxes ----
+const FACE_BITS = {
+  jaw: 'Jaw (the mouth opens here)', chin: 'Chin', browL: 'Left eyebrow', browTipL: 'Left eyebrow, outer end',
+  lidL: 'Left eyelid', lidTipL: 'Left eyelid, front', mouthL: 'Left corner of the mouth', mouthTipL: 'Left corner of the mouth, end',
+};
+function withFace(base, long, human) {
+  const B = RIG_TYPES[base], points = { ...B.points }, bones = [...B.bones];
+  const ids = human ? Object.keys(FACE_BITS) : Object.keys(FACE_BITS).filter((k) => !/^mouth/.test(k));
+  for (const id of ids) points[id] = p(FACE_BITS[id], [0, 0.9, 0.05], 'Put it on the face. It is placed for you from the head.', { optional: true, face: true });
+  bones.push(['jaw', 'jaw', ['chin'], 'head'], ['browL', 'browL', ['browTipL'], 'head'], ['lidL', 'lidL', ['lidTipL'], 'head']);
+  if (human) bones.push(['mouthL', 'mouthL', ['mouthTipL'], 'head']);
+  return { ...B, label: B.label + ' + face', long, icon: B.icon, points, bones, face: true, human, base, family: rigFamily(base) };
+}
+// where the face points go, worked out from the head bone (neck → top of the head, or head → nose / beak)
+export function facePoints(type, pts, force = false, bodyH = 0) {
+  const T = RIG_TYPES[type]; if (!T || !T.face || !pts.head) return pts;
+  const tipPt = pts.headTop || pts.headEnd; if (!tipPt) return pts;
+  const H = pts.head, d = tipPt.clone().sub(H); let len = d.length() || 0.1;
+  if (T.human && bodyH > 0) len = Math.min(len, bodyH * 0.135); // hair or a hat must not make the face too tall
+  const need = (id) => force || !pts[id];
+  const set = (id, v) => { if (need(id)) pts[id] = v; };
+  let up, fwd;
+  if (T.human) { up = d.clone().normalize(); fwd = new THREE.Vector3(0, 0, 1).addScaledVector(up, -up.z).normalize(); }
+  else { fwd = new THREE.Vector3(d.x, 0, d.z); if (fwd.lengthSq() < 1e-8) fwd.set(0, 0, 1); fwd.normalize(); up = new THREE.Vector3(0, 1, 0); }
+  const side = new THREE.Vector3().crossVectors(up, fwd).normalize(); // the character's left
+  const at = (u, f, sd) => H.clone().addScaledVector(up, u * len).addScaledVector(fwd, f * len).addScaledVector(side, sd * len);
+  if (T.human) {
+    set('jaw', at(0.3, 0.08, 0)); set('chin', at(0.14, 0.36, 0));
+    set('browL', at(0.66, 0.33, 0.07)); set('browTipL', at(0.67, 0.3, 0.2));
+    set('lidL', at(0.58, 0.3, 0.13)); set('lidTipL', at(0.57, 0.37, 0.13));
+    set('mouthL', at(0.31, 0.34, 0.05)); set('mouthTipL', at(0.31, 0.32, 0.11));
+  } else {
+    set('jaw', at(-0.12, 0.35, 0)); set('chin', at(-0.15, 0.95, 0));
+    set('browL', at(0.2, 0.42, 0.16)); set('browTipL', at(0.21, 0.52, 0.2));
+    set('lidL', at(0.12, 0.45, 0.18)); set('lidTipL', at(0.12, 0.56, 0.18));
+  }
+  for (const id of Object.keys(pts)) if (/L$/.test(id) && T.points[id] && T.points[id].face) { // the right side mirrors the left
+    const r = id.replace(/L$/, 'R'); if (!need(r)) continue;
+    const v = pts[id].clone().sub(H), k = v.dot(side); pts[r] = H.clone().add(v.addScaledVector(side, -2 * k));
+  }
+  return pts;
+}
+// put the face points just under the skin of the face (people look along +z)
+function snapFace(type, verts, H, out) {
+  const n = verts.length / 3, r = 0.018 * H;
+  for (const id of Object.keys(out)) {
+    const base = id.replace(/R$/, 'L'); if (!RIG_TYPES[type].points[base] || !RIG_TYPES[type].points[base].face || id === 'jaw') continue;
+    const v = out[id]; let zmax = -Infinity;
+    for (let i = 0; i < n; i++) { const x = verts[i * 3], y = verts[i * 3 + 1], z = verts[i * 3 + 2]; if (Math.abs(x - v.x) < r && Math.abs(y - v.y) < r && z > zmax && z < v.z + 0.12 * H) zmax = z; }
+    if (zmax > -Infinity) v.z = zmax - 0.008 * H;
+  }
+}
+// animals: each face point goes to the nearest spot on the skin, a little inside
+function snapFaceNear(type, verts, H, out) {
+  const n = verts.length / 3, hd = out.head; if (!hd) return;
+  for (const id of Object.keys(out)) {
+    const base = id.replace(/R$/, 'L'); if (!RIG_TYPES[type].points[base] || !RIG_TYPES[type].points[base].face || id === 'jaw') continue;
+    const v = out[id]; let bd = Infinity, bi = -1;
+    for (let i = 0; i < n; i++) { const dx = verts[i * 3] - v.x, dy = verts[i * 3 + 1] - v.y, dz = verts[i * 3 + 2] - v.z, d = dx * dx + dy * dy + dz * dz; if (d < bd) { bd = d; bi = i; } }
+    if (bi < 0) continue;
+    const s = new THREE.Vector3(verts[bi * 3], verts[bi * 3 + 1], verts[bi * 3 + 2]);
+    v.copy(s.lerp(hd, 0.12));
+  }
+}
 // which family of ready-made moves a rig type uses
 export const rigFamily = (type) => (RIG_TYPES[type] && RIG_TYPES[type].family) || type;
+// the plain rig a face rig is built on (quadF → quad)
+export const baseRig = (type) => (RIG_TYPES[type] && RIG_TYPES[type].base) || type;
+RIG_TYPES.humanoid5f = withFace('humanoid5', 'Human with 5 fingers and a face (jaw, eyebrows, eyelids, mouth)', true);
+RIG_TYPES.humanoid5f.icon = '😀';
+for (const [t, long] of [['quad', 'Four legs with a face (mouth opens, eyes blink)'], ['bird', 'Bird with a face (beak opens, eyes blink)'], ['fish', 'Fish with a face (mouth opens, eyes blink)'],
+  ['snake', 'Snake with a face (mouth opens, eyes blink)'], ['spider', 'Spider with a face (jaws, eyes)'], ['insect', 'Insect with a face (jaws, eyes)']]) RIG_TYPES[t + 'F'] = withFace(t, long, false);
+export const RIG_ORDER = ['humanoid', 'humanoid2', 'humanoid5', 'humanoid5f', 'quad', 'quadF', 'bird', 'birdF', 'fish', 'fishF', 'snake', 'snakeF', 'spider', 'spiderF', 'insect', 'insectF'];
+// the rig menu, in groups: people first, then each animal with and without a face
+export const RIG_GROUPS = [
+  ['🧍 Human', ['humanoid', 'humanoid2', 'humanoid5', 'humanoid5f']],
+  ['🐕 Four legs', ['quad', 'quadF']], ['🐦 Bird', ['bird', 'birdF']], ['🐟 Fish', ['fish', 'fishF']],
+  ['🐍 Snake', ['snake', 'snakeF']], ['🕷️ Spider', ['spider', 'spiderF']], ['🐝 Insect', ['insect', 'insectF']],
+];
 
 // ---- hands and feet: the small points worked out from the big ones ----
 // W: wrist, E: fingertips (Vector3). The hand points along W→E; fingers spread towards the front (+z).
@@ -207,7 +283,8 @@ export function handPoints(type, side, W, E) {
 // fill in the points that come from others (chest, collarbones, fingertips, toes, fingers) when they are missing.
 // force: put them again even if they are there (after the main points were found on a model)
 export function derivePoints(type, pts, H, force = false) {
-  const T = RIG_TYPES[type]; if (!T || T.family !== 'humanoid') return pts;
+  const T = RIG_TYPES[type]; if (!T) return pts;
+  if (T.family !== 'humanoid') return facePoints(type, pts, force, H);
   const need = (id) => force || !pts[id];
   if (pts.body && pts.head && need('chest')) pts.chest = pts.body.clone().lerp(pts.head, 0.55);
   for (const S of ['L', 'R']) {
@@ -223,11 +300,13 @@ export function derivePoints(type, pts, H, force = false) {
   }
   if (pts.toeL && pts.toeL.y < 0) pts.toeL.y = 0;
   if (pts.toeR && pts.toeR.y < 0) pts.toeR.y = 0;
-  return pts;
+  return facePoints(type, pts, force, H);
 }
 // points that move along when a point is dragged (the hand carries its fingers, the ankle carries the toes)
 export function carriedPoints(type, id) {
-  const T = RIG_TYPES[type]; if (!T || T.family !== 'humanoid') return [];
+  const T = RIG_TYPES[type]; if (!T) return [];
+  if (T.face && /^(head|headTop|headEnd)$/.test(id)) return Object.keys(allPointsMap(type)).filter((k) => T.points[k.replace(/R$/, 'L')] && T.points[k.replace(/R$/, 'L')].face);
+  if (T.family !== 'humanoid') return [];
   const m = id.match(/^(hand|foot)(L|R)$/); if (!m) return [];
   const S = m[2];
   if (m[1] === 'foot') return ['toe' + S];
@@ -262,7 +341,7 @@ export function allBones(type) {
 // ---- where the points go at first: the usual places, then nudged onto the model ----
 // verts: the model's points in "holder" space (front = +z, standing on y = 0); box: their bounding box
 export function autoFit(type, verts, box) {
-  const T = RIG_TYPES[type];
+  const T = RIG_TYPES[type], bt = baseRig(type);
   const size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
   const H = size.y || 1;
   const sx = T.units === 'height' ? H : size.x, sz = T.units === 'height' ? H : size.z;
@@ -316,7 +395,7 @@ export function autoFit(type, verts, box) {
     out.body.set(c.x, y0 + crotch + 0.05 * H, c.z);
     out.headTop.y = box.max.y;
   }
-  if (type === 'quad' && n > 20) {
+  if (bt === 'quad' && n > 20) {
     // the feet: what touches the ground, front half and back half, left and right
     for (const fb of ['F', 'B']) for (const s of [1, -1]) {
       const ids = slice(box.min.y, box.min.y + 0.2 * H, (x, z) => (x - c.x) * s > 0 && (fb === 'F' ? z > c.z : z < c.z));
@@ -345,7 +424,8 @@ export function autoFit(type, verts, box) {
       derivePoints(type, out, H, false);
     } else derivePoints(type, out, H, true);
   }
-  else if (n > 20) fitAnimal(type, verts, box, out);
+  else { if (n > 20) fitAnimal(bt, verts, box, out); facePoints(type, out, true); }
+  if (T.face && n > 20) (T.human ? snapFace : snapFaceNear)(type, verts, H, out);
   return out;
 }
 
@@ -500,7 +580,7 @@ export function buildArmature(holder, model, arm) {
   // the whole body is measured at once, so every piece (skin, shirt, shoes, hair) agrees on which bone it follows
   const geos = meshes.map((m) => bakeGeometry(m, holderInv));
   let field = null;
-  const armCap = armCapsules(geos, segs);
+  const armCap = armCapsules(geos, segs), faceCap = faceCapsules(segs);
   try { field = boneField(geos, segs); } catch (e) { console.warn('voxel weights failed, using the simple way', e); }
   if (field) {
     // one "does this line cross the skin?" test for the whole body (all pieces together)
@@ -515,7 +595,7 @@ export function buildArmature(holder, model, arm) {
   }
   for (let mi = 0; mi < meshes.length; mi++) {
     const m = meshes[mi], g = geos[mi];
-    weigh(g, segs, segIndex, size, total, field, armCap);
+    weigh(g, segs, segIndex, size, total, field, armCap, faceCap);
     const sm = new THREE.SkinnedMesh(g, m.material);
     sm.name = m.name; sm.castShadow = true; sm.receiveShadow = true; sm.frustumCulled = false;
     holder.add(sm); out.push(sm);
@@ -551,7 +631,7 @@ function bakeGeometry(m, holderInv) {
 //      (a straight line to the bone that does not leave the body). So skin on the chest next to
 //      the arm follows the chest, not the arm, even though the arm bone is close.
 //   2. the weights are then spread smoothly over the skin (like heat), so joints bend softly.
-function weigh(g, segs, segIndex, size, total = 0, field = null, armCap = null) {
+function weigh(g, segs, segIndex, size, total = 0, field = null, armCap = null, faceCap = null) {
   const P = g.attributes.position, n = P.count, B = segs.length;
   // points at the same spot are one point of the skin (the file may split them for colours or seams)
   const q = size * 2e-4 || 1e-6, key = new Map(), weld = new Int32Array(n), uniq = [];
@@ -603,6 +683,8 @@ function weigh(g, segs, segIndex, size, total = 0, field = null, armCap = null) 
       let keep = false; for (let s = 0; s < B; s++) if (!armCap.arm[s] && dist[s] < Infinity) { keep = true; break; }
       if (keep) for (let s = 0; s < B; s++) if (armCap.arm[s] && !armCap.ok(s, v, nearOn(s), eu[s], Nrm && nv.fromBufferAttribute(Nrm, uniq[u]))) { dist[s] = Infinity; ban.push(u * B + s); }
     }
+    // face bones only move the skin right around them, on the front of the head
+    if (faceCap) for (let s = 0; s < B; s++) if (faceCap.face[s] && dist[s] < Infinity && !faceCap.ok(s, v, eu[s])) { dist[s] = Infinity; ban.push(u * B + s); }
     // with the voxel distances, arms, hands, legs and feet must also "see" the skin point from inside (nothing in between)
     const sees = geo ? (field.hit ? (s) => !reach[s] || eu[s] <= Math.max(1.7 * field.radius[s], size * 0.012) || !field.hit(v, nearOn(s)) : () => true) : (s) => !hit(v, nearOn(s));
     order.sort((x, y) => dist[x] - dist[y]);
@@ -718,6 +800,25 @@ function weigh(g, segs, segIndex, size, total = 0, field = null, armCap = null) 
   g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw2, 4));
 }
 
+// the small bones of a face rig: how far each may reach, and which way the face looks
+function faceCapsules(segs) {
+  const face = segs.map((S) => /^(jaw|brow|lid|mouth)/.test(S.name)); if (!face.some(Boolean)) return null;
+  const head = segs.find((S) => S.name === 'head'); if (!head) return null;
+  const d = head.b.clone().sub(head.a), len = d.length() || 1;
+  const jaw = segs.find((S) => S.name === 'jaw');
+  // the face looks the way the jaw points (from its hinge to the chin), flattened against the head line
+  const fwd = jaw ? jaw.b.clone().sub(jaw.a) : new THREE.Vector3(0, 0, 1); const up = d.clone().normalize();
+  fwd.addScaledVector(up, -fwd.dot(up)); if (fwd.lengthSq() < 1e-10) fwd.set(0, 0, 1); fwd.normalize();
+  const mid = head.a.clone().addScaledVector(d, 0.45), tmp = new THREE.Vector3();
+  return {
+    face,
+    ok(s, v, dd) {
+      const nm = segs[s].name, reach = nm === 'jaw' ? 0.5 : /^mouth/.test(nm) ? 0.16 : 0.2;
+      if (dd > reach * len) return false;
+      return tmp.subVectors(v, mid).dot(fwd) > (nm === 'jaw' ? -0.05 : 0.1) * len;
+    },
+  };
+}
 // the arms of a human rig, measured from the skin: how thick each arm is and where the middle of the body is
 function armCapsules(geos, segs) {
   const sideOf = segs.map((S) => (/[a-z0-9]L$/.test(S.name) ? 'L' : /[a-z0-9]R$/.test(S.name) ? 'R' : ''));
@@ -1361,7 +1462,7 @@ export function defaultPoints(type) {
     derivePoints(type, pts, 1.8);
     return Object.fromEntries(Object.entries(pts).map(([k, v]) => [k, v.toArray().map((n) => +n.toFixed(4))]));
   }
-  const [x, y, z] = DEFAULT_BOX[type] || [1, 1, 1];
+  const [x, y, z] = DEFAULT_BOX[type] || DEFAULT_BOX[baseRig(type)] || [1, 1, 1];
   const box = new THREE.Box3(new THREE.Vector3(-x / 2, 0, -z / 2), new THREE.Vector3(x / 2, y, z / 2));
   const fit = autoFit(type, new Float32Array(0), box);
   return Object.fromEntries(Object.entries(fit).map(([k, v]) => [k, v.toArray().map((n) => +n.toFixed(4))]));

@@ -47,7 +47,7 @@ import { ask, tell, saveFile, initDialog, dialogOpen } from './dialog.js';
 import * as cloud from './cloud.js';
 import { createSculpt, geoToJSON, geoFromJSON } from './sculpt.js';
 import { startTour, tourIsOpen } from './tour.js';
-import { RIG_TYPES, RIG_ORDER, allPoints, allBones, isLeft, twin, autoFit, buildArmature, boneAtFace, buildMannequin, MANNEQUIN_POINTS, boneChain, addBoneShapes, defaultPoints, rigFamily, derivePoints, carriedPoints, handPoints, lastFit } from './armature.js';
+import { RIG_TYPES, RIG_ORDER, allPoints, allBones, isLeft, twin, autoFit, buildArmature, boneAtFace, buildMannequin, MANNEQUIN_POINTS, boneChain, addBoneShapes, defaultPoints, rigFamily, baseRig, RIG_GROUPS, derivePoints, carriedPoints, handPoints, lastFit } from './armature.js';
 
 const $ = (id) => document.getElementById(id);
 const VIDEO_ASPECT = 16 / 9;
@@ -837,9 +837,9 @@ async function buildModel(obj) {
   // rigged with an armature (bones placed step by step): the model is tied to real bones
   if (arm && arm.points && !arm.editing && RIG_TYPES[arm.type]) {
     const r = buildArmature(holder, model, arm);
-    obj.kind = 'rigged'; obj.family = rigFamily(arm.type); obj.quad = arm.type === 'quad'; obj.F = new THREE.Quaternion(); obj.armature = true;
+    obj.kind = 'rigged'; obj.family = rigFamily(arm.type); obj.quad = baseRig(arm.type) === 'quad'; obj.F = new THREE.Quaternion(); obj.armature = true;
     obj.k = 1;
-    if (r.joints.body && (arm.type === 'quad' || arm.type === 'bird')) { r.joints.body.updateWorldMatrix(true, false); obj.k = Math.max(0.6, Math.min(2.2, r.joints.body.getWorldPosition(new THREE.Vector3()).y / 0.9)); }
+    if (r.joints.body && (baseRig(arm.type) === 'quad' || baseRig(arm.type) === 'bird')) { r.joints.body.updateWorldMatrix(true, false); obj.k = Math.max(0.6, Math.min(2.2, r.joints.body.getWorldPosition(new THREE.Vector3()).y / 0.9)); }
     obj.scanLabel = RIG_TYPES[arm.type].icon + ' ' + RIG_TYPES[arm.type].label + ' rig · ' + Object.keys(r.joints).length + ' bones';
     setupJoints(obj, { root: obj.root, ...r.joints }, 'near');
     markPick(obj.root, obj.id, '@skin');
@@ -2874,8 +2874,8 @@ function buildArmatureObj(obj) {
   const { base, bones, segs } = boneChain(type, pts);
   obj.root = new THREE.Group(); obj.root.add(base);
   addBoneShapes(bones, segs, true);
-  obj.kind = 'armature'; obj.family = rigFamily(type); obj.quad = type === 'quad'; obj.F = new THREE.Quaternion(); obj.armature = true;
-  obj.k = pts.body && (type === 'quad' || type === 'bird') ? Math.max(0.6, Math.min(2.2, pts.body.y / 0.9)) : 1;
+  obj.kind = 'armature'; obj.family = rigFamily(type); obj.quad = baseRig(type) === 'quad'; obj.F = new THREE.Quaternion(); obj.armature = true;
+  obj.k = pts.body && (baseRig(type) === 'quad' || baseRig(type) === 'bird') ? Math.max(0.6, Math.min(2.2, pts.body.y / 0.9)) : 1;
   obj.scanLabel = '🦴 ' + RIG_TYPES[type].label + ' bones · ' + Object.keys(bones).length + ' bones (not seen in the video)';
   setupJoints(obj, { root: obj.root, ...bones });
   obj.root.traverse((m) => { m.castShadow = false; m.receiveShadow = false; });
@@ -3055,7 +3055,7 @@ function bonesOut(o) {
 //   The whole character is moved, turned and sized with the usual arrows (pick "Whole body").
 // The hard part (working out the elbow and knee) is done by the app. Shown with 🎯 Controls.
 // ===========================================================================
-const CTL_COLORS = { pole: 0xff8a3d, poleR: 0x46c7ff, ik: 0xff4d4d, ikR: 0x4d9bff, fk: 0xffc93c, torso: 0x47e0c8, root: 0xc38bff, finger: 0x8be37a };
+const CTL_COLORS = { face: 0xff7ad9, pole: 0xff8a3d, poleR: 0x46c7ff, ik: 0xff4d4d, ikR: 0x4d9bff, fk: 0xffc93c, torso: 0x47e0c8, root: 0xc38bff, finger: 0x8be37a };
 const ctlMat = {}; const ctlPickMat = new THREE.MeshBasicMaterial({ visible: false });
 function ctlMaterial(kind) {
   if (!ctlMat[kind]) ctlMat[kind] = new THREE.MeshBasicMaterial({ color: CTL_COLORS[kind], depthTest: false, depthWrite: false, transparent: true, opacity: 0.9 });
@@ -3119,8 +3119,8 @@ function controlSpecs(o) {
   }
   for (const name of Object.keys(J)) {
     if (name === 'root' || inIK.has(name)) continue;
-    const finger = /^(thumb|index|middle|ring|pinky|fingers)/.test(name);
-    out.push({ kind: name === 'body' || name === 'chest' ? 'torso' : finger ? 'finger' : 'fk', shape: 'jbox', joint: name, finger });
+    const finger = /^(thumb|index|middle|ring|pinky|fingers)/.test(name), face = /^(jaw|brow|lid|mouth)/.test(name);
+    out.push({ kind: name === 'body' || name === 'chest' ? 'torso' : finger ? 'finger' : face ? 'face' : 'fk', shape: 'jbox', joint: name, finger, face });
   }
   return out;
 }
@@ -3138,7 +3138,8 @@ function buildControls(o) {
     else if (sp.thin) size = Math.max(0.03, Math.min(H * 0.06, len * 0.3));
     else if (sp.kind === 'torso') size = H * 0.09;
     else if (sp.finger) size = Math.max(0.006, Math.min(len * 0.5, H * 0.02));
-    else if (sp.joint === 'head') size = H * 0.08;
+    else if (sp.face) size = Math.max(0.005, H * 0.012);
+    else if (sp.joint === 'head') size = o.joints.jaw ? H * 0.05 : H * 0.08;
     else size = Math.max(0.025, Math.min(H * 0.06, len * 0.4));
     const g = ctlShape(sp.kind, sp.shape); g.userData.ctl = { o, ...sp, tip, size };
     g.traverse((m) => { if (m.userData.ctlPick) m.userData.ctlOf = g; });
@@ -3189,7 +3190,7 @@ function placeControl(g) {
   }
   // a see-through box on the part, turned with it
   const a = node.getWorldPosition(new THREE.Vector3()), b = c.tip.clone().applyMatrix4(node.matrixWorld);
-  const t = c.joint === 'head' ? 0.45 : c.kind === 'torso' ? 0.3 : c.thin ? 0.12 : 0.5;
+  const t = c.joint === 'head' ? (o.joints.jaw ? 0.95 : 0.45) : c.kind === 'torso' ? 0.3 : c.thin ? 0.12 : 0.5;
   g.position.copy(a).lerp(b, t);
   g.quaternion.copy(node.getWorldQuaternion(_cq));
   g.scale.setScalar(c.size);
@@ -3265,7 +3266,7 @@ function ctlHit(e) {
   ctlGroup.updateMatrixWorld(true);
   const hits = raycaster.intersectObjects(picks, false);
   // a box at a hand or foot, or a knee/elbow diamond, wins over a ring that passes in front of it
-  const rank = (h) => { const c = h.object.userData.ctlOf.userData.ctl; return c.shape === 'box' ? 0 : c.shape === 'pole' ? 1 : c.finger ? 2 : 3; };
+  const rank = (h) => { const c = h.object.userData.ctlOf.userData.ctl; return c.shape === 'box' ? 0 : c.shape === 'pole' ? 1 : c.finger || c.face ? 2 : 3; };
   let best = null; for (const h of hits) if (!best || rank(h) < rank(best)) best = h;
   return best ? best.object.userData.ctlOf : null;
 }
@@ -3375,11 +3376,14 @@ $('armFit').onclick = () => { const o = selObj(); if (o && o.type === 'armature'
 $('bonesToggle').onchange = (e) => { boneView.all = e.target.checked; refreshBones(); };
 $('addBones').onclick = () => {
   const box = $('armChoices'); box.innerHTML = '';
-  for (const t of RIG_ORDER) {
-    const b = document.createElement('button'); b.className = 'start-item';
-    b.innerHTML = `<span class="ico">${RIG_TYPES[t].icon}</span><span><b>${RIG_TYPES[t].label}</b><small>${RIG_TYPES[t].long}</small></span>`;
-    b.onclick = () => { $('armModal').hidden = true; addArmature(t); };
-    box.appendChild(b);
+  for (const [group, types] of RIG_GROUPS) {
+    const h = document.createElement('div'); h.className = 'rig-group'; h.textContent = group; box.appendChild(h);
+    for (const t of types) {
+      const b = document.createElement('button'); b.className = 'start-item';
+      b.innerHTML = `<span class="ico">${RIG_TYPES[t].icon}</span><span><b>${RIG_TYPES[t].label}</b><small>${RIG_TYPES[t].long}</small></span>`;
+      b.onclick = () => { $('armModal').hidden = true; addArmature(t); };
+      box.appendChild(b);
+    }
   }
   const o = selObjs().length === 1 ? selObjs()[0] : null;
   $('armFor').textContent = canHoldBones(o) ? 'The bones will be put inside "' + o.name + '" and fitted to it.' : 'Tip: pick an object first and the bones are put inside it, fitted to its shape.';
@@ -3388,7 +3392,11 @@ $('addBones').onclick = () => {
 $('armCancel').onclick = () => { $('armModal').hidden = true; };
 
 // ---- the 🦴 Rig box in the right panel ----
-$('rigType').innerHTML = RIG_ORDER.map((t) => `<option value="${t}">${RIG_TYPES[t].icon} ${RIG_TYPES[t].long}</option>`).join('');
+// the rig menu, in groups (Human: no fingers, 2, 5, 5 + face; each animal: plain or with a face)
+function rigOptions() {
+  return RIG_GROUPS.map(([g, ts]) => `<optgroup label="${g}">` + ts.map((t) => `<option value="${t}">${RIG_TYPES[t].icon} ${RIG_TYPES[t].long}</option>`).join('') + '</optgroup>').join('');
+}
+$('rigType').innerHTML = rigOptions();
 function updateRigBox(obj) {
   const arm = obj.data.armature, rigged = !!(arm && arm.points);
   $('rigStartRow').hidden = rigged; $('rigEditRow').hidden = !rigged;
@@ -4224,7 +4232,7 @@ $('addUpload').onclick = () => $('fileUpload').click();
 $('fileUpload').onchange = (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) handleFiles(fs); };
 
 // the question after picking a 3D file: an object, or something to rig (and which skeleton)?
-$('upRigType').innerHTML = RIG_ORDER.map((t) => `<option value="${t}">${RIG_TYPES[t].icon} ${RIG_TYPES[t].long}</option>`).join('');
+$('upRigType').innerHTML = rigOptions();
 function askUploadKind(name) {
   return new Promise((res) => {
     $('upFile').textContent = name; $('uploadModal').hidden = false;

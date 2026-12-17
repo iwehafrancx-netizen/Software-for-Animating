@@ -581,3 +581,4 @@ canvas.flying { cursor: crosshair; }
 .oauth.apple { background: #000; color: #fff; border: 1px solid #000; }
 .or-line { display: flex; align-items: center; gap: 10px; margin: 12px 0 4px; color: #9aa0b8; font-size: 12px; }
 .or-line::before, .or-line::after { content: ''; flex: 1; height: 1px; background: #3a3c55; }
+.rig-group { grid-column: 1 / -1; font-size: 12px; font-weight: 700; color: var(--soft); margin: 8px 2px 2px; text-transform: none; }
