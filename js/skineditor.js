@@ -51,19 +51,37 @@ function secs() {
 }
 // make the picture bigger (or set it back to a size), so a detailed picture keeps all its detail.
 // keep = stretch what is there now to the new size (square pixels stay sharp)
-function resizeSheet(s, w, h, keep = true) {
+function resizeSheet(s, w, h, keep = true, smooth = false) {
   const c = s.canvas; if (c.width === w && c.height === h) return;
   const old = keep ? Object.assign(document.createElement('canvas'), { width: c.width, height: c.height }) : null;
   if (old) old.getContext('2d').drawImage(c, 0, 0);
   const name = s === sheet && picked ? picked[0] : null, f = w / c.width;
   c.width = w; c.height = h;
-  if (old) { const g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.drawImage(old, 0, 0, w, h); }
-  if (s.tex) { s.tex.dispose(); if (w > s.baseW) { s.tex.magFilter = 1006; /* smooth: THREE.LinearFilter */ } s.tex.needsUpdate = true; }
+  if (old) { const g = c.getContext('2d'); g.imageSmoothingEnabled = smooth; g.imageSmoothingQuality = 'high'; g.drawImage(old, 0, 0, w, h); }
+  if (s.tex) { s.tex.dispose(); s.tex.needsUpdate = true; } // (it stays sharp up close: nearest pixel, no blur)
   if (s === sheet) {
     if (name) picked = secs().find((x) => x[0] === name) || null;
     if (zoom) zoom = zoom.map((v) => v * f);
     hover = null;
   }
+}
+// ✏️ hand-drawn: make the picture big, smoothly, so on the character it is neither blocky nor blurry
+function smoothUp(s) {
+  const f = MAX_SIDE / Math.max(s.canvas.width, s.canvas.height); if (f <= 1) return false;
+  // "smooth pixels": a little smoothing (the first ×2) softens the edges, the rest is made bigger sharply, so it is clear, not blurry
+  const f1 = Math.min(2, f), w0 = s.canvas.width, h0 = s.canvas.height;
+  resizeSheet(s, Math.round(w0 * f1), Math.round(h0 * f1), true, true);
+  if (f > f1) resizeSheet(s, Math.round(w0 * f), Math.round(h0 * f), true, false);
+  return true;
+}
+function showStyle() {
+  const v = styleApi ? styleApi.get() : 'pixel';
+  $('skinStylePixel').classList.toggle('on', v !== 'drawn'); $('skinStyleDrawn').classList.toggle('on', v === 'drawn');
+}
+function setStyle(v) {
+  if (!styleApi) return;
+  if (v === 'drawn') for (const s of sheets) { undo.push([s, s.canvas.getContext('2d').getImageData(0, 0, s.canvas.width, s.canvas.height)]); if (smoothUp(s)) onChange(false, s.key); }
+  styleApi.set(v); showStyle(); draw();
 }
 const MAX_SIDE = 1024, maxSide = () => MAX_SIDE; // HD skins go up to 1024×1024 (sharp, and still quick to save)
 // grow the picture so a picture of imgW × imgH fits into w × h of it with no detail lost
@@ -73,8 +91,10 @@ function growFor(imgW, imgH, w, h) {
   if (f > 1) resizeSheet(sheet, W() * f, H() * f);
 }
 
-export function openSkinEditor(target, changed) {
-  onChange = changed; undo = []; redo = [];
+let styleApi = null; // { get(), set('pixel' | 'drawn') }: pixel art or hand-drawn look (not for every kind of skin)
+export function openSkinEditor(target, changed, style = null) {
+  onChange = changed; undo = []; redo = []; styleApi = style;
+  $('skinStyleRow').hidden = !style; showStyle();
   if (target.skinCanvas) {
     // (the Minecraft sections are for a 64×64 skin; an HD skin is a bigger copy of the same layout)
     if (!target.data.skinOriginal) target.data.skinOriginal = target.skinCanvas.toDataURL();
@@ -292,11 +312,15 @@ export function initSkinEditor() {
   };
   $('skinPicBtn').onclick = () => $('skinPicFile').click();
   $('skinUploadAll').onclick = () => $('skinAllFile').click();
+  $('skinStylePixel').onclick = () => setStyle('pixel');
+  $('skinStyleDrawn').onclick = () => setStyle('drawn');
   $('skinAllFile').onchange = async (e) => {
     const f = e.target.files[0]; e.target.value = ''; if (!f) return;
     // one part, or the whole skin?
     const whole = !picked || picked[0] === 'Whole picture' || await ask(`Put this picture on the whole skin, or only on the part you picked ("${picked[0]}")?`, { yes: '🧍 Whole skin', no: '✂️ Only this part', title: 'Where should it go?' });
     if (!whole) { pictureInto(f); return; }
+    // pixel art or hand-drawn? (pixel art stays little sharp squares; hand-drawn is made smooth and big)
+    const drawn = styleApi ? !(await ask('What kind of skin is this?\n\n🟩 Pixel art: made of little squares, like Minecraft.\n✏️ Hand-drawn: drawn smoothly by hand.', { yes: '🟩 Pixel art', no: '✏️ Hand-drawn', title: 'Pixel art or hand-drawn?' })) : false;
     const img = new Image();
     img.onload = () => {
       saveUndo();
@@ -308,6 +332,7 @@ export function initSkinEditor() {
       g.clearRect(0, 0, W(), H());
       if (legacy) { g.drawImage(img, 0, 0, W(), H() / 2); g.drawImage(sheet.canvas, 0, W() / 4, W() / 4, W() / 4, W() / 4, W() * 3 / 4, W() / 4, W() / 4); g.drawImage(sheet.canvas, W() * 5 / 8, W() / 4, W() / 4, W() / 4, W() / 2, W() * 3 / 4, W() / 4, W() / 4); }
       else g.drawImage(img, 0, 0, W(), H());
+      if (styleApi) { if (drawn) smoothUp(sheet); styleApi.set(drawn ? 'drawn' : 'pixel'); showStyle(); }
       URL.revokeObjectURL(img.src); changed();
     };
     img.src = URL.createObjectURL(f);

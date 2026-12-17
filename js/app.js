@@ -33,7 +33,7 @@ import { village, town } from './worlds.js';
 import { bigVillage } from './bigvillage.js';
 import { hugeVillage } from './hugevillage.js';
 import { robloxCity } from './robloxcity.js';
-import { buildPixelGuy, buildBlockyGuy, setPixelSkin, setBlockyColor, setShirtPicture, applyFace, composeSkin, colorKey, drawBlockyFace } from './characters.js';
+import { skinLook, buildPixelGuy, buildBlockyGuy, setPixelSkin, setBlockyColor, setShirtPicture, applyFace, composeSkin, colorKey, drawBlockyFace } from './characters.js';
 import { EXPRESSIONS, EYES, BROWS, MOUTHS, DEFAULT_FACE, normalizeFace, expressionFace, matchExpression } from './faces.js';
 import { PRESETS, presetsFor, findPreset, FAMILY_LABEL } from './presets.js';
 import { scanModel, applyRig, islandsOf, FAMILY_ROLES, defaultParent, ANIMAL_LABEL } from './scanner.js';
@@ -1099,6 +1099,8 @@ function setFaceOn(list, frame, patch, replace = false) {
   }
 }
 function setFace(patch, replace = false) {
+  { const o = selObj(); if (o && o.type === 'pixel' && o.skinCanvas.width > 64 && !o._hdFaceTold) { o._hdFaceTold = true;
+    toast('🎨 This is a detailed (hand-drawn) skin, so face moves do not paint over it (they would make it blocky). To change the face at a moment: 🎨 Skin → change the face → 🎬 Done: change it from frame … (keyframe).', 9000); } }
   const list = selObjs().filter(hasFace); if (!list.length) return;
   pushUndo();
   setFaceOn(list, state.frame, patch, replace);
@@ -1957,11 +1959,22 @@ let keyDrag = null;          // while dragging picked keyframes
 // which saved poses a keyframe action changes: the picked things, or everything if nothing is picked
 const keyIds = () => (selected || multi.length ? nodesOfSelection() : [...nodes.keys()]);
 const keyObjs = () => (selected || multi.length ? selObjs() : objects).filter((o) => o.data.faceKeys);
+// the things whose skin changes over time (🎨 skin keyframes), for what is picked (or everything)
+const skinObjs = () => (selected || multi.length ? selObjs() : objects).filter((o) => o.data.skinKeys && o.data.skinKeys.length);
+// camera cuts can always be picked, moved and deleted, whatever is picked in the 3D view
+const isCut = (k) => k && k.camera && k.camera[10] === 3;
+const idsAt = (k, ids) => Object.keys(k).filter((id) => ids.has(id) || (id === 'camera' && isCut(k)));
 function keyFramesShown() {
   const fr = new Set(); const mine = new Set(keyIds());
-  for (const [f, k] of keys) if (Object.keys(k).some((id) => mine.has(id))) fr.add(f);
+  for (const [f, k] of keys) if (idsAt(k, mine).length) fr.add(f);
   for (const o of keyObjs()) for (const [f] of o.data.faceKeys) fr.add(f);
+  for (const o of skinObjs()) for (const [f] of o.data.skinKeys) fr.add(f);
   return fr;
+}
+// after skin keyframes moved or were deleted: show the right skin again (none left = the skin from before)
+function skinKeysChanged(o) {
+  if (o.data.skinKeys && !o.data.skinKeys.length) { const d = { ...o.data }; const base = d.skinBase; delete d.skinKeys; delete d.skinBase; o.data = d; if (base) applySkinUrls(o, base, true); }
+  o._skinIdx = undefined;
 }
 function drawKeyDots() {
   const el = $('keyDots'); el.innerHTML = '';
@@ -1978,8 +1991,8 @@ function drawKeyDots() {
   for (const o of selObjs()) if (o.data.faceKeys) for (const [f] of o.data.faceKeys) {
     const d = document.createElement('div'); d.className = 'facedot' + (moving.has(f) ? ' sel' : ''); d.style.left = pct(f) + '%'; el.appendChild(d);
   }
-  for (const o of selObjs()) for (const [f] of o.data.skinKeys || []) {
-    const d = document.createElement('div'); d.className = 'facedot skindot'; d.style.left = pct(f) + '%'; d.title = '🎨 The skin changes here (frame ' + f + ')'; el.appendChild(d);
+  for (const o of skinObjs()) for (const [f] of o.data.skinKeys) {
+    const d = document.createElement('div'); d.className = 'facedot skindot' + (moving.has(f) ? ' sel' : ''); d.style.left = pct(f) + '%'; d.title = '🎨 ' + o.name + "'s skin changes here (frame " + f + ') — drag to move it, click it and press Delete to remove it'; el.appendChild(d);
   }
   const n = selKeys.size;
   $('keySelBar').hidden = !n;
@@ -2001,8 +2014,18 @@ function keyAt(e) {
 function shiftKeys(base, frames, delta) {
   keys.clear(); for (const [f, k] of JSON.parse(base.keys)) keys.set(f, k);
   const ids = new Set(keyIds()), set = new Set(frames), moved = [];
-  for (const f of frames) { const k = keys.get(f); if (!k) continue; for (const id of Object.keys(k)) if (ids.has(id)) { moved.push([f + delta, id, k[id]]); delete k[id]; } if (!Object.keys(k).length) keys.delete(f); }
+  for (const f of frames) { const k = keys.get(f); if (!k) continue; for (const id of idsAt(k, ids)) { moved.push([f + delta, id, k[id]]); delete k[id]; } if (!Object.keys(k).length) keys.delete(f); }
   for (const [f, id, t] of moved) putKey(f, id, t);
+  // 🎨 skin changes move too (from the copy saved when the drag started)
+  const skinMine = new Set(skinObjs().map((o) => o.id));
+  for (const so of base.objs || []) {
+    const o = objectById(so.id); if (!o || !so.data.skinKeys) continue;
+    const list = so.data.skinKeys;
+    if (!skinMine.has(o.id)) { o.data.skinKeys = list; continue; }
+    const go = list.filter(([f]) => set.has(f)).map(([f, u]) => [f + delta, u]), goF = new Set(go.map(([f]) => f));
+    o.data.skinKeys = list.filter(([f]) => !set.has(f) && !goF.has(f)).concat(go).sort((a, b) => a[0] - b[0]);
+    o._skinIdx = undefined;
+  }
   for (const [id, fk] of base.faces) {
     const o = objectById(id); if (!o) continue;
     const list = JSON.parse(fk);
@@ -2017,8 +2040,9 @@ function deletePickedKeys() {
   if (!selKeys.size) return false;
   pushUndo();
   const ids = new Set(keyIds());
-  for (const f of selKeys) { const k = keys.get(f); if (!k) continue; for (const id of Object.keys(k)) if (ids.has(id)) delete k[id]; if (!Object.keys(k).length) keys.delete(f); }
+  for (const f of selKeys) { const k = keys.get(f); if (!k) continue; for (const id of idsAt(k, ids)) delete k[id]; if (!Object.keys(k).length) keys.delete(f); }
   for (const o of keyObjs()) o.data.faceKeys = o.data.faceKeys.filter(([f]) => !selKeys.has(f));
+  for (const o of skinObjs()) { o.data = { ...o.data, skinKeys: o.data.skinKeys.filter(([f]) => !selKeys.has(f)) }; skinKeysChanged(o); }
   const n = selKeys.size; selKeys.clear();
   tracksDirty = true; drawKeyDots(); evaluate(state.frame); updateFaceUI(); changed();
   toast(`🗑️ ${n} keyframe${n > 1 ? 's' : ''} deleted`);
@@ -2161,6 +2185,7 @@ $('zoomIn').onclick = () => setZoom(tlZoom * 1.6);
 $('zoomOut').onclick = () => setZoom(tlZoom / 1.6);
 $('zoomFit').onclick = () => setZoom(1);
 $('tlScroll').addEventListener('wheel', (e) => {
+  // mouse wheel = slide left and right along the timeline; Ctrl + wheel = zoom in and out
   if (e.ctrlKey || e.metaKey) { e.preventDefault(); setZoom(tlZoom * Math.exp(Math.max(-0.5, Math.min(0.5, -e.deltaY * 0.003))), e.clientX); }
   else if (tlZoom > 1 && Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); $('tlScroll').scrollLeft += e.deltaY; }
 }, { passive: false });
@@ -3718,7 +3743,7 @@ function finishSkinEdit(o, how, before) {
 $('btnSkinEdit').onclick = () => {
   const o = selObj(); if (!o || o.type !== 'pixel') return;
   const before = skinUrls(o);
-  openSkinEditor(o, (final, key, how) => { composeSkin(o); if (final) { if (how !== 'key' || !o.data.skinKeys) o.data.skin = o.skinCanvas.toDataURL(); changed(); finishSkinEdit(o, how, before); } });
+  openSkinEditor(o, (final, key, how) => { composeSkin(o); if (final) { if (how !== 'key' || !o.data.skinKeys) o.data.skin = o.skinCanvas.toDataURL(); changed(); finishSkinEdit(o, how, before); } }, styleOf(o));
 };
 // 🎨 Roblox guy: the face, the shirt and the pants, section by section
 const loadPic = (url) => new Promise((res) => { if (!url) return res(null); const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = url; });
@@ -3830,18 +3855,35 @@ function ownTextures(o) {
     if (m.userData.realMat) m.userData.realMat = fix(m.userData.realMat); else m.material = fix(m.material);
   });
 }
-// a skin picture that was made more detailed (HD): give it the new size on the GPU and draw it smooth
+// a skin picture that was made more detailed (HD): give it the new size on the GPU (it stays sharp, not blurred)
 function fitTex(tex, w, h, was) {
   const c = tex.image; if (!c) return;
   if (c instanceof HTMLCanvasElement && (c.width !== w || c.height !== h)) { was = c.width; c.width = w; c.height = h; tex.dispose(); }
-  if (was && w > was) tex.magFilter = THREE.LinearFilter;
+}
+// 🟩 pixel art or ✏️ hand-drawn look for a skin (Minecraft guys, mobs and models with skin pictures)
+function applySkinStyle(o) {
+  if (o.type === 'pixel') { composeSkin(o); return; }
+  if (!o.data.skinStyle) return; // never chosen: it keeps the look it came with
+  for (const e of modelTextures(o)) if (e.tex.image && e.tex.image.width) skinLook(e.tex, o.data.skinStyle);
+}
+const styleOf = (o) => ({ get: () => o.data.skinStyle || (o.type === 'pixel' || o.type === 'mob' ? 'pixel' : 'drawn'), set: (v) => { o.data = { ...o.data, skinStyle: v }; applySkinStyle(o); changed(); } });
+// a skin picture made big and smooth (✏️ hand-drawn skins), as a data URL
+function smoothSkinURL(url, size = 1024) {
+  return loadPic(url).then((img) => {
+    if (!img || img.width >= size) return url;
+    // smooth only the first ×2 (soft edges), then sharp: clear "smooth pixels", not blur
+    const k1 = Math.min(2, size / img.width), a = document.createElement('canvas'); a.width = Math.round(img.width * k1); a.height = Math.round(img.height * k1);
+    const ga = a.getContext('2d'); ga.imageSmoothingQuality = 'high'; ga.drawImage(img, 0, 0, a.width, a.height);
+    const c = document.createElement('canvas'); c.width = size; c.height = Math.round(img.height * size / img.width);
+    const g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.drawImage(a, 0, 0, c.width, c.height); return c.toDataURL();
+  });
 }
 function applyModelPaint(o) {
   if (!o.data.paint) return;
   ownTextures(o);
   modelTextures(o).forEach((e, i) => {
     const url = o.data.paint['t' + i]; if (!url) return;
-    loadPic(url).then((img) => { if (!img) return; const c = sheetCanvas(img.width, img.height, img); const old = e.tex.image; e.tex.image = c; if (old && old.width !== c.width) { e.tex.dispose(); fitTex(e.tex, c.width, c.height, old.width); } e.tex.needsUpdate = true; });
+    loadPic(url).then((img) => { if (!img) return; const c = sheetCanvas(img.width, img.height, img); const old = e.tex.image; if (o.data.skinStyle) skinLook(e.tex, o.data.skinStyle); e.tex.image = c; if (old && old.width !== c.width) { e.tex.dispose(); fitTex(e.tex, c.width, c.height, old.width); } e.tex.needsUpdate = true; });
   });
 }
 $('btnSkinEditM').onclick = () => {
@@ -3866,7 +3908,7 @@ $('btnSkinEditM').onclick = () => {
   openSkinEditor({ name: o.name, sheets }, (final, key, how) => {
     if (key) { const sh = sheets.find((x) => x.key === key); sh.tex.needsUpdate = true; }
     if (final) { if (how !== 'key' || !o.data.skinKeys) o.data = { ...o.data, paint: Object.fromEntries(sheets.map((sh) => [sh.key, sh.canvas.toDataURL()])) }; changed(); if (how !== 'key') toast('🎨 Skin pictures saved'); finishSkinEdit(o, how, before); }
-  });
+  }, styleOf(o));
 };
 // the 🎨 Skin button under the name: opens the right skin editor for what is picked
 $('btnSkinQuick').onclick = () => {
@@ -3878,7 +3920,10 @@ $('btnSkinUpload').onclick = () => $('fileSkin').click();
 $('fileSkin').onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   const o = selObj(); if (!o || o.type !== 'pixel') return;
-  const url = await fileToDataURL(f);
+  let url = await fileToDataURL(f);
+  const drawn = !(await ask('What kind of skin is this?\n\n🟩 Pixel art: made of little squares, like Minecraft.\n✏️ Hand-drawn: drawn smoothly by hand.', { yes: '🟩 Pixel art', no: '✏️ Hand-drawn', title: 'Pixel art or hand-drawn?' }));
+  if (drawn) url = await smoothSkinURL(url);
+  o.data = { ...o.data, skinStyle: drawn ? 'drawn' : 'pixel' };
   o.data.skin = url; o.data.skinOriginal = url;
   await setPixelSkin(o, url); repick(o); changed(); toast('🎨 New skin on!' + (o.slim ? ' (slim arms)' : ''));
 };
@@ -5265,6 +5310,18 @@ $('cloudSignIn').onsubmit = async (e) => {
   e.preventDefault(); cloudMsg('Signing in…');
   try { await cloud.signIn($('cloudEmail').value.trim(), $('cloudPass').value); cloudMsg(''); toast('☁️ Signed in'); $('cloudPass').value = ''; } catch (er) { cloudMsg(er.message); }
 };
+// Continue with Google / Apple (they only work once switched on in the Supabase project)
+for (const [id, prov, name] of [['cloudGoogle', 'google', 'Google'], ['cloudApple', 'apple', 'Apple']]) {
+  $(id).onclick = async () => {
+    cloudMsg('Opening ' + name + '…');
+    try {
+      const on = await cloud.providers();
+      if (!on[prov]) { cloudMsg(`Sign-in with ${name} is not switched on for this website yet. The site owner turns it on in Supabase (Authentication → Sign In / Providers → ${name}). Until then, use your email below.`); return; }
+      try { localStorage.setItem('blocky-animator-project', JSON.stringify(serialize())); } catch (e) { /* too big */ } // your work is kept while you visit the sign-in page
+      cloud.signInWith(prov);
+    } catch (er) { cloudMsg(er.message); }
+  };
+}
 $('cloudDoSignUp').onclick = async () => {
   const em = $('cloudEmail').value.trim(), pw = $('cloudPass').value;
   if (!em || pw.length < 6) return cloudMsg('Type your email and a password of at least 6 letters, then press Create account.');
@@ -5311,6 +5368,7 @@ async function start() {
   if (!loaded) { setAppMode('general'); await generalStarter(); changed(); }
   drawKeyDots(); setFrame(state.frame); updatePip(); updateUndoButtons(); updateSoundUI(); refreshFollowList();
   let showStart = true; try { showStart = localStorage.getItem('blocky-start-hide') !== '1'; } catch (e) { /* ignore */ }
+  { const bad = cloud.readAuthError(); if (bad) tell('Sign-in did not work: ' + bad); }
   cloud.readSessionFromURL()?.then?.((u) => { if (u) toast('☁️ Signed in as ' + u.email); }).catch(() => {});
   updateCloudButton();
   let toured = true; try { toured = localStorage.getItem('blocky-tour-done') === '1'; } catch (e) { /* ignore */ }

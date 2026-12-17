@@ -572,3 +572,10 @@ canvas.flying { cursor: crosshair; }
 /* blink when a sound or words are clicked on the timeline, to show where their controls are */
 @keyframes blinkBox { 0%, 60% { box-shadow: 0 0 0 3px #ffd43b; } 100% { box-shadow: 0 0 0 0 transparent; } }
 .blink { animation: blinkBox 1.2s ease-out; border-radius: 6px; }
+
+/* Continue with Google / Apple */
+.oauth { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; padding: 10px; margin: 6px 0; font-weight: 600; border-radius: 8px; }
+.oauth.google { background: #fff; color: #1f1f1f; border: 1px solid #dadce0; }
+.oauth.apple { background: #000; color: #fff; border: 1px solid #000; }
+.or-line { display: flex; align-items: center; gap: 10px; margin: 12px 0 4px; color: #9aa0b8; font-size: 12px; }
+.or-line::before, .or-line::after { content: ''; flex: 1; height: 1px; background: #3a3c55; }

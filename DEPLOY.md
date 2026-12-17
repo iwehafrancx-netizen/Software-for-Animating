@@ -56,6 +56,21 @@ So the "confirm your email" and "reset password" links lead back to your site:
 2. Set **Site URL** to your Cloudflare address, for example `https://blocky-animator.pages.dev`.
 3. Under **Redirect URLs**, add the same address (and your own domain, if you add one later).
 
+## Part 4 (optional): "Continue with Google" and "Continue with Apple"
+
+The sign-in box has these two buttons. They only work after you switch them on in Supabase. Until then, pressing one shows a short note and people use their email instead.
+
+**Google (free):**
+1. Go to https://console.cloud.google.com, make a project, and open **APIs & Services** → **OAuth consent screen**. Pick **External**, give the app a name and your email, and save.
+2. Open **Credentials** → **Create credentials** → **OAuth client ID** → type **Web application**.
+3. Under **Authorized redirect URIs**, add `https://YOUR-PROJECT.supabase.co/auth/v1/callback` (Supabase shows this exact address on its Google page).
+4. Copy the **Client ID** and **Client secret** that Google gives you.
+5. In Supabase open **Authentication** → **Sign In / Providers** → **Google**, switch it on, paste the two values, and save.
+
+**Apple:** this needs a paid Apple Developer account (99 US dollars a year). In Supabase open **Authentication** → **Sign In / Providers** → **Apple** and follow the steps it shows.
+
+Your website's address must be in **Redirect URLs** (Part 3), or Google and Apple cannot send people back to the app.
+
 ## Check it works
 
 1. Open your Cloudflare address.

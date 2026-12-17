@@ -543,7 +543,7 @@
       <button id="keySelNone" title="Unpick the keyframes (Esc)">✖</button>
     </div>
     <span class="spacer"></span>
-    <div class="seg zoom-seg" title="Zoom the timeline (or hold Ctrl and scroll on it)">
+    <div class="seg zoom-seg" title="Zoom the timeline (or hold Ctrl and scroll on it; the wheel alone slides left and right)">
       <button id="zoomOut" title="Zoom the timeline out (−)">🔍−</button>
       <span id="zoomLabel">1×</span>
       <button id="zoomIn" title="Zoom the timeline in to see frames up close (+)">🔍+</button>
@@ -649,6 +649,11 @@
         <label class="field row" title="When on, a paint stroke stays inside the section where it started"><input type="checkbox" id="skinLock" checked> Only paint inside one section</label>
         <input type="file" id="skinPicFile" accept="image/*" hidden>
         <input type="file" id="skinAllFile" accept="image/*" hidden>
+        <div class="row wrap" id="skinStyleRow" title="How the skin looks on the 3D character">
+          <span class="soft">Look:</span>
+          <button id="skinStylePixel" title="Little sharp squares, like Minecraft">🟩 Pixel art</button>
+          <button id="skinStyleDrawn" title="Smooth, for skins drawn by hand: made bigger smoothly so it is not blocky or blurry">✏️ Hand-drawn</button>
+        </div>
         <div class="row wrap">
           <button id="skinUndo" title="Undo (Ctrl+Z)">↩️ Undo</button><button id="skinRedo" title="Redo (Ctrl+Y)">↪️ Redo</button>
           <button id="skinReset" title="Go back to the whole picture it had at first">🔄 Whole original</button>
@@ -717,7 +722,7 @@
     <p><b>Looking around:</b> left-drag = spin, right-drag = slide, wheel = zoom. Phone: 1 finger spins, 2 fingers zoom/slide.</p>
     <p><b>Picking:</b> click a chest once = whole body, again = just the body. <b>Shift+click</b> = pick more than one. Ctrl+A = pick everything.</p>
     <p><b>Keyframes:</b> click a dot on the timeline to pick it, <b>Shift+click</b> more dots to pick several, drag to move them, Delete to remove, Ctrl+C / Ctrl+V to copy them.</p>
-    <p><b>Timeline:</b> drag on the empty part of the keyframe row to draw a box around many keyframes, then press Delete, drag them, or Ctrl+C / Ctrl+V. Drag in the time numbers at the top to move the red line. 🔍+ / 🔍− (or Ctrl + mouse wheel, or the + and − keys) zoom in and out; Fit shows the whole animation again.</p>
+    <p><b>Timeline:</b> drag on the empty part of the keyframe row to draw a box around many keyframes, then press Delete, drag them, or Ctrl+C / Ctrl+V. Drag in the time numbers at the top to move the red line. 🔍+ / 🔍− (or Ctrl + mouse wheel, or the + and − keys; the wheel alone slides left and right) zoom in and out; Fit shows the whole animation again.</p>
     <p><b>Groups:</b> Shift+click several things, then press <b>Ctrl+G</b> (or 🔗 Group). Now one click picks the whole group; click again to pick just one of them. <b>Ctrl+Shift+G</b> splits the group.</p>
     <p><b>Keys:</b> Space play · ← → frame by frame · Shift+← / Shift+→ jump to the keyframe before / after · Home / End start / end · Ctrl+Z undo · Ctrl+Y redo · Ctrl+S save · Ctrl+O open · Ctrl+A pick all (things, or keyframes after you click the timeline) · Ctrl+C / Ctrl+V copy/paste · Ctrl+D copy thing · Ctrl+G group · F look at the picked thing · B next beat · Esc unpick · Delete · W/E/R move/turn/size</p>
     <p><b>More room:</b> drag the little bar on top of the timeline down (or click ▾) to make the 3D view bigger. ⛶ Big view hides the side panels. The length of the animation is in ⚙️.</p>
@@ -774,6 +779,9 @@
     </div>
     <form id="cloudSignIn" hidden autocomplete="on">
       <p class="soft">Sign in to save your projects online and open them on any computer.</p>
+      <button type="button" id="cloudGoogle" class="oauth google"><svg viewBox="0 0 48 48" width="18" height="18" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.5l6.7-6.7C35.6 2.4 30.2 0 24 0 14.6 0 6.6 5.4 2.7 13.3l7.8 6C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.5 5.8c4.4-4.1 7.1-10.1 7.1-17.5z"/><path fill="#FBBC05" d="M10.5 28.7c-.5-1.4-.8-3-.8-4.7s.3-3.3.8-4.7l-7.8-6C1 16.6 0 20.2 0 24s1 7.4 2.7 10.7l7.8-6z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.5-5.8c-2.1 1.4-4.9 2.3-8.4 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.8 6C6.6 42.6 14.6 48 24 48z"/></svg> Continue with Google</button>
+      <button type="button" id="cloudApple" class="oauth apple"><svg viewBox="0 0 17 20" width="16" height="18" aria-hidden="true"><path fill="currentColor" d="M14.1 10.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9C3.6 4.8 2 5.8 1.1 7.4c-1.9 3.2-.5 8 1.3 10.6.9 1.3 1.9 2.7 3.3 2.6 1.3-.1 1.8-.8 3.4-.8 1.6 0 2 .8 3.4.8 1.4 0 2.3-1.3 3.2-2.6 1-1.5 1.4-2.9 1.4-3-.1 0-2.8-1.1-2.8-4.4zM11.5 3c.7-.9 1.2-2 1.1-3.2-1 0-2.3.7-3 1.6-.7.8-1.2 2-1.1 3.1 1.1.1 2.3-.6 3-1.5z"/></svg> Continue with Apple</button>
+      <p class="or-line"><span>or use your email</span></p>
       <label class="field"><span>Email</span><input type="email" id="cloudEmail" autocomplete="email" required></label>
       <label class="field"><span>Password</span><input type="password" id="cloudPass" autocomplete="current-password" minlength="6" required></label>
       <div class="row-buttons">

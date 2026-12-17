@@ -77,6 +77,25 @@ export async function signOut() {
 export async function resetPassword(email) {
   await call('/auth/v1/recover', { method: 'POST', body: { email }, auth: false });
 }
+// ---- Continue with Google / Apple ----
+// which ways to sign in are switched on in the Supabase project (Authentication → Sign In / Providers)
+let settings = null;
+export async function providers() {
+  if (!settings) { const r = await fetch(URL_ + '/auth/v1/settings', { headers: { apikey: KEY } }); settings = r.ok ? await r.json() : { external: {} }; }
+  return settings.external || {};
+}
+// go to Google's (or Apple's) sign-in page; it comes back here with #access_token=… in the address
+export function signInWith(provider) {
+  const back = location.origin + location.pathname;
+  location.href = `${URL_}/auth/v1/authorize?provider=${provider}&redirect_to=${encodeURIComponent(back)}`;
+}
+// coming back with an error instead (#error_description=…)
+export function readAuthError() {
+  const h = new URLSearchParams(location.hash.slice(1)), q = new URLSearchParams(location.search);
+  const msg = h.get('error_description') || q.get('error_description'); if (!msg) return null;
+  history.replaceState(null, '', location.pathname);
+  return msg.replace(/\+/g, ' ');
+}
 // coming back from the email link (#access_token=… in the address)
 export function readSessionFromURL() {
   if (!location.hash.includes('access_token=')) return null;

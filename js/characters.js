@@ -204,24 +204,24 @@ export function pixelGeometry(obj, slim) {
   J.armR.position.x = -(d.bodyW / 2 + d.armW / 2);
 }
 
+// 🟩 pixel art = sharp little squares; ✏️ hand-drawn = smooth (the picture was made big and smooth first, so it is not blurry)
+export function skinLook(tex, style) {
+  const mag = style === 'drawn' ? THREE.LinearFilter : THREE.NearestFilter, min = style === 'drawn' ? THREE.LinearMipmapLinearFilter : THREE.NearestMipmapLinearFilter;
+  if (tex.magFilter !== mag || tex.minFilter !== min) { tex.magFilter = mag; tex.minFilter = min; tex.needsUpdate = true; }
+}
 // Draw skin + face changes into the picture the 3D model uses
 export function composeSkin(obj) {
   const N = obj.skinCanvas.width, k = N / 64;
-  if (obj.comp.width !== N) { // an HD skin: a bigger picture on the GPU, drawn smooth instead of in blocks
-    obj.comp.width = obj.comp.height = N; obj.tex.dispose();
-    obj.tex.magFilter = k > 1 ? THREE.LinearFilter : THREE.NearestFilter; obj.tex.needsUpdate = true;
+  if (obj.comp.width !== N) { // an HD skin: a bigger picture on the GPU, with all its detail
+    obj.comp.width = obj.comp.height = N; obj.tex.dispose(); obj.tex.needsUpdate = true;
   }
+  skinLook(obj.tex, obj.data.skinStyle);
   const g = obj.comp.getContext('2d');
   g.clearRect(0, 0, N, N);
   g.drawImage(obj.skinCanvas, 0, 0);
+  // the ready-made face moves are 8×8 pixel art: on a detailed (hand-drawn) skin they would cover the drawing with blocks,
+  // so there the drawn face stays as it is (change it with a skin keyframe instead)
   if (k === 1) paintMinecraftFace(g, obj.face);
-  else { // the face moves (blink, talk…) are made for 8×8 faces: draw them on a small copy, and only use it if it changed
-    const t = document.createElement('canvas'); t.width = t.height = 64; const tg = t.getContext('2d');
-    tg.imageSmoothingEnabled = true; tg.drawImage(obj.skinCanvas, 0, 0, 64, 64);
-    const before = tg.getImageData(8, 8, 8, 8).data.join();
-    paintMinecraftFace(tg, obj.face);
-    if (tg.getImageData(8, 8, 8, 8).data.join() !== before) { g.imageSmoothingEnabled = false; g.clearRect(8 * k, 8 * k, 8 * k, 8 * k); g.drawImage(t, 8, 8, 8, 8, 8 * k, 8 * k, 8 * k, 8 * k); }
-  }
   obj.tex.needsUpdate = true;
   showDecal(obj.facePic, obj.face.pic);
 }
