@@ -3677,7 +3677,8 @@ function applySkinUrls(o, urls, force = false) {
   if (!force && list.some((e) => !e.ok)) return false;
   if (o.type === 'pixel') {
     const e = skinImg(urls.skin); if (!e.ok) return false;
-    const g = o.skinCanvas.getContext('2d'); g.clearRect(0, 0, 64, 64); g.drawImage(e.img, 0, 0, 64, 64); composeSkin(o);
+    const N = Math.max(64, e.img.width); o.skinCanvas.width = o.skinCanvas.height = N; // keeps HD skins sharp (setting the size clears it)
+    o.skinCanvas.getContext('2d').drawImage(e.img, 0, 0, N, N); composeSkin(o);
   } else if (o.type === 'blocky') {
     o.data = { ...o.data, skinFace: urls.skinFace || undefined, shirt: urls.shirt || null, pants: urls.pants || null };
     drawBlockyFace(o); applyClothes(o);
@@ -3685,7 +3686,7 @@ function applySkinUrls(o, urls, force = false) {
     ownTexturesOnce(o);
     modelTextures(o).slice(0, 6).forEach((e, i) => {
       const u = urls['t' + i]; if (!u) return; const pic = skinImg(u); if (!pic.ok) return;
-      const c = toCanvasTex(e.tex), g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height); g.drawImage(pic.img, 0, 0, c.width, c.height); e.tex.needsUpdate = true;
+      const c = toCanvasTex(e.tex); fitTex(e.tex, pic.img.width, pic.img.height); const g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height); g.drawImage(pic.img, 0, 0, c.width, c.height); e.tex.needsUpdate = true;
     });
   }
   return true;
@@ -3735,7 +3736,7 @@ $('btnSkinEditR').onclick = async () => {
   const [faceImg, shirtImg, pantsImg] = await Promise.all([loadPic(o.data.skinFace), loadPic(o.data.shirt), loadPic(o.data.pants)]);
   // the face as it is now (its first look is kept, so it can always be brought back)
   if (!o.data.skinFaceOriginal) { drawBlockyFace(o); o.data.skinFaceOriginal = o.faceCanvas.toDataURL(); }
-  const face = sheetCanvas(128, 128, faceImg || o.faceCanvas);
+  const fs = Math.max(128, (faceImg || o.faceCanvas).width); const face = sheetCanvas(fs, fs, faceImg || o.faceCanvas);
   const blank = sheetCanvas(585, 559).toDataURL();
   const shirt = sheetCanvas(585, 559, shirtImg), pants = sheetCanvas(585, 559, pantsImg);
   if (o.data.shirtOriginal === undefined) o.data.shirtOriginal = o.data.shirt || null;
@@ -3749,7 +3750,7 @@ $('btnSkinEditR').onclick = async () => {
   openSkinEditor({
     name: o.name,
     sheets: [
-      { key: 'face', label: '🙂 Face', canvas: face, original: o.data.skinFaceOriginal, clearTo: o.data.colors.head,
+      { key: 'face', label: '🙂 Face', canvas: face, baseW: 128, original: o.data.skinFaceOriginal, clearTo: o.data.colors.head,
         sections: [['Whole face', 0, 0, 128, 128], ['Eyes', 14, 28, 100, 44], ['Right eye', 14, 28, 50, 44], ['Left eye', 64, 28, 50, 44], ['Mouth', 22, 72, 84, 40]],
         quick: { '🙂 Whole face': 'Whole face', '👀 Eyes': 'Eyes', '👄 Mouth': 'Mouth' } },
       { key: 'shirt', label: '👕 Shirt', canvas: shirt, original: o.data.shirtOriginal || blank, clearTo: 'clear', sections: clothesSections('shirt'),
@@ -3829,12 +3830,18 @@ function ownTextures(o) {
     if (m.userData.realMat) m.userData.realMat = fix(m.userData.realMat); else m.material = fix(m.material);
   });
 }
+// a skin picture that was made more detailed (HD): give it the new size on the GPU and draw it smooth
+function fitTex(tex, w, h, was) {
+  const c = tex.image; if (!c) return;
+  if (c instanceof HTMLCanvasElement && (c.width !== w || c.height !== h)) { was = c.width; c.width = w; c.height = h; tex.dispose(); }
+  if (was && w > was) tex.magFilter = THREE.LinearFilter;
+}
 function applyModelPaint(o) {
   if (!o.data.paint) return;
   ownTextures(o);
   modelTextures(o).forEach((e, i) => {
     const url = o.data.paint['t' + i]; if (!url) return;
-    loadPic(url).then((img) => { if (!img) return; const c = sheetCanvas(img.width, img.height, img); e.tex.image = c; e.tex.needsUpdate = true; });
+    loadPic(url).then((img) => { if (!img) return; const c = sheetCanvas(img.width, img.height, img); const old = e.tex.image; e.tex.image = c; if (old && old.width !== c.width) { e.tex.dispose(); fitTex(e.tex, c.width, c.height, old.width); } e.tex.needsUpdate = true; });
   });
 }
 $('btnSkinEditM').onclick = () => {

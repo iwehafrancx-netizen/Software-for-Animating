@@ -114,24 +114,26 @@ export function defaultSkinCanvas() {
 }
 
 // Turn any skin picture into a 64x64 canvas; old 64x32 skins get their left arm/leg copied over.
+// A skin is 64×64, or a bigger HD copy of the same layout (128, 256, 512, 1024…): HD skins keep all their detail.
+export const MAX_SKIN = 1024;
 export function normalizeSkin(img) {
-  const c = document.createElement('canvas'); c.width = c.height = 64;
-  const g = c.getContext('2d'); g.imageSmoothingEnabled = false;
-  const scale = img.width / 64;
-  if (img.height * 2 === img.width) {
-    g.drawImage(img, 0, 0, img.width, img.height, 0, 0, 64, 32);
-    g.drawImage(c, 0, 16, 16, 16, 16, 48, 16, 16);
-    g.drawImage(c, 40, 16, 16, 16, 32, 48, 16, 16);
+  const N = Math.max(64, Math.min(MAX_SKIN, Math.round(img.width / 64) * 64)), k = N / 64;
+  const c = document.createElement('canvas'); c.width = c.height = N;
+  const g = c.getContext('2d'); g.imageSmoothingEnabled = img.width > N; g.imageSmoothingQuality = 'high';
+  if (img.height * 2 === img.width) { // old 64×32 skins: the left arm and leg are copies of the right ones
+    g.drawImage(img, 0, 0, img.width, img.height, 0, 0, N, N / 2);
+    g.imageSmoothingEnabled = false;
+    g.drawImage(c, 0, 16 * k, 16 * k, 16 * k, 16 * k, 48 * k, 16 * k, 16 * k);
+    g.drawImage(c, 40 * k, 16 * k, 16 * k, 16 * k, 32 * k, 48 * k, 16 * k, 16 * k);
   } else {
-    g.drawImage(img, 0, 0, img.width, img.height, 0, 0, 64, 64);
+    g.drawImage(img, 0, 0, img.width, img.height, 0, 0, N, N);
   }
-  void scale;
   return c;
 }
 
 // Slim (Alex-type) skins leave the 4th arm column see-through
 export function isSlimSkin(canvas) {
-  const d = canvas.getContext('2d').getImageData(54, 20, 2, 12).data;
+  const k = canvas.width / 64, d = canvas.getContext('2d').getImageData(54 * k, 20 * k, 2 * k, 12 * k).data;
   for (let i = 3; i < d.length; i += 4) if (d[i] !== 0) return false;
   return true;
 }
@@ -204,10 +206,22 @@ export function pixelGeometry(obj, slim) {
 
 // Draw skin + face changes into the picture the 3D model uses
 export function composeSkin(obj) {
+  const N = obj.skinCanvas.width, k = N / 64;
+  if (obj.comp.width !== N) { // an HD skin: a bigger picture on the GPU, drawn smooth instead of in blocks
+    obj.comp.width = obj.comp.height = N; obj.tex.dispose();
+    obj.tex.magFilter = k > 1 ? THREE.LinearFilter : THREE.NearestFilter; obj.tex.needsUpdate = true;
+  }
   const g = obj.comp.getContext('2d');
-  g.clearRect(0, 0, 64, 64);
+  g.clearRect(0, 0, N, N);
   g.drawImage(obj.skinCanvas, 0, 0);
-  paintMinecraftFace(g, obj.face);
+  if (k === 1) paintMinecraftFace(g, obj.face);
+  else { // the face moves (blink, talk…) are made for 8×8 faces: draw them on a small copy, and only use it if it changed
+    const t = document.createElement('canvas'); t.width = t.height = 64; const tg = t.getContext('2d');
+    tg.imageSmoothingEnabled = true; tg.drawImage(obj.skinCanvas, 0, 0, 64, 64);
+    const before = tg.getImageData(8, 8, 8, 8).data.join();
+    paintMinecraftFace(tg, obj.face);
+    if (tg.getImageData(8, 8, 8, 8).data.join() !== before) { g.imageSmoothingEnabled = false; g.clearRect(8 * k, 8 * k, 8 * k, 8 * k); g.drawImage(t, 8, 8, 8, 8, 8 * k, 8 * k, 8 * k, 8 * k); }
+  }
   obj.tex.needsUpdate = true;
   showDecal(obj.facePic, obj.face.pic);
 }
@@ -215,7 +229,7 @@ export function composeSkin(obj) {
 export async function setPixelSkin(obj, url) {
   const img = await loadImage(url);
   const c = normalizeSkin(img);
-  obj.skinCanvas.getContext('2d').clearRect(0, 0, 64, 64);
+  obj.skinCanvas.width = obj.skinCanvas.height = c.width; // (setting the size also clears it)
   obj.skinCanvas.getContext('2d').drawImage(c, 0, 0);
   const slim = isSlimSkin(c);
   if (slim !== obj.slim) pixelGeometry(obj, slim);
@@ -264,9 +278,15 @@ export function drawBlockyFace(obj) {
       img.onload = () => { if (obj._skinFace && obj._skinFace.img === img) { obj._skinFace.ok = true; drawBlockyFace(obj); } };
       img.src = obj.data.skinFace;
     }
-    if (obj._skinFace.ok) { g.clearRect(0, 0, 128, 128); g.fillStyle = obj.data.colors.head; g.fillRect(0, 0, 128, 128); g.drawImage(obj._skinFace.img, 0, 0, 128, 128); obj.faceTex.needsUpdate = true; showDecal(obj.facePic, obj.face.pic); return; }
+    if (obj._skinFace.ok) {
+      const im = obj._skinFace.img, N = Math.max(128, Math.min(1024, im.width)); // a detailed face keeps its detail
+      if (obj.faceCanvas.width !== N) { obj.faceCanvas.width = obj.faceCanvas.height = N; obj.faceTex.dispose(); }
+      const g2 = obj.faceCanvas.getContext('2d');
+      g2.fillStyle = obj.data.colors.head; g2.fillRect(0, 0, N, N); g2.drawImage(im, 0, 0, N, N); obj.faceTex.needsUpdate = true; showDecal(obj.facePic, obj.face.pic); return;
+    }
   }
-  drawRobloxFace(g, 128, obj.face, obj.data.colors.head);
+  if (obj.faceCanvas.width !== 128) { obj.faceCanvas.width = obj.faceCanvas.height = 128; obj.faceTex.dispose(); }
+  drawRobloxFace(obj.faceCanvas.getContext('2d'), 128, obj.face, obj.data.colors.head);
   obj.faceTex.needsUpdate = true;
   showDecal(obj.facePic, obj.face.pic);
 }

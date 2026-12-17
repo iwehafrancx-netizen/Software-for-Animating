@@ -41,13 +41,46 @@ function tf() {
 const view = () => $('skinView');
 const W = () => sheet.canvas.width, H = () => sheet.canvas.height;
 const ctx = () => sheet.canvas.getContext('2d');
+// Sections are written for the picture's first size (64×64 for a Minecraft skin). A detailed (HD) picture is bigger,
+// so the sections grow with it: k = how many times bigger the picture is now.
+const scaleOf = (s) => s.canvas.width / s.baseW;
+function secs() {
+  const k = scaleOf(sheet); if (k === 1) return sheet.sections;
+  if (sheet._k !== k) { sheet._k = k; sheet._secs = sheet.sections.map(([n, x, y, w, h, o]) => [n, x * k, y * k, w * k, h * k, o]); }
+  return sheet._secs;
+}
+// make the picture bigger (or set it back to a size), so a detailed picture keeps all its detail.
+// keep = stretch what is there now to the new size (square pixels stay sharp)
+function resizeSheet(s, w, h, keep = true) {
+  const c = s.canvas; if (c.width === w && c.height === h) return;
+  const old = keep ? Object.assign(document.createElement('canvas'), { width: c.width, height: c.height }) : null;
+  if (old) old.getContext('2d').drawImage(c, 0, 0);
+  const name = s === sheet && picked ? picked[0] : null, f = w / c.width;
+  c.width = w; c.height = h;
+  if (old) { const g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.drawImage(old, 0, 0, w, h); }
+  if (s.tex) { s.tex.dispose(); if (w > s.baseW) { s.tex.magFilter = 1006; /* smooth: THREE.LinearFilter */ } s.tex.needsUpdate = true; }
+  if (s === sheet) {
+    if (name) picked = secs().find((x) => x[0] === name) || null;
+    if (zoom) zoom = zoom.map((v) => v * f);
+    hover = null;
+  }
+}
+const MAX_SIDE = 1024, maxSide = () => MAX_SIDE; // HD skins go up to 1024×1024 (sharp, and still quick to save)
+// grow the picture so a picture of imgW × imgH fits into w × h of it with no detail lost
+function growFor(imgW, imgH, w, h) {
+  const need = Math.max(imgW / w, imgH / h); if (need <= 1.01) return;
+  let f = 1; while (f < need && W() * f * 2 <= maxSide() && H() * f * 2 <= maxSide()) f *= 2;
+  if (f > 1) resizeSheet(sheet, W() * f, H() * f);
+}
 
 export function openSkinEditor(target, changed) {
   onChange = changed; undo = []; redo = [];
   if (target.skinCanvas) {
+    // (the Minecraft sections are for a 64×64 skin; an HD skin is a bigger copy of the same layout)
     if (!target.data.skinOriginal) target.data.skinOriginal = target.skinCanvas.toDataURL();
     sheets = [{ key: 'skin', label: '🧍 Skin', canvas: target.skinCanvas, sections: MC_SECTIONS, original: target.data.skinOriginal, quick: MC_QUICK }];
   } else sheets = target.sheets;
+  for (const s of sheets) s.baseW = s.sections === MC_SECTIONS ? 64 : (s.baseW || s.canvas.width);
   $('skinTitle').textContent = '🎨 Skin editor' + (target.name ? ' — ' + target.name : '');
   const tabs = $('skinSheets'); tabs.innerHTML = ''; tabs.hidden = sheets.length < 2;
   for (const s of sheets) { const b = document.createElement('button'); b.textContent = s.label; b.dataset.key = s.key; b.onclick = () => useSheet(s.key); tabs.appendChild(b); }
@@ -63,10 +96,10 @@ function useSheet(key) {
   const c = view(); c.width = VIEW; c.height = VIEW; zoom = null; showZoom();
   const q = $('skinAreas'); q.innerHTML = '';
   for (const [label, name] of Object.entries(sheet.quick || {})) {
-    const b = document.createElement('button'); b.textContent = label; b.onclick = () => pickSection(sheet.sections.find((s) => s[0] === name)); q.appendChild(b);
+    const b = document.createElement('button'); b.textContent = label; b.onclick = () => pickSection(secs().find((s) => s[0] === name)); q.appendChild(b);
   }
   $('skinQuick').hidden = !q.children.length;
-  setTool('section'); pickSection(sheet.quick ? sheet.sections.find((s) => s[0] === Object.values(sheet.quick)[0]) : null);
+  setTool('section'); pickSection(sheet.quick ? secs().find((s) => s[0] === Object.values(sheet.quick)[0]) : null);
 }
 
 function draw() {
@@ -86,7 +119,7 @@ function draw() {
     g.stroke();
   } else {
     g.strokeStyle = 'rgba(255,255,255,0.14)'; g.lineWidth = 1;
-    for (const [, x, y, w, h] of sheet.sections) box(x, y, w, h, 0.5);
+    for (const [, x, y, w, h] of secs()) box(x, y, w, h, 0.5);
   }
   if (hover && !zoom) { g.strokeStyle = '#ffffff'; g.lineWidth = 2; box(hover[1], hover[2], hover[3], hover[4], 1); }
   if (picked && !zoom) { g.strokeStyle = '#ffd23f'; g.lineWidth = 3; g.setLineDash([]); box(picked[1], picked[2], picked[3], picked[4], 1.5); }
@@ -112,14 +145,14 @@ function showZoom() {
   $('skinZoomName').hidden = !zoom; if (zoom && picked) $('skinZoomName').textContent = '🔍 Only: ' + picked[0] + ' (' + zoom[2] + ' × ' + zoom[3] + ' squares)';
 }
 // the smallest section under the pointer
-const sectionAt = (x, y) => sheet.sections.filter(([, sx, sy, sw, sh]) => x >= sx && x < sx + sw && y >= sy && y < sy + sh).sort((a, b) => a[3] * a[4] - b[3] * b[4])[0];
+const sectionAt = (x, y) => secs().filter(([, sx, sy, sw, sh]) => x >= sx && x < sx + sw && y >= sy && y < sy + sh).sort((a, b) => a[3] * a[4] - b[3] * b[4])[0];
 const dragRect = () => { const [ax, ay] = dragFrom.at, [bx, by] = dragFrom.to; return [Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx) + 1, Math.max(ay, by) + 1]; };
-function saveUndo() { undo.push([sheet, ctx().getImageData(0, 0, W(), H())]); redo = []; if (undo.length > 60) undo.shift(); }
+function saveUndo() { undo.push([sheet, ctx().getImageData(0, 0, W(), H())]); redo = []; while (undo.length > (W() * H() > 300000 ? 20 : 60)) undo.shift(); } // big HD pictures: fewer steps kept, to save memory
 function stepBack(from, to) {
   const u = from.pop(); if (!u) return;
   const [s, d] = u; if (s !== sheet) useSheet(s.key);
   to.push([sheet, ctx().getImageData(0, 0, W(), H())]);
-  ctx().putImageData(d, 0, 0); changed();
+  resizeSheet(sheet, d.width, d.height, false); ctx().putImageData(d, 0, 0); changed();
 }
 function changed() { onChange(false, sheet.key); draw(); }
 
@@ -149,7 +182,7 @@ function bringBack(all = false) {
   if (!sheet.original || (!all && !picked)) return;
   const img = new Image();
   img.onload = () => {
-    saveUndo(); const g = ctx();
+    saveUndo(); const g = ctx(); g.imageSmoothingEnabled = img.width >= W();
     const [x, y, w, h] = all ? [0, 0, W(), H()] : picked.slice(1, 5);
     g.clearRect(x, y, w, h); g.drawImage(img, x * img.width / W(), y * img.height / H(), w * img.width / W(), h * img.height / H(), x, y, w, h);
     changed();
@@ -161,6 +194,7 @@ function pictureInto(file) {
   const img = new Image();
   img.onload = () => {
     saveUndo();
+    growFor(img.width, img.height, picked[3], picked[4]); // a detailed picture makes the skin more detailed, not blurrier
     const [, x, y, w, h] = picked, g = ctx();
     g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
     g.clearRect(x, y, w, h); g.drawImage(img, x, y, w, h);
@@ -252,7 +286,7 @@ export function initSkinEditor() {
   }, true);
   $('skinDiscard').onclick = async () => {
     if (undo.length && !await ask('Throw away everything you changed on this skin since you opened the editor?', { yes: '🚫 Discard', no: 'Keep editing', danger: true })) return;
-    for (const [s, d] of atOpen || []) { s.canvas.getContext('2d').putImageData(d, 0, 0); onChange(false, s.key); }
+    for (const [s, d] of atOpen || []) { resizeSheet(s, d.width, d.height, false); s.canvas.getContext('2d').putImageData(d, 0, 0); onChange(false, s.key); }
     undo = []; redo = [];
     $('skinModal').hidden = true; onChange(true, null, 'discard');
   };
@@ -265,9 +299,15 @@ export function initSkinEditor() {
     if (!whole) { pictureInto(f); return; }
     const img = new Image();
     img.onload = () => {
-      saveUndo(); const g = ctx();
-      g.imageSmoothingEnabled = img.width > W(); // small pixel skins made bigger stay sharp
-      g.clearRect(0, 0, W(), H()); g.drawImage(img, 0, 0, W(), H());
+      saveUndo();
+      // a detailed (HD) skin keeps its own size, so hand-drawn faces stay sharp; a small one is drawn bigger square by square
+      const legacy = sheet.sections === MC_SECTIONS && img.width === img.height * 2; // old 64×32 Minecraft skins
+      const k = Math.min(maxSide(), img.width) / sheet.baseW;
+      if (k > 1) resizeSheet(sheet, Math.round(sheet.baseW * k), Math.round(H() / scaleOf(sheet) * k), false);
+      const g = ctx(); g.imageSmoothingEnabled = img.width > W();
+      g.clearRect(0, 0, W(), H());
+      if (legacy) { g.drawImage(img, 0, 0, W(), H() / 2); g.drawImage(sheet.canvas, 0, W() / 4, W() / 4, W() / 4, W() / 4, W() * 3 / 4, W() / 4, W() / 4); g.drawImage(sheet.canvas, W() * 5 / 8, W() / 4, W() / 4, W() / 4, W() / 2, W() * 3 / 4, W() / 4, W() / 4); }
+      else g.drawImage(img, 0, 0, W(), H());
       URL.revokeObjectURL(img.src); changed();
     };
     img.src = URL.createObjectURL(f);
