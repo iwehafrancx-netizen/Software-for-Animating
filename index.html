@@ -191,6 +191,7 @@
       <canvas id="overlay" aria-hidden="true"></canvas>
       <canvas id="canvas" aria-label="3D view: click things to pick them, Shift+click to pick more than one"></canvas>
       <div id="hint">Click a body part to pick it</div>
+      <canvas id="axisBall" width="100" height="100" title="Click X, Y or Z to look along that side · drag to turn the view"></canvas>
       <div id="pathBar" hidden>
         <span>🛤️ Click the ground to add points</span>
         <button id="pathUndo2" title="Remove the last point">↩️</button>
@@ -201,27 +202,20 @@
       <div id="toast" role="status"></div>
       <div id="rpTag" class="rp-tag" hidden></div>
       <section id="rigPanel" class="rig-panel" hidden aria-label="Edit bones">
-        <div class="rp-head"><b id="rpTitle">Rig</b><span id="rpStep"></span></div>
-        <div class="rp-prog" hidden><div id="rpBar"></div></div>
-        <h3 id="rpLabel"></h3>
+        <div class="rp-head"><b id="rpTitle">Rig</b><span id="rpStep" hidden></span></div>
         <p id="rpHint"></p>
-        <div class="field small" id="rpFaceLbl"></div><div id="rpFace" class="rp-row" title="If the model faces the wrong way, turn it so it looks at you">
-          <button id="rpTurnL" title="Turn the model a quarter to the left">⟲ Turn left</button>
-          <button id="rpTurnR" title="Turn the model a quarter to the right">⟳ Turn right</button>
-          <button id="rpTurn180" title="Turn the model around">↻ Turn around</button>
-        </div>
-        <div class="rp-row">
-          <button id="rpBack" hidden>◀</button>
-          <button id="rpSkip" title="This model does not have this part">It has none</button>
-          <button id="rpNext" hidden>▶</button>
-        </div>
         <label class="rp-check" title="Place the left side and the right side follows, like in a mirror"><input type="checkbox" id="rpMirror" checked> Mirror left and right</label>
-        <details class="rp-more"><summary>Find a joint by name</summary><div id="rpList" class="rp-list" aria-label="All joints"></div></details>
-        <div class="rp-row">
+        <details class="rp-more" id="rpFaceBox"><summary id="rpFaceLbl">Model facing the wrong way?</summary><div id="rpFace" class="rp-row" title="If the model faces the wrong way, turn it so it looks at you">
+          <button id="rpTurnL" title="Turn the model a quarter to the left">⟲ Left</button>
+          <button id="rpTurnR" title="Turn the model a quarter to the right">⟳ Right</button>
+          <button id="rpTurn180" title="Turn the model around">↻ Around</button>
           <button id="rpView" title="Look at the model straight on again">⌂ View</button>
+        </div></details>
+        <div hidden><h3 id="rpLabel"></h3><div class="rp-prog"><div id="rpBar"></div></div><button id="rpBack"></button><button id="rpSkip"></button><button id="rpNext"></button><div id="rpList"></div></div>
+        <div class="rp-row">
           <button id="rpAuto" title="Let the app fit all the bones to the model again">↺ Fit again</button>
           <button id="rpCancel" title="Leave the bones as they were (Esc)">Cancel</button>
-          <button id="rpDone" class="green" title="Finished: the body is joined to the bones with automatic weights (Enter or Tab)">✔ Done</button>
+          <button id="rpDone" class="green" title="Finished: the body is joined to the bones with automatic weights (Enter)">✔ Done</button>
         </div>
       </section>
       <div id="dropHint" hidden>Drop your model, skin or sound here 📦</div>

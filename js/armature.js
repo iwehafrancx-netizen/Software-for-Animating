@@ -500,6 +500,7 @@ export function buildArmature(holder, model, arm) {
   // the whole body is measured at once, so every piece (skin, shirt, shoes, hair) agrees on which bone it follows
   const geos = meshes.map((m) => bakeGeometry(m, holderInv));
   let field = null;
+  const armCap = armCapsules(geos, segs);
   try { field = boneField(geos, segs); } catch (e) { console.warn('voxel weights failed, using the simple way', e); }
   if (field) {
     // one "does this line cross the skin?" test for the whole body (all pieces together)
@@ -514,7 +515,7 @@ export function buildArmature(holder, model, arm) {
   }
   for (let mi = 0; mi < meshes.length; mi++) {
     const m = meshes[mi], g = geos[mi];
-    weigh(g, segs, segIndex, size, total, field);
+    weigh(g, segs, segIndex, size, total, field, armCap);
     const sm = new THREE.SkinnedMesh(g, m.material);
     sm.name = m.name; sm.castShadow = true; sm.receiveShadow = true; sm.frustumCulled = false;
     holder.add(sm); out.push(sm);
@@ -550,7 +551,7 @@ function bakeGeometry(m, holderInv) {
 //      (a straight line to the bone that does not leave the body). So skin on the chest next to
 //      the arm follows the chest, not the arm, even though the arm bone is close.
 //   2. the weights are then spread smoothly over the skin (like heat), so joints bend softly.
-function weigh(g, segs, segIndex, size, total = 0, field = null) {
+function weigh(g, segs, segIndex, size, total = 0, field = null, armCap = null) {
   const P = g.attributes.position, n = P.count, B = segs.length;
   // points at the same spot are one point of the skin (the file may split them for colours or seams)
   const q = size * 2e-4 || 1e-6, key = new Map(), weld = new Int32Array(n), uniq = [];
@@ -575,6 +576,8 @@ function weigh(g, segs, segIndex, size, total = 0, field = null) {
   const limb = segs.map((S) => /^(arm|forearm|leg|shin)(F|B)?[LR]$/.test(S.name));
   const reach = segs.map((S) => /^(arm|forearm|leg|shin)(F|B)?[LR]$/.test(S.name));
   const order = Array.from({ length: B }, (_, i) => i);
+  const Nrm = g.attributes.normal, nv = new THREE.Vector3();
+  const ban = []; // arm bones that must not move this point (kept out after the smoothing too)
   const sideOf = segs.map((S) => (/[a-z0-9]L$/.test(S.name) ? 'L' : /[a-z0-9]R$/.test(S.name) ? 'R' : ''));
   for (let u = 0; u < U; u++) {
     v.fromBufferAttribute(P, uniq[u]);
@@ -593,6 +596,12 @@ function weigh(g, segs, segIndex, size, total = 0, field = null) {
       let any = false;
       for (let s = 0; s < B; s++) if (!limb[s] || eu[s] <= Math.max(2.6 * field.radius[s], size * 0.03)) { if (dist[s] < Infinity) any = true; }
       if (any) for (let s = 0; s < B; s++) if (limb[s] && eu[s] > Math.max(2.6 * field.radius[s], size * 0.03)) dist[s] = Infinity;
+    }
+    // like Mixamo, use what a human body is: an arm or hand only takes skin around itself, never skin
+    // further in toward the middle of the body (a jacket next to a hanging hand stays with the body)
+    if (armCap) {
+      let keep = false; for (let s = 0; s < B; s++) if (!armCap.arm[s] && dist[s] < Infinity) { keep = true; break; }
+      if (keep) for (let s = 0; s < B; s++) if (armCap.arm[s] && !armCap.ok(s, v, nearOn(s), eu[s], Nrm && nv.fromBufferAttribute(Nrm, uniq[u]))) { dist[s] = Infinity; ban.push(u * B + s); }
     }
     // with the voxel distances, arms, hands, legs and feet must also "see" the skin point from inside (nothing in between)
     const sees = geo ? (field.hit ? (s) => !reach[s] || eu[s] <= Math.max(1.7 * field.radius[s], size * 0.012) || !field.hit(v, nearOn(s)) : () => true) : (s) => !hit(v, nearOn(s));
@@ -651,6 +660,11 @@ function weigh(g, segs, segIndex, size, total = 0, field = null) {
     }
     W.set(tmp);
   }
+  // the smoothing must not bring an arm back onto skin it may not move (big triangles spread it far)
+  if (ban.length) {
+    const touched = new Set(); for (const i of ban) { W[i] = 0; touched.add((i / B) | 0); }
+    for (const u of touched) { const o = u * B; let sum = 0; for (let k = 0; k < B; k++) sum += W[o + k]; if (sum > 0) for (let k = 0; k < B; k++) W[o + k] /= sum; }
+  }
   // a point on the left keeps only left and middle bones (and the other way round)
   for (let u = 0; u < U; u++) {
     const side = sideU[u]; if (!side) continue;
@@ -702,6 +716,56 @@ function weigh(g, segs, segIndex, size, total = 0, field = null) {
   for (let i = 0; i < n; i++) { const u = weld[i]; for (let k = 0; k < 4; k++) { si2[i * 4 + k] = si[u * 4 + k]; sw2[i * 4 + k] = sw[u * 4 + k]; } }
   g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si2, 4));
   g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw2, 4));
+}
+
+// the arms of a human rig, measured from the skin: how thick each arm is and where the middle of the body is
+function armCapsules(geos, segs) {
+  const sideOf = segs.map((S) => (/[a-z0-9]L$/.test(S.name) ? 'L' : /[a-z0-9]R$/.test(S.name) ? 'R' : ''));
+  const idx = new Map(segs.map((S, i) => [S.name, i]));
+  if (!idx.has('armL') || !idx.has('armR') || !idx.has('legL') || !idx.has('legR')) return null;
+  const isArm = (n) => /^(arm|forearm|hand|thumb|index|middle|ring|pinky|fingers)[A-Za-z0-9]*[LR]$/.test(n);
+  const arm = segs.map((S) => isArm(S.name));
+  const aL = segs[idx.get('armL')].a, aR = segs[idx.get('armR')].a;
+  const lat = aL.clone().sub(aR); const half = lat.length() / 2; if (half < 1e-6) return null; lat.normalize();
+  const mid = aL.clone().add(aR).multiplyScalar(0.5);
+  // thickness of each upper arm: the typical distance of skin around its middle
+  const rad = {}; const lat0 = aL.clone().sub(aR).normalize();
+  const v = new THREE.Vector3(), ab = new THREE.Vector3(), ap = new THREE.Vector3();
+  for (const side of ['L', 'R']) {
+    const s0 = idx.get('arm' + side), S = segs[s0], L2 = ab.subVectors(S.b, S.a).lengthSq(); const ds = [];
+    if (L2 <= 0) return null;
+    for (const g of geos) {
+      const P = g.attributes.position;
+      for (let u = 0; u < P.count; u++) {
+        v.fromBufferAttribute(P, u); ap.subVectors(v, S.a); const t = ap.dot(ab) / L2;
+        if (t < 0.3 || t > 0.7) continue;
+        // only the outer side of the arm: on the inner side the body may be touching it
+        const off = ap.addScaledVector(ab, -t); if ((side === 'L' ? 1 : -1) * off.dot(lat0) < -0.3 * off.length()) continue;
+        const d = off.length(); if (d < Math.sqrt(L2) * 0.6) ds.push(d);
+      }
+    }
+    if (ds.length < 8) return null;
+    ds.sort((x, y) => x - y); rad[side] = Math.min(Math.max(ds[(ds.length * 0.75) | 0], Math.sqrt(L2) * 0.06), Math.sqrt(L2) * 0.3); // inner layers (joint balls) must not make it look thinner
+  }
+  const upLen = { L: segs[idx.get('armL')].a.distanceTo(segs[idx.get('armL')].b), R: segs[idx.get('armR')].a.distanceTo(segs[idx.get('armR')].b) };
+  const latOf = (p, side) => (side === 'L' ? 1 : -1) * ap.subVectors(p, mid).dot(lat);
+  return {
+    arm, latOf, half,
+    ok(s, p, onBone, d, n) {
+      const side = sideOf[s], r = rad[side]; if (!r) return true;
+      const hand = /^(hand|thumb|index|middle|ring|pinky|fingers)/.test(segs[s].name);
+      if (d > r * (hand ? 2.8 : 2.2)) return false;
+      // near the shoulder the arm blends into the chest; further down, skin more inward than the arm is the body's
+      const boneLat = latOf(onBone, side), sh = side === 'L' ? aL : aR;
+      if (onBone.distanceTo(sh) < upLen[side] * 0.35) return true;
+      const pl = latOf(p, side);
+      if (pl < boneLat - r * 1.35) return false;
+      // skin a little inward of the arm that faces out toward it is the side of the body (or coat) the arm touches,
+      // not the arm: the inner side of a sleeve faces in, toward the body
+      if (n && pl < boneLat - r * 0.25 && (side === 'L' ? 1 : -1) * n.dot(lat) > 0.35) return false;
+      return true;
+    },
+  };
 }
 
 // ---- the body as small cubes (voxels) ----

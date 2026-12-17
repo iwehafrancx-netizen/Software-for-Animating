@@ -65,9 +65,11 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--yellow); }
 #viewport { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 #canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 #hint {
-  position: absolute; left: 10px; top: 10px; max-width: calc(100% - 20px);
+  position: absolute; left: 10px; top: 10px; max-width: calc(100% - 130px);
   background: rgba(0,0,0,.55); padding: 5px 10px; border-radius: 14px; font-size: 13px; pointer-events: none;
 }
+#axisBall { position: absolute; right: 8px; top: 8px; width: 100px; height: 100px; cursor: pointer; touch-action: none; border-radius: 50%; }
+#axisBall:hover { background: rgba(255,255,255,.08); }
 #pip {
   position: absolute; right: 10px; bottom: 10px; width: min(32%, 300px); aspect-ratio: 16 / 9;
   background: transparent; border: 3px solid var(--yellow); border-radius: 8px; padding: 0; box-shadow: 0 4px 14px rgba(0,0,0,.5);

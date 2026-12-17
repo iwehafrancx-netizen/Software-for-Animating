@@ -1477,14 +1477,14 @@ canvas.addEventListener('pointerup', (e) => {
   if (rw.obj) return; // the rig steps handle their own clicks
   if (jt.mode && jtObj()) {
     // the joint tool waits for a click on the model
-    const obj = jtObj(), list = []; obj.root.traverse((m) => { if (m.isMesh) { if (m.isSkinnedMesh) m.boundingSphere = null; list.push(m); } });
+    const obj = jtObj(), list = []; obj.root.traverse((m) => { if (m.isMesh) { if (m.isSkinnedMesh) m.boundingSphere = null; m.boundingBox = null; list.push(m); } });
     const h = raycaster.intersectObjects(list, false)[0];
     if (h) jointToolClick(h); else toast('Click on the model itself');
     return;
   }
   if (ctlClick(e)) return; // a rig control (ring, box, arrows) was clicked
   const targets = [];
-  scene.traverse((o) => { if (o.isMesh && o.userData.pick && isShown(o)) { if (o.isSkinnedMesh) o.boundingSphere = null; targets.push(o); } });
+  scene.traverse((o) => { if (o.isMesh && o.userData.pick && isShown(o)) { if (o.isSkinnedMesh) o.boundingSphere = null; o.boundingBox = null; targets.push(o); } });
   const hits = raycaster.intersectObjects(targets, false);
   const hit = hits.find((h) => h.object.userData.boneShape) || hits[0]; // bones are seen through things, so they are clicked first
   if (!hit) { if (!e.shiftKey) selectNode(null); return; }
@@ -1634,6 +1634,11 @@ function cutCameraHere() {
   toast('✂️ Cut! The video jumps to this new view on frame ' + f + '.');
 }
 function updatePip() { $('pip').hidden = !($('pipToggle').checked && state.view === 'free' && !drawingPath); }
+// posing one part of a character with its boxes showing: the move/turn/size arrows stay hidden (the boxes do the work)
+function posingPart() {
+  if (!selected || multi.length || drawingPath || !ctlGroup.visible) return false;
+  const obj = selObj(); return !!(obj && obj.joints && ctl.byObj.has(obj.id) && selected.nodeId !== obj.joints.root);
+}
 function updateHint() {
   let t;
   if (drawingPath) t = 'Click on the ground (or on blocks) to add path points';
@@ -1644,8 +1649,8 @@ function updateHint() {
     const obj = selObj();
     const name = selected.objId === 'camera' ? 'camera' : (obj && obj.parts.find((p) => p.nodeId === selected.nodeId) || {}).label || 'it';
     const how = gizmo.mode === 'rotate' ? 'drag the colored rings to turn' : gizmo.mode === 'scale' ? 'drag the boxes to resize' : 'drag the arrows to move';
-    t = `Picked: ${name.replace('🦴 ', '')} — ${how}`;
-    if (obj && ctlGroup.visible && ctl.byObj.has(obj.id)) t += obj.joints && selected.nodeId === obj.joints.body ? ' · or drag the hips ring to lower or raise the body (the feet stay; Alt+drag turns it)' : ' · or grab a box at a hand or foot and drag it';
+    if (posingPart()) t = `Picked: ${name.replace('🦴 ', '')} — drag its box to turn it · drag a hand or foot box and the arm or leg follows` + (selected.nodeId === obj.joints.body ? ' · drag the hips box to lower or raise the body (Alt+drag turns it)' : '');
+    else t = `Picked: ${name.replace('🦴 ', '')} — ${how}`;
   }
   $('hint').textContent = t;
 }
@@ -1687,6 +1692,7 @@ function draw() {
     const v = viewRect(); renderShot(v.x, v.y, v.w, v.h);
   } else {
     editorStuff(true);
+    { const pp = posingPart(); if (pp) gizmoHelper.visible = false; gizmo.enabled = !pp && !state.playing; }
     renderer.setViewport(0, 0, w, h);
     renderer.render(scene, editCam);
     if (!$('pip').hidden) {
@@ -1696,8 +1702,71 @@ function draw() {
       editorStuff(true);
     }
   }
-  drawOverlay();
+  if (abAnim) abAnim();
+  drawOverlay(); drawAxisBall();
 }
+// ===========================================================================
+// The X/Y/Z ball in the top-right corner (like Blender's navigation gizmo):
+// click an axis to look straight along it, drag the ball to turn the view.
+// ===========================================================================
+const axisBall = $('axisBall'), abx = axisBall.getContext('2d');
+const AXES = [['X', [1, 0, 0], '#ff3352'], ['Y', [0, 1, 0], '#8bdc00'], ['Z', [0, 0, 1], '#2890ff']];
+let abSpots = [], abDrag = null, abAnim = null;
+function drawAxisBall() {
+  const hide = state.view === 'shot' || !!rw.obj || fly.on || rendering;
+  if (axisBall.hidden !== hide) axisBall.hidden = hide;
+  if (hide) return;
+  const pr = Math.min(window.devicePixelRatio || 1, 2), S = 100;
+  if (axisBall.width !== S * pr) { axisBall.width = axisBall.height = S * pr; }
+  abx.setTransform(pr, 0, 0, pr, 0, 0); abx.clearRect(0, 0, S, S);
+  const inv = editCam.quaternion.clone().invert(), c = S / 2, R = 34;
+  const spots = [];
+  for (const [name, v, col] of AXES) for (const sgn of [1, -1]) {
+    const p = new THREE.Vector3(...v).multiplyScalar(sgn).applyQuaternion(inv);
+    spots.push({ name, sgn, col, x: c + p.x * R, y: c - p.y * R, z: p.z, dir: new THREE.Vector3(...v).multiplyScalar(sgn) });
+  }
+  spots.sort((a, b) => a.z - b.z); // far ones first
+  for (const s of spots) {
+    if (s.sgn > 0) { abx.strokeStyle = s.col; abx.lineWidth = 2.5; abx.beginPath(); abx.moveTo(c, c); abx.lineTo(s.x, s.y); abx.stroke(); }
+    abx.beginPath(); abx.arc(s.x, s.y, s.sgn > 0 ? 9 : 7, 0, Math.PI * 2);
+    if (s.sgn > 0) { abx.fillStyle = s.col; abx.fill(); abx.fillStyle = '#111'; abx.font = 'bold 11px system-ui, sans-serif'; abx.textAlign = 'center'; abx.textBaseline = 'middle'; abx.fillText(s.name, s.x, s.y + 0.5); }
+    else { abx.fillStyle = s.col + '55'; abx.fill(); abx.strokeStyle = s.col; abx.lineWidth = 1.2; abx.stroke(); }
+  }
+  abSpots = spots;
+}
+function abLookAlong(dir) { // put the camera on that side of what it looks at, keeping the distance
+  const t = orbit.target.clone(), dist = editCam.position.distanceTo(t);
+  const to = dir.clone(); if (Math.abs(to.y) > 0.999) to.z += 0.0005; to.normalize();
+  const from = editCam.position.clone().sub(t).normalize(), t0 = performance.now();
+  abAnim = () => {
+    const k = Math.min(1, (performance.now() - t0) / 260), e = k * k * (3 - 2 * k);
+    const q = new THREE.Quaternion().setFromUnitVectors(from, to), d = from.clone().applyQuaternion(new THREE.Quaternion().slerp(q, e));
+    editCam.position.copy(t).addScaledVector(d, dist); editCam.lookAt(t); orbit.update();
+    if (k >= 1) abAnim = null;
+  };
+}
+axisBall.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); abDrag = { x: e.clientX, y: e.clientY, moved: false }; axisBall.setPointerCapture(e.pointerId); });
+axisBall.addEventListener('pointermove', (e) => {
+  if (!abDrag) return;
+  const dx = e.clientX - abDrag.x, dy = e.clientY - abDrag.y;
+  if (!abDrag.moved && Math.hypot(dx, dy) < 3) return;
+  abDrag.moved = true; abDrag.x = e.clientX; abDrag.y = e.clientY; abAnim = null;
+  // turn around what the view looks at: left/right around the up line, up/down over the top
+  const t = orbit.target, off = editCam.position.clone().sub(t);
+  off.applyAxisAngle(new THREE.Vector3(0, 1, 0), -dx * 0.012);
+  const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), off).normalize();
+  const tilted = off.clone().applyAxisAngle(right, dy * 0.012);
+  if (Math.abs(tilted.clone().normalize().y) < 0.998) off.copy(tilted);
+  editCam.position.copy(t).add(off); editCam.lookAt(t); orbit.update();
+});
+axisBall.addEventListener('pointerup', (e) => {
+  const d = abDrag; abDrag = null; if (!d || d.moved) return;
+  const r = axisBall.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  let best = null, bd = 14;
+  for (const s of abSpots) { const dd = Math.hypot(s.x - x, s.y - y); if (dd < bd || (best && dd <= bd + 0.01 && s.z > best.z)) { bd = dd; best = s; } }
+  if (best) abLookAlong(best.dir);
+});
+
 // words on the video, shown over the camera view (or the small preview)
 const overlay = $('overlay'), octx = overlay.getContext('2d');
 function drawOverlay() {
@@ -2667,9 +2736,9 @@ function rwShow() {
   $('rpTitle').textContent = '✏️ Edit bones · ' + T.icon + ' ' + T.label;
   $('rpStep').textContent = '';
   $('rpLabel').textContent = pt ? '🔴 ' + pt.label : 'Pick a dot';
-  $('rpHint').textContent = 'Drag any dot to move that joint. The hand takes its fingers along. '
-    + (rw.mirror ? 'Mirror is on: the other side follows. ' : '') + (pt ? pt.hint : '');
-  $('rpFace').hidden = rw.isArm; $('rpFaceLbl').hidden = rw.isArm; $('rpFaceLbl').textContent = 'Model facing the wrong way? Turn it to face you:';
+  $('rpHint').textContent = 'Drag the dots onto the joints of the model, then press ✔ Done. The app does the rest.'
+    + (rw.mirror ? ' The other side follows like a mirror.' : '');
+  $('rpFaceBox').hidden = rw.isArm;
   $('rpSkip').hidden = !pt || !pt.optional;
   $('rpSkip').textContent = pt && rw.skipped.has(cur) ? '➕ Put it back' : '➖ It has none';
   $('rpMirror').checked = rw.mirror;
@@ -2981,8 +3050,9 @@ function bonesOut(o) {
 // ===========================================================================
 // Rig controls, like Blender's Rigify: shapes around the body that are easy to grab.
 //   🟥 boxes at the hands and feet: drag one and the arm or leg bends to reach it (IK)
-//   🟡 rings around the body, head, hands and fingers: click one to turn that part
-//   🟣 the big circle with arrows on the floor: moves and turns the whole character
+//   🟧 boxes at the elbows and knees: drag one to choose which way it points
+//   🟡 boxes at the shoulders, hips, chest, head, hands and fingers: drag one to turn that part
+//   The whole character is moved, turned and sized with the usual arrows (pick "Whole body").
 // The hard part (working out the elbow and knee) is done by the app. Shown with 🎯 Controls.
 // ===========================================================================
 const CTL_COLORS = { pole: 0xff8a3d, poleR: 0x46c7ff, ik: 0xff4d4d, ikR: 0x4d9bff, fk: 0xffc93c, torso: 0x47e0c8, root: 0xc38bff, finger: 0x8be37a };
@@ -2998,12 +3068,12 @@ function ctlShape(kind, shape) {
   const g = new THREE.Group();
   if (shape === 'pole') {
     // a small diamond in front of the knee (behind the elbow), with a dashed line to it, like Rigify's pole targets
-    const d = new THREE.Mesh(new THREE.OctahedronGeometry(0.5), ctlMaterial(kind));
+    const d = new THREE.Group(); d.add(new THREE.LineSegments(UNIT_BOX, new THREE.LineBasicMaterial({ color: CTL_COLORS[kind], depthTest: false, transparent: true })), new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: CTL_COLORS[kind], depthTest: false, depthWrite: false, transparent: true, opacity: 0.18 })));
     const pick = new THREE.Mesh(new THREE.SphereGeometry(0.9, 8, 6), ctlPickMat); pick.userData.ctlPick = true;
     const lg = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0, 0, 0], 3));
     const line = new THREE.Line(lg, new THREE.LineDashedMaterial({ color: CTL_COLORS[kind], dashSize: 0.25, gapSize: 0.18, depthTest: false, transparent: true }));
     line.name = 'pole-line'; g.add(d, pick, line);
-  } else if (shape === 'box') {
+  } else if (shape === 'box' || shape === 'jbox') {
     const l = new THREE.LineSegments(UNIT_BOX, new THREE.LineBasicMaterial({ color: CTL_COLORS[kind], depthTest: false, transparent: true }));
     const fill = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: CTL_COLORS[kind], depthTest: false, depthWrite: false, transparent: true, opacity: 0.18 }));
     const pick = new THREE.Mesh(PICK_BOX, ctlPickMat); g.add(l, fill, pick); pick.userData.ctlPick = true;
@@ -3036,7 +3106,6 @@ function jointTip(o, name) {
 function controlSpecs(o) {
   const J = o.joints, fam = familyOf(o), out = [];
   const has = (n) => !!J[n];
-  out.push({ kind: 'root', shape: 'arrows', joint: 'root' });
   const ikPairs = fam === 'humanoid' ? [['armL', 'forearmL'], ['armR', 'forearmR'], ['legL', 'shinL'], ['legR', 'shinR']]
     : [['legFL', 'shinFL'], ['legFR', 'shinFR'], ['legBL', 'shinBL'], ['legBR', 'shinBR'], ['legL', 'shinL'], ['legR', 'shinR'],
       ...[1, 2, 3, 4].flatMap((i) => [['leg' + i + 'L', 'knee' + i + 'L'], ['leg' + i + 'R', 'knee' + i + 'R']])];
@@ -3044,14 +3113,14 @@ function controlSpecs(o) {
   for (const [a, b] of ikPairs) if (has(a) && has(b)) {
     out.push({ kind: /R$/.test(b) ? 'ikR' : 'ik', shape: 'box', chain: [a, b], joint: b });
     out.push({ kind: /R$/.test(b) ? 'poleR' : 'pole', shape: 'pole', chain: [a, b], joint: b });
-    // thin rings on the upper and lower part too, to turn them by hand (Rigify's FK controls)
-    out.push({ kind: 'fk', shape: 'ring', joint: a, thin: true }, { kind: 'fk', shape: 'ring', joint: b, thin: true });
+    // a small box at the shoulder or hip too, to turn the whole arm or leg by hand
+    out.push({ kind: 'fk', shape: 'jbox', joint: a, thin: true });
     inIK.add(a); inIK.add(b);
   }
   for (const name of Object.keys(J)) {
     if (name === 'root' || inIK.has(name)) continue;
     const finger = /^(thumb|index|middle|ring|pinky|fingers)/.test(name);
-    out.push({ kind: name === 'body' || name === 'chest' ? 'torso' : finger ? 'finger' : 'fk', shape: 'ring', joint: name, finger });
+    out.push({ kind: name === 'body' || name === 'chest' ? 'torso' : finger ? 'finger' : 'fk', shape: 'jbox', joint: name, finger });
   }
   return out;
 }
@@ -3065,12 +3134,12 @@ function buildControls(o) {
     let size;
     if (sp.shape === 'arrows') size = Math.max(0.25, Math.min(1.2, Math.max(box.getSize(new THREE.Vector3()).x, box.getSize(new THREE.Vector3()).z, H * 0.3) * 0.6));
     else if (sp.shape === 'box') size = Math.max(0.04, H * 0.07);
-    else if (sp.shape === 'pole') size = Math.max(0.02, H * 0.03);
-    else if (sp.thin) size = Math.max(0.02, Math.min(H * 0.06, len * 0.22));
-    else if (sp.kind === 'torso') size = H * 0.16;
-    else if (sp.finger) size = Math.max(0.006, len * 0.55);
-    else if (sp.joint === 'head') size = H * 0.1;
-    else size = Math.max(0.025, Math.min(H * 0.1, len * 0.35));
+    else if (sp.shape === 'pole') size = Math.max(0.03, H * 0.05);
+    else if (sp.thin) size = Math.max(0.03, Math.min(H * 0.06, len * 0.3));
+    else if (sp.kind === 'torso') size = H * 0.09;
+    else if (sp.finger) size = Math.max(0.006, Math.min(len * 0.5, H * 0.02));
+    else if (sp.joint === 'head') size = H * 0.08;
+    else size = Math.max(0.025, Math.min(H * 0.06, len * 0.4));
     const g = ctlShape(sp.kind, sp.shape); g.userData.ctl = { o, ...sp, tip, size };
     g.traverse((m) => { if (m.userData.ctlPick) m.userData.ctlOf = g; });
     ctlGroup.add(g); list.push(g);
@@ -3105,10 +3174,11 @@ function placeControl(g) {
   node.updateWorldMatrix(true, false);
   if (c.shape === 'pole') {
     const pole = poleOf(c);
-    if (!(ctlDrag && ctlDrag.c === c)) g.position.copy(pole.at);
-    g.quaternion.identity(); g.scale.setScalar(c.size);
+    // the box sits on the elbow or knee; while it is dragged a dashed line shows where the joint points
+    if (!(ctlDrag && ctlDrag.c === c)) g.position.copy(pole.joint);
+    g.quaternion.copy(node.getWorldQuaternion(_cq)); g.scale.setScalar(c.size);
     const line = g.getObjectByName('pole-line'), P = line.geometry.attributes.position;
-    const to = pole.joint.clone().sub(g.position).divideScalar(c.size);
+    const to = pole.joint.clone().sub(g.position).applyQuaternion(_cq.clone().invert()).divideScalar(c.size);
     P.setXYZ(1, to.x, to.y, to.z); P.needsUpdate = true; line.computeLineDistances(); line.geometry.computeBoundingSphere();
     return;
   }
@@ -3117,12 +3187,11 @@ function placeControl(g) {
     if (!(ctl.ik && ctl.ik === c && gizmo.dragging)) g.quaternion.copy(node.getWorldQuaternion(_cq));
     g.scale.setScalar(c.size); return;
   }
-  // a ring around the middle of the bone, facing along it
+  // a see-through box on the part, turned with it
   const a = node.getWorldPosition(new THREE.Vector3()), b = c.tip.clone().applyMatrix4(node.matrixWorld);
-  const t = c.joint === 'head' ? 0.45 : c.kind === 'torso' ? 0.3 : 0.5;
+  const t = c.joint === 'head' ? 0.45 : c.kind === 'torso' ? 0.3 : c.thin ? 0.12 : 0.5;
   g.position.copy(a).lerp(b, t);
-  const dir = b.sub(a); if (dir.lengthSq() < 1e-10) dir.set(0, 1, 0);
-  g.quaternion.setFromUnitVectors(_up, dir.normalize());
+  g.quaternion.copy(node.getWorldQuaternion(_cq));
   g.scale.setScalar(c.size);
 }
 // a click on a control: rings pick their part (turn it), boxes pick the hand or foot to drag (IK), the floor circle picks the whole character
@@ -3134,13 +3203,11 @@ function ctlClick(e) {
   const c = h.object.userData.ctlOf.userData.ctl, o = c.o;
   if (e.shiftKey) return false; // Shift+click is for picking several things
   if (c.joint === 'root') { selectNode(o.joints.root); return true; }
-  if (c.shape === 'pole') { selectNode(o.joints[c.chain[1]]); $('hint').textContent = '🎯 Drag the diamond: the ' + (c.chain[0].startsWith('arm') ? 'elbow' : 'knee') + ' points that way'; return true; }
+  if (c.shape === 'pole') { selectNode(o.joints[c.chain[1]]); $('hint').textContent = '🎯 Drag the box: the ' + (c.chain[0].startsWith('arm') ? 'elbow' : 'knee') + ' points that way'; return true; }
   if (c.shape === 'box') {
     selectNode(o.joints[c.joint]);
     ctl.ik = c; ikProxy.position.copy(c.tip).applyMatrix4(nodes.get(o.joints[c.joint]).matrixWorld); ikProxy.quaternion.identity(); ikProxy.updateMatrixWorld(true);
-    gizmo.attach(ikProxy); gizmo.setMode('translate'); gizmo.setSpace('world');
-    for (const [id, m] of [['modeMove', 'translate'], ['modeTurn', 'rotate'], ['modeSize', 'scale']]) $(id).classList.toggle('on', m === 'translate');
-    $('hint').textContent = '🎯 Drag the arrows: the ' + (c.chain[0].startsWith('arm') ? 'hand' : 'foot') + ' goes there and the ' + (c.chain[0].startsWith('arm') ? 'elbow' : 'knee') + ' bends by itself';
+    $('hint').textContent = '🎯 Drag the box: the ' + (c.chain[0].startsWith('arm') ? 'hand' : 'foot') + ' goes there and the ' + (c.chain[0].startsWith('arm') ? 'elbow' : 'knee') + ' bends by itself';
     return true;
   }
   selectNode(o.joints[c.joint]); return true;
@@ -3189,7 +3256,7 @@ function solveIK(c, target, pole = null) {
 }
 // ---- grab a control and drag it straight away (like pressing G or R in Blender on a Rigify control) ----
 //   the box at a hand or foot: the hand or foot follows the mouse and the elbow or knee bends by itself (IK)
-//   a ring: drag around it to turn that part;   the circle on the floor: drag to slide the whole character
+//   any other box: drag around it to turn that part
 let ctlDrag = null;
 function ctlHit(e) {
   if (!ctlGroup.visible || rw.obj || e.button !== 0 || e.shiftKey || fly.on) return null;
@@ -3198,7 +3265,7 @@ function ctlHit(e) {
   ctlGroup.updateMatrixWorld(true);
   const hits = raycaster.intersectObjects(picks, false);
   // a box at a hand or foot, or a knee/elbow diamond, wins over a ring that passes in front of it
-  const rank = (h) => { const c = h.object.userData.ctlOf.userData.ctl; return c.shape === 'box' ? 0 : c.shape === 'pole' ? 1 : 2; };
+  const rank = (h) => { const c = h.object.userData.ctlOf.userData.ctl; return c.shape === 'box' ? 0 : c.shape === 'pole' ? 1 : c.finger ? 2 : 3; };
   let best = null; for (const h of hits) if (!best || rank(h) < rank(best)) best = h;
   return best ? best.object.userData.ctlOf : null;
 }
@@ -4775,10 +4842,37 @@ async function load(p) {
   $('fps').value = state.fps; syncLen(); $('ease').value = state.ease; $('autoKey').checked = state.autoKey;
   tracksDirty = true; drawTicks(); drawKeyDots(); updateSoundUI(); refreshFollowList(); setFrame(p.frame || 0);
 }
+// The automatic save lives in IndexedDB (room for hundreds of MB); the old
+// 5 MB localStorage spot is only a fallback, so big models survive a refresh.
+const PKEY = 'blocky-animator-project';
+let idbP = null;
+function idb() {
+  if (!idbP) idbP = new Promise((res, rej) => {
+    try {
+      const r = indexedDB.open('blocky', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('kv');
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    } catch (e) { rej(e); }
+  });
+  return idbP;
+}
+async function idbDo(mode, fn) {
+  const db = await idb();
+  return new Promise((res, rej) => { const t = db.transaction('kv', mode); const q = fn(t.objectStore('kv')); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); });
+}
+async function saveProject() {
+  const text = JSON.stringify(serialize());
+  try { await idbDo('readwrite', (st) => st.put(text, PKEY)); try { localStorage.removeItem(PKEY); } catch (e) { /* ignore */ } return; } catch (e) { /* no IndexedDB: try the small box */ }
+  try { localStorage.setItem(PKEY, text); } catch (e) { /* too big: use 💾 Save */ }
+}
+async function readSaved() {
+  try { const v = await idbDo('readonly', (st) => st.get(PKEY)); if (v) return v; } catch (e) { /* ignore */ }
+  try { return localStorage.getItem(PKEY); } catch (e) { return null; }
+}
 let saveTimer = null;
 function changed() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => { try { localStorage.setItem('blocky-animator-project', JSON.stringify(serialize())); } catch (e) { /* too big: use 💾 Save */ } }, 700);
+  saveTimer = setTimeout(saveProject, 700);
 }
 $('btnSave').onclick = async () => {
   const ok = await saveFile('my-animation.blocky.json', new Blob([JSON.stringify(serialize())], { type: 'application/json' }));
@@ -5088,7 +5182,7 @@ $('helpClose').onclick = () => { $('helpModal').hidden = true; try { localStorag
 // ===========================================================================
 // Start screen (like the box other 3D apps show when they open)
 // ===========================================================================
-let hadSaved = false; try { hadSaved = !!localStorage.getItem('blocky-animator-project'); } catch (e) { /* ignore */ }
+let hadSaved = false;
 const closeStart = () => { $('startModal').hidden = true; };
 function openStart() {
   $('startModal').hidden = false;
@@ -5317,7 +5411,7 @@ for (const [id, prov, name] of [['cloudGoogle', 'google', 'Google'], ['cloudAppl
     try {
       const on = await cloud.providers();
       if (!on[prov]) { cloudMsg(`Sign-in with ${name} is not switched on for this website yet. The site owner turns it on in Supabase (Authentication → Sign In / Providers → ${name}). Until then, use your email below.`); return; }
-      try { localStorage.setItem('blocky-animator-project', JSON.stringify(serialize())); } catch (e) { /* too big */ } // your work is kept while you visit the sign-in page
+      await saveProject(); // your work is kept while you visit the sign-in page
       cloud.signInWith(prov);
     } catch (er) { cloudMsg(er.message); }
   };
@@ -5362,7 +5456,7 @@ async function start() {
   drawTicks();
   let loaded = false;
   try {
-    const saved = localStorage.getItem('blocky-animator-project');
+    const saved = await readSaved(); hadSaved = !!saved;
     if (saved) { await load(JSON.parse(saved)); loaded = objects.length > 0; if (loaded) toast('👋 Welcome back! Your last animation is open.'); }
   } catch (e) { console.error(e); }
   if (!loaded) { setAppMode('general'); await generalStarter(); changed(); }
