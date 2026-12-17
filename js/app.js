@@ -769,13 +769,18 @@ async function loadAnimal(name) {
   });
   return model;
 }
+// a model file shipped with the app; hosts that cannot serve .glb files get the same model packed in a .js file
+function glbBytes(folder, name) {
+  return fetch('models/' + folder + '/' + name + '.glb').then((r) => { if (!r.ok) throw new Error('no glb'); return r.arrayBuffer(); })
+    .catch(async () => { const m = await import('../models/' + folder + '/' + name + '.glb.js'); return dataURLToBuffer('data:model/gltf-binary;base64,' + m.default); });
+}
 // ---- the low-poly city's buildings, cars, trees and roads (free CC0 models in models/city/) ----
 const cityFiles = new Map();
 async function loadCityPiece(item) {
   if (!CITY[item]) throw new Error('No such city piece: ' + item);
   if (!cityFiles.has(item)) {
     const gl = new GLTFLoader(); gl.setMeshoptDecoder(MeshoptDecoder);
-    cityFiles.set(item, gl.loadAsync('models/city/' + item + '.glb').catch((e) => { cityFiles.delete(item); throw e; }));
+    cityFiles.set(item, glbBytes('city', item).then((buf) => new Promise((res, rej) => gl.parse(buf, 'models/city/', res, rej))).catch((e) => { cityFiles.delete(item); throw e; }));
   }
   const scene = (await cityFiles.get(item)).scene.clone(true);
   scene.traverse((m) => { if (m.isMesh) { m.material = m.material.clone(); if ('metalness' in m.material) m.material.metalness = Math.min(m.material.metalness, 0.1); } });
@@ -804,7 +809,7 @@ for (const [pt, en] of [['Ombro', 'shoulder'], ['Braco', 'arm'], ['Antebraco', '
 const personFiles = new Map();
 async function loadPerson(id) {
   if (!PEOPLE[id]) throw new Error('No such person: ' + id);
-  if (!personFiles.has(id)) personFiles.set(id, fetch('models/people/' + id + '.glb').then((r) => { if (!r.ok) throw new Error('no glb'); return r.arrayBuffer(); }));
+  if (!personFiles.has(id)) personFiles.set(id, glbBytes('people', id));
   const buf = await personFiles.get(id).catch((e) => { personFiles.delete(id); throw e; });
   const gltf = await new Promise((res, rej) => new GLTFLoader().parse(buf.slice(0), '', res, rej));
   gltf.scene.traverse((m) => { if (m.isMesh) { m.material.metalness = 0; m.material.roughness = 0.85; } });
