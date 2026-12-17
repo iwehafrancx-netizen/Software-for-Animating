@@ -1,0 +1,8 @@
+Real people used in General mode (the starter animation and the Person button).
+
+All of them come from "Low Poly Characters: Rigged & Animated 3D People" by Kayque Rotondo,
+https://github.com/kayquer/low-poly-characters-rigged-animated
+Licence: CC0 1.0 (public domain): free to use, change and share, no credit needed. We credit the maker anyway, with thanks.
+
+The files are copied here unchanged. The app keeps each model's own skin weights and moves them
+onto its own bones, so the pose boxes and ready-made moves work on them like on any other character.

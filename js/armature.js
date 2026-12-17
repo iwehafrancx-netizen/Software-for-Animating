@@ -580,8 +580,10 @@ export function buildArmature(holder, model, arm) {
   // the whole body is measured at once, so every piece (skin, shirt, shoes, hair) agrees on which bone it follows
   const geos = meshes.map((m) => bakeGeometry(m, holderInv));
   let field = null;
-  const armCap = armCapsules(geos, segs), faceCap = faceCapsules(segs);
-  try { field = boneField(geos, segs); } catch (e) { console.warn('voxel weights failed, using the simple way', e); }
+  // a model that brings its own weights for every piece needs none of the measuring below
+  const own = !!arm.boneMap && meshes.every((m) => m.isSkinnedMesh && m.geometry.attributes.skinWeight);
+  const armCap = own ? null : armCapsules(geos, segs), faceCap = own ? null : faceCapsules(segs);
+  if (!own) try { field = boneField(geos, segs); } catch (e) { console.warn('voxel weights failed, using the simple way', e); }
   if (field) {
     // one "does this line cross the skin?" test for the whole body (all pieces together)
     let nv = 0, nt = 0; for (const g of geos) { nv += g.attributes.position.count; nt += g.index ? g.index.count : g.attributes.position.count - (g.attributes.position.count % 3); }
@@ -595,7 +597,8 @@ export function buildArmature(holder, model, arm) {
   }
   for (let mi = 0; mi < meshes.length; mi++) {
     const m = meshes[mi], g = geos[mi];
-    weigh(g, segs, segIndex, size, total, field, armCap, faceCap);
+    // a model that came with good weights of its own (made by an artist): keep them, just point them at the app's bones
+    if (!(arm.boneMap && m.isSkinnedMesh && ownWeights(g, m, arm.boneMap, segIndex))) weigh(g, segs, segIndex, size, total, field, armCap, faceCap);
     const sm = new THREE.SkinnedMesh(g, m.material);
     sm.name = m.name; sm.castShadow = true; sm.receiveShadow = true; sm.frustumCulled = false;
     holder.add(sm); out.push(sm);
@@ -605,6 +608,26 @@ export function buildArmature(holder, model, arm) {
   for (const sm of out) sm.bind(skeleton);
   addBoneShapes(bones, segs, false);
   return { joints: bones, meshes: out, base };
+}
+
+// the file's own weights, moved from its bones to the app's bones (boneMap: the file's bone name -> the app's bone)
+function ownWeights(g, m, map, segIndex) {
+  const SI = m.geometry.attributes.skinIndex, SW = m.geometry.attributes.skinWeight;
+  if (!SI || !SW || !m.skeleton) return false;
+  const to = m.skeleton.bones.map((b) => { for (let x = b; x; x = x.parent) { const id = map[x.name]; if (id && segIndex.has(id)) return segIndex.get(id); } return -1; });
+  if (!to.some((j) => j >= 0)) return false;
+  const n = SI.count, si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    const acc = new Map();
+    for (let k = 0; k < 4; k++) { const w = SW.getComponent(i, k); if (w <= 0) continue; const j = to[SI.getComponent(i, k)]; if (j >= 0) acc.set(j, (acc.get(j) || 0) + w); }
+    const top = [...acc].sort((a, b) => b[1] - a[1]).slice(0, 4);
+    let sum = 0; for (const t of top) sum += t[1];
+    if (!sum) { si[i * 4] = 1; sw[i * 4] = 1; continue; }
+    top.forEach(([j, w], k) => { si[i * 4 + k] = j; sw[i * 4 + k] = w / sum; });
+  }
+  g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
+  g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+  return true;
 }
 
 // the piece's shape as it looks now, in holder space (skinned files are "frozen" in their current pose)

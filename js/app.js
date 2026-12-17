@@ -33,6 +33,7 @@ import { village, town } from './worlds.js';
 import { bigVillage } from './bigvillage.js';
 import { hugeVillage } from './hugevillage.js';
 import { robloxCity } from './robloxcity.js';
+import { lowCity, CITY, CARS } from './lowcity.js';
 import { skinLook, buildPixelGuy, buildBlockyGuy, setPixelSkin, setBlockyColor, setShirtPicture, applyFace, composeSkin, colorKey, drawBlockyFace } from './characters.js';
 import { EXPRESSIONS, EYES, BROWS, MOUTHS, DEFAULT_FACE, normalizeFace, expressionFace, matchExpression } from './faces.js';
 import { PRESETS, presetsFor, findPreset, FAMILY_LABEL } from './presets.js';
@@ -688,6 +689,8 @@ async function loadModelRaw(data) {
   if (data.builtin === 'mannequin') return buildMannequin(data.color, data.accent);
   if (data.builtin === 'combo') return comboModel(data);
   if (data.builtin === 'animal') return loadAnimal(data.animal);
+  if (data.builtin === 'person') return loadPerson(data.person);
+  if (data.builtin === 'city') return loadCityPiece(data.item);
   const fmt = data.format || 'glb';
   const buf = dataURLToBuffer(data.model);
   const manager = fileManager(data.files);
@@ -769,6 +772,91 @@ async function loadAnimal(name) {
   });
   return model;
 }
+// ---- the low-poly city's buildings, cars, trees and roads (free CC0 models in models/city/) ----
+const cityFiles = new Map();
+async function loadCityPiece(item) {
+  if (!CITY[item]) throw new Error('No such city piece: ' + item);
+  if (!cityFiles.has(item)) {
+    const gl = new GLTFLoader(); gl.setMeshoptDecoder(MeshoptDecoder);
+    cityFiles.set(item, gl.loadAsync('models/city/' + item + '.glb').catch((e) => { cityFiles.delete(item); throw e; }));
+  }
+  const scene = (await cityFiles.get(item)).scene.clone(true);
+  scene.traverse((m) => { if (m.isMesh) { m.material = m.material.clone(); if ('metalness' in m.material) m.material.metalness = Math.min(m.material.metalness, 0.1); } });
+  return scene;
+}
+// ---- real people (General mode): free CC0 low-poly people with hair, clothes and their own skin weights ----
+// (maker and licence: models/people/CREDITS.txt)
+const PEOPLE = {
+  crowd_spectator_man_blue_tshirt: { name: 'Sam', h: 1.77 },
+  crowd_spectator_woman_purple_jacket: { name: 'Maya', h: 1.68 },
+  crowd_spectator_man_gray_jacket: { name: 'Leo', h: 1.87 },
+  crowd_spectator_woman_green_polo: { name: 'Ana', h: 1.64 },
+  crowd_spectator_man_white_tshirt_beard: { name: 'Jay', h: 1.85 },
+  crowd_spectator_woman_pink_tshirt: { name: 'Bella', h: 1.63 },
+  radio_host_lu: { name: 'Lu', h: 1.69 },
+  crowd_spectator_man_red_shirt_cap: { name: 'Rob', h: 1.82 },
+  mentor_zelia: { name: 'Zelia', h: 1.63 },
+  crowd_spectator_man_navy_suit_tie: { name: 'Mr. Grant', h: 1.77 },
+  crowd_spectator_old_man_straw_hat: { name: 'Grandpa', h: 1.76 },
+  crowd_spectator_old_woman_headscarf: { name: 'Grandma', h: 1.57 },
+};
+const PEOPLE_IDS = Object.keys(PEOPLE);
+// the file's own bones (Portuguese names: E = left, D = right) and the app's bones they become
+const PERSON_BONES = { Quadril: 'body', Coluna: 'body', Peito: 'chest', Pescoco: 'head', Cabeca: 'head' };
+for (const [pt, en] of [['Ombro', 'shoulder'], ['Braco', 'arm'], ['Antebraco', 'forearm'], ['Mao', 'hand'], ['Coxa', 'leg'], ['Canela', 'shin'], ['Pe', 'foot']]) { PERSON_BONES[pt + '_E'] = en + 'L'; PERSON_BONES[pt + '_D'] = en + 'R'; }
+const personFiles = new Map();
+async function loadPerson(id) {
+  if (!PEOPLE[id]) throw new Error('No such person: ' + id);
+  if (!personFiles.has(id)) personFiles.set(id, fetch('models/people/' + id + '.glb').then((r) => { if (!r.ok) throw new Error('no glb'); return r.arrayBuffer(); }));
+  const buf = await personFiles.get(id).catch((e) => { personFiles.delete(id); throw e; });
+  const gltf = await new Promise((res, rej) => new GLTFLoader().parse(buf.slice(0), '', res, rej));
+  gltf.scene.traverse((m) => { if (m.isMesh) { m.material.metalness = 0; m.material.roughness = 0.85; } });
+  return gltf.scene;
+}
+// where the app's bones go: read straight from the person's own skeleton (so they sit exactly in the joints)
+function personPoints(obj) {
+  const model = obj._model; model.updateMatrixWorld(true);
+  const at = (name) => { const b = model.getObjectByName(name); return b && model.worldToLocal(b.getWorldPosition(new THREE.Vector3())); };
+  const holder = rigHolder(obj), verts = modelVerts(obj), v = new THREE.Vector3(), local = [];
+  for (let i = 0; i < verts.length; i += 3) local.push(model.worldToLocal(holder.localToWorld(v.set(verts[i], verts[i + 1], verts[i + 2]))).clone());
+  const box = new THREE.Box3().setFromPoints(local), H = box.max.y - box.min.y;
+  const pts = { body: at('Quadril'), chest: at('Peito'), head: at('Pescoco') };
+  const neck = at('Cabeca') || pts.head;
+  pts.headTop = new THREE.Vector3(neck.x, box.max.y, neck.z);
+  // which side is the character's left: the one on +x when it faces +z
+  const flip = at('Braco_E').x < 0;
+  for (const [S, F] of [['L', flip ? 'D' : 'E'], ['R', flip ? 'E' : 'D']]) {
+    pts['shoulder' + S] = at('Ombro_' + F); pts['arm' + S] = at('Braco_' + F); pts['forearm' + S] = at('Antebraco_' + F); pts['hand' + S] = at('Mao_' + F);
+    pts['handEnd' + S] = pts['hand' + S].clone().add(pts['hand' + S].clone().sub(pts['forearm' + S]).setLength(H * 0.1));
+    pts['leg' + S] = at('Coxa_' + F); pts['shin' + S] = at('Canela_' + F); pts['foot' + S] = at('Pe_' + F);
+    // toes: the front-most bit of skin below that ankle
+    const ank = pts['foot' + S]; let toe = null;
+    for (const p of local) if (p.y < ank.y && Math.sign(p.x - pts.body.x) === Math.sign(ank.x - pts.body.x) && (!toe || p.z > toe.z)) toe = p;
+    pts['toe' + S] = toe ? new THREE.Vector3(ank.x, box.min.y + H * 0.01, toe.z - H * 0.01) : ank.clone().add(new THREE.Vector3(0, -ank.y * 0.7, H * 0.07));
+  }
+  const out = {}, map = { ...PERSON_BONES };
+  if (flip) for (const k of Object.keys(map)) map[k] = map[k].replace(/L$/, '#').replace(/R$/, 'L').replace(/#$/, 'R');
+  for (const [k, p] of Object.entries(pts)) if (p) out[k] = p.toArray().map((x) => +x.toFixed(5));
+  return { points: out, boneMap: map };
+}
+const personRig = new Map();
+let personNext = 0;
+async function addRealPerson(id = null, pos = null, name = null, select = true) {
+  id = id || PEOPLE_IDS[personNext++ % PEOPLE_IDS.length];
+  const P = PEOPLE[id], known = personRig.get(id);
+  const armature = { type: 'humanoid', face: 0, mirror: true, ...(known || {}) };
+  const data = { builtin: 'person', person: id, name: name || P.name, armature };
+  const obj = select ? await addAndPlace('model', data, pos) : await addObject('model', data, null, false);
+  if (!known) {
+    const rig = personPoints(obj); personRig.set(id, rig);
+    obj.data = { ...obj.data, armature: { ...armature, ...rig } };
+    await rebuildModelObj(obj);
+    for (const p of obj.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
+    for (const k of keys.values()) for (const p of obj.parts) k[p.nodeId] = pack(nodes.get(p.nodeId));
+    tracksDirty = true;
+  }
+  return obj;
+}
 // things joined to bones (Ctrl+G): the pieces of several things in one model, each where it was
 // data.parts: [{ type: 'model' | 'shape' | 'block', data, m: [16 numbers: where it sits, in the bones' space] }]
 async function comboModel(data) {
@@ -822,10 +910,12 @@ async function buildModel(obj) {
   const box = new THREE.Box3().setFromObject(model);
   const size = box.getSize(new THREE.Vector3());
   const big = Math.max(size.x, size.y, size.z) || 1;
-  const An = obj.data.builtin === 'animal' && ANIMALS[obj.data.animal];
+  const An = obj.data.builtin === 'animal' ? ANIMALS[obj.data.animal] : obj.data.builtin === 'person' && PEOPLE[obj.data.person] && { tall: 2 * PEOPLE[obj.data.person].h / 1.8 };
   const k = An && An.tall ? An.tall / (size.y || 1) : An && An.long ? An.long / Math.max(size.x, size.z, 1e-6) : 2 / (size.y > big * 0.3 ? size.y : big);
-  const holder = new THREE.Group(); holder.scale.setScalar(k);
-  model.position.set(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
+  const C = obj.data.builtin === 'city' && CITY[obj.data.item];
+  const holder = new THREE.Group(); holder.scale.setScalar(obj.data.natural ? 1 : C ? C.k : k);
+  // "natural": kept at its own size and place (the city's streets); everything else stands in the middle, on the floor
+  if (!obj.data.natural) model.position.set(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
   holder.add(model);
   obj.root = new THREE.Group(); obj.root.add(holder);
   let texSize = 0;
@@ -847,7 +937,7 @@ async function buildModel(obj) {
     return;
   }
   const rig = obj.data.rig;
-  const asObject = obj.data.asObject || (arm && (!arm.points || arm.editing));
+  const asObject = obj.data.asObject || obj.data.builtin === 'city' || obj.data.natural || (arm && (!arm.points || arm.editing));
   const scan = asObject ? { kind: 'object', label: '📦 Object', F: new THREE.Quaternion() } : rig && rig.joints ? applyRig(model, rig) : scanModel(model, { texSize });
   // the joint tool can also just change the body type or which way is front
   if (rig && !rig.joints && scan.kind !== 'object') {
@@ -1908,6 +1998,7 @@ function checkClips(from = 0, to = totalFrames() - 1, step = 2) {
 }
 
 let lastTime = performance.now(), playAcc = 0;
+let worldBusy = false; // while a world is being built the screen is not redrawn (much faster)
 function loop(now) {
   requestAnimationFrame(loop);
   const dt = (now - lastTime) / 1000; lastTime = now;
@@ -1924,7 +2015,7 @@ function loop(now) {
   }
   flyStep(dt);
   if (document.body.classList.contains('sculpting')) return;
-  if (!rendering) { const undo = state.playing ? addBreath(state.frame) : null; draw(); if (undo) undo(); }
+  if (!rendering && !worldBusy) { const undo = state.playing ? addBreath(state.frame) : null; draw(); if (undo) undo(); }
 }
 
 // ===========================================================================
@@ -4127,7 +4218,12 @@ $('btnClips').onclick = async () => {
 };
 $('addPixel').onclick = () => addAndPlace('pixel', {});
 const PERSON_COLORS = [['#d9b48f', '#3d4250'], ['#8fa8c8', '#2c3340'], ['#c98f7a', '#40362c'], ['#a3c48f', '#33402c'], ['#c8b4e0', '#3a3348']];
-function addPerson(pos = null, name = null) {
+// a real low-poly person (with hair and clothes); the plain smooth mannequin if the file cannot be loaded
+async function addPerson(pos = null, name = null) {
+  try { const o = await addRealPerson(null, pos, name); toast('🧍 ' + o.name + ' added with a full bone rig. Pick a move, or click a body part to pose it.'); return o; }
+  catch (e) { console.warn('person could not be loaded, using the mannequin', e); return addMannequin(pos, name); }
+}
+function addMannequin(pos = null, name = null) {
   const n = objects.filter((o) => o.data.builtin === 'mannequin').length, [color, accent] = PERSON_COLORS[n % PERSON_COLORS.length];
   return addAndPlace('model', { builtin: 'mannequin', color, accent, name: name || 'Person ' + (n + 1), armature: { type: 'humanoid', face: 0, points: MANNEQUIN_POINTS, mirror: true } }, pos);
 }
@@ -4715,10 +4811,25 @@ async function buildWorld(make, label, noQuestion = false) {
   if (!noQuestion && !await ask(`Build the ${label}? Your characters stay. The blocks you placed are swapped for the world. (Ctrl+Z puts everything back.)`, { yes: '🏗️ Build it', title: label })) return;
   const w = make();
   stop(); pushUndo(); selectNode(null);
-  for (const o of [...objects]) if (o.type === 'block' || o.type === 'build') removeObject(o);
+  for (const o of [...objects]) if (o.type === 'block' || o.type === 'build' || o.data.builtin === 'city' || o.data.world) removeObject(o);
   toast('🏗️ Building…');
+  worldBusy = true;
+  try { await fillWorld(w); } finally { worldBusy = false; }
+  showPlaces(w.places);
+  setSkyTime(w.time, { save: true });
+  editCam.position.fromArray(w.camera.edit); orbit.target.fromArray(w.camera.target); orbit.update();
+  shotCam.position.fromArray(w.camera.shot); shotCam.lookAt(new THREE.Vector3(...w.camera.look));
+  for (const k of keys.values()) if (k.camera) k.camera = pack(shotCam);
+  tracksDirty = true; evaluate(state.frame); drawKeyDots(); refreshFollowList(); changed();
+  toast(`🏗️ ${label} built! Click any house, tree or lamp to move it. Ctrl+Z takes it away.`);
+}
+async function fillWorld(w) {
+  // fetch every model the world uses at the same time (not one after another)
+  const items = new Set();
+  for (const t of w.things) if (t.data) { if (t.data.builtin === 'city') items.add(t.data.item); for (const p of t.data.parts || []) if (p.data.builtin === 'city') items.add(p.data.item); }
+  await Promise.all([...[...items].map((i) => loadCityPiece(i).catch(() => null)), ...(w.realPeople || []).map(([id]) => loadPerson(id).catch(() => null))]);
   for (const t of w.things) {
-    const o = await addObject(t.type, { name: t.name, blocks: t.blocks, lights: t.lights }, null, false);
+    const o = await addObject(t.type, t.data ? { name: t.name, ...t.data } : { name: t.name, blocks: t.blocks, lights: t.lights }, null, false);
     o.root.position.fromArray(t.at); if (t.rot) o.root.rotation.y = t.rot;
     for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
     for (const k of keys.values()) k[o.joints.root] = pack(o.root);
@@ -4756,19 +4867,26 @@ async function buildWorld(make, label, noQuestion = false) {
       for (const k of keys.values()) k[o.joints.root] = pack(o.root);
     }
   }
-  showPlaces(w.places);
-  setSkyTime(w.time, { save: true });
-  editCam.position.fromArray(w.camera.edit); orbit.target.fromArray(w.camera.target); orbit.update();
-  shotCam.position.fromArray(w.camera.shot); shotCam.lookAt(new THREE.Vector3(...w.camera.look));
-  for (const k of keys.values()) if (k.camera) k.camera = pack(shotCam);
-  tracksDirty = true; evaluate(state.frame); drawKeyDots(); refreshFollowList(); changed();
-  toast(`🏗️ ${label} built! Click any house, tree or lamp to move it. Ctrl+Z takes it away.`);
+  // real low-poly people (rigged, with hair and clothes)
+  if (w.realPeople && w.realPeople.length) {
+    toast('🏗️ Adding the people…');
+    for (const [id, at, turn] of w.realPeople) {
+      const o = await addRealPerson(id, null, null, false).catch(() => null); if (!o) continue;
+      o.root.position.fromArray(at); o.root.rotation.y = turn || 0;
+      for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
+      for (const k of keys.values()) k[o.joints.root] = pack(o.root);
+    }
+  }
 }
 $('worldVillage').onclick = () => buildWorld(village, 'Block village');
 $('worldTown').onclick = () => buildWorld(town, 'Obby town');
 $('worldBig').onclick = () => buildWorld(bigVillage, 'Big village');
 $('worldHuge').onclick = () => buildWorld(hugeVillage, 'Huge village');
 $('worldCity').onclick = () => buildWorld(robloxCity, 'Brick City');
+$('worldLow').onclick = () => buildWorld(lowCity, 'Sunny City');
+// 🚗 a real-looking low-poly car (a different one each time)
+let carNext = 0;
+$('addCar').onclick = () => { const item = CARS[carNext++ % CARS.length]; return addAndPlace('model', { builtin: 'city', item, name: CITY[item].name }); };
 // 📍 Go to: jump the working view to a place of the world (inside a building…)
 let worldPlaces = [];
 function showPlaces(list) {
@@ -4836,7 +4954,14 @@ async function load(p) {
   showPlaces(p.places);
   if (!!p.realTextures !== realTexOn) { realTexOn = !!p.realTextures; $('realTex').checked = realTexOn; officialPack = null; if (realTexOn) { try { officialPack = await loadOfficialBlocks(); $('realTexState').textContent = '(on)'; } catch (e) { $('realTexState').textContent = '(no internet)'; } } else $('realTexState').textContent = ''; }
   await useTexturePack(p.texturePack);
-  for (const o of p.objects || []) { try { await addObject(o.type, o.data, o.id, false); } catch (e) { console.error('Could not load', o.type, e); } }
+  // fetch the city's and the people's models all at once, then build everything without redrawing the screen in between
+  worldBusy = true;
+  try {
+    const items = new Set(), folk = new Set();
+    for (const o of p.objects || []) { const d = o.data || {}; if (d.builtin === 'city') items.add(d.item); if (d.builtin === 'person') folk.add(d.person); for (const q of d.parts || []) if (q.data && q.data.builtin === 'city') items.add(q.data.item); }
+    await Promise.all([...[...items].map((i) => loadCityPiece(i).catch(() => null)), ...[...folk].map((i) => loadPerson(i).catch(() => null))]);
+    for (const o of p.objects || []) { try { await addObject(o.type, o.data, o.id, false); } catch (e) { console.error('Could not load', o.type, e); } }
+  } finally { worldBusy = false; }
   for (const [id, t] of Object.entries(p.pose || {})) { const n = nodes.get(id); if (n) unpack(n, t); }
   for (const [f, k] of p.keys || []) keys.set(f, k);
   if (p.sound) p.sounds = [{ data: p.sound.data, name: p.sound.name, start: p.sound.start }]; // version 2 projects
@@ -5096,7 +5221,7 @@ const aiApi = {
   },
   world(name) {
     const n = String(name).toLowerCase();
-    const [make, label] = n.startsWith('c') || n.startsWith('br') ? [robloxCity, 'Brick City'] : n.startsWith('t') ? [town, 'Obby town'] : n.startsWith('h') ? [hugeVillage, 'Huge village'] : n.startsWith('b') ? [bigVillage, 'Big village'] : [village, 'Block village'];
+    const [make, label] = n.startsWith('s') ? [lowCity, 'Sunny City'] : n.startsWith('c') || n.startsWith('br') ? [robloxCity, 'Brick City'] : n.startsWith('t') ? [town, 'Obby town'] : n.startsWith('h') ? [hugeVillage, 'Huge village'] : n.startsWith('b') ? [bigVillage, 'Big village'] : [village, 'Block village'];
     return buildWorld(make, label, true);
   },
   light(kind, at, brightness, color) { return addLight(kind === 'spot' ? 'spot' : 'lamp').then((o) => { if (at) o.root.position.set(at[0], at[1] ?? 2.5, at[2] ?? 0); if (brightness != null) o.root.scale.setScalar(Math.max(0.005, brightness / 3)); if (color) { o.data.color = color; updateLightLook(o); } for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId))); for (const k of keys.values()) k[o.joints.root] = pack(o.root); tracksDirty = true; return o; }); },
@@ -5238,8 +5363,11 @@ $('stContinue').onclick = () => { closeStart(); toast('↻ Your last work is ope
 $('stNewEmpty').onclick = () => freshProject(null).catch(() => null).then((r) => r !== null && toast('New empty animation. Use ➕ Add on the left.'));
 $('stNewStarter').onclick = () => freshProject(generalStarter).catch(() => null).then((r) => r !== null && toast('Two people with full bone rigs. Click one, then pick a move or click a body part to pose it.'));
 async function generalStarter() {
-  const a = await addObject('model', { builtin: 'mannequin', color: PERSON_COLORS[0][0], accent: PERSON_COLORS[0][1], name: 'Person 1', armature: { type: 'humanoid', face: 0, points: MANNEQUIN_POINTS, mirror: true } }, null, false);
-  const b = await addObject('model', { builtin: 'mannequin', color: PERSON_COLORS[1][0], accent: PERSON_COLORS[1][1], name: 'Person 2', armature: { type: 'humanoid', face: 0, points: MANNEQUIN_POINTS, mirror: true } }, null, false);
+  const man = (i) => addObject('model', { builtin: 'mannequin', color: PERSON_COLORS[i][0], accent: PERSON_COLORS[i][1], name: 'Person ' + (i + 1), armature: { type: 'humanoid', face: 0, points: MANNEQUIN_POINTS, mirror: true } }, null, false);
+  // two real low-poly people (free CC0 models); the plain mannequins only if they cannot be loaded
+  const a = await addRealPerson(PEOPLE_IDS[0], null, null, false).catch(() => man(0));
+  const b = await addRealPerson(PEOPLE_IDS[1], null, null, false).catch(() => man(1));
+  personNext = 2;
   a.root.position.set(-0.9, 0, 0); b.root.position.set(0.9, 0, 0);
   for (const o of objects) for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
   shotCam.position.set(0, 1.4, 5.5); shotCam.lookAt(0, 1, 0);
@@ -5256,10 +5384,12 @@ $('stNewMinecraft').onclick = () => freshProject(async () => {
   await buildWorld(village, 'Block village', true);
 }, 'minecraft').catch(() => null).then((r) => r !== null && toast('▦ Minecraft animation: everything Minecraft is in ➕ Add on the left'));
 $('stNewRoblox').onclick = () => freshProject(async () => {
-  const a = await addObject('blocky', { name: 'Noob' }, null, false); a.root.position.set(-0.8, 0, 0);
-  const b = await addObject('blocky', { name: 'Guest' }, null, false); b.root.position.set(0.8, 0, 0);
+  // low-poly people with hair and clothes in a low-poly town (the blocky guys are still in ➕ Add)
+  const a = await addRealPerson(PEOPLE_IDS[2], null, null, false).catch(() => addObject('blocky', { name: 'Noob' }, null, false));
+  const b = await addRealPerson(PEOPLE_IDS[3], null, null, false).catch(() => addObject('blocky', { name: 'Guest' }, null, false));
+  a.root.position.set(-0.8, 0, 0); b.root.position.set(0.8, 0, 0);
   for (const o of objects) for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
-  await buildWorld(town, 'Obby town', true);
+  await buildWorld(lowCity, 'Sunny City', true);
 }, 'roblox').catch(() => null).then((r) => r !== null && toast('◧ Roblox animation: everything Roblox is in ➕ Add on the left'));
 $('stSculpt').onclick = () => { closeStart(); openSculpt(); };
 $('stOpenFile').onclick = () => { closeStart(); $('fileProject').click(); };

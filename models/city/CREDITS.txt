@@ -1,0 +1,11 @@
+The low-poly town (Sunny City) and the Car button. All files are CC0 1.0 (public domain):
+free to use, change and share, no credit needed. We credit the makers anyway, with thanks.
+
+Buildings, towers, cars, trucks, trees, bushes, fence:
+  Kenney (https://www.kenney.nl): City Kit (Commercial), Car Kit, Nature Kit — CC0 1.0.
+  Taken from the optimized copies in the npm package @netforge/asset-library-files
+  (library/lowpoly), whose NOTICE lists these packs and their CC0 licence.
+
+Roads, pavement, grass, fountain, street lamps (the kc-*.glb files and Textures/colormap.png):
+  Kenney, "Starter Kit City Builder", https://github.com/KenneyNL/Starter-Kit-City-Builder
+  (the 3D models are CC0; the kit's code is MIT).
