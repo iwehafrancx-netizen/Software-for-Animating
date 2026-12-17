@@ -2,7 +2,6 @@
 // Uses the browser's built-in video encoder (WebCodecs) — smooth even at 4K,
 // because it never has to keep up with real time. Older browsers use a
 // slower "record the screen" way instead (MediaRecorder).
-import { Muxer, ArrayBufferTarget } from '../lib/mp4-muxer/mp4-muxer.mjs';
 
 export const QUALITIES = [
   { p: 180, label: '180p (tiny file)' }, { p: 360, label: '360p' }, { p: 480, label: '480p' },
@@ -47,6 +46,7 @@ async function pickAudioCodec(sampleRate) {
 
 // job: { W, H, fps, frames, drawFrame(f) → canvas, audio: AudioBuffer|null, onProgress(done, total), isCancelled() }
 export async function exportMP4(job) {
+  const { Muxer, ArrayBufferTarget } = await import('../lib/mp4-muxer/mp4-muxer.mjs'); // fetched only when a video is made
   const { W, H, fps, frames } = job;
   const v = await pickVideoCodec(W, H, fps);
   if (!v) throw new Error('This browser cannot make ' + W + '×' + H + ' videos. Try a smaller size.');

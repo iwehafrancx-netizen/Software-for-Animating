@@ -5,19 +5,8 @@ import * as THREE from 'three';
 import { OrbitControls } from '../lib/addons/controls/OrbitControls.js';
 import { TransformControls } from '../lib/addons/controls/TransformControls.js';
 import { GLTFLoader } from '../lib/addons/loaders/GLTFLoader.js';
-import { FBXLoader } from '../lib/addons/loaders/FBXLoader.js';
-import { OBJLoader } from '../lib/addons/loaders/OBJLoader.js';
-import { MTLLoader } from '../lib/addons/loaders/MTLLoader.js';
-import { ColladaLoader } from '../lib/addons/loaders/ColladaLoader.js';
-import { STLLoader } from '../lib/addons/loaders/STLLoader.js';
-import { PLYLoader } from '../lib/addons/loaders/PLYLoader.js';
-import { ThreeMFLoader } from '../lib/addons/loaders/3MFLoader.js';
-import { TDSLoader } from '../lib/addons/loaders/TDSLoader.js';
 import { TGALoader } from '../lib/addons/loaders/TGALoader.js';
-import { DRACOLoader } from '../lib/addons/loaders/DRACOLoader.js';
-import { KTX2Loader } from '../lib/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from '../lib/addons/libs/meshopt_decoder.module.js';
-import { unzipSync } from '../lib/addons/libs/fflate.module.js';
 import { tex, blockMaterials, TEXTURES, textureThumb, setTexturePack } from './textures.js';
 import { canvasTexture } from './textures.js';
 import { MC_BLOCKS } from './mcblocks.js';
@@ -685,6 +674,13 @@ async function loadModelFile(data) {
   if (data.sculpted) applySculpted(model, data.sculpted);
   return model;
 }
+// the loaders for uploaded 3D files are fetched the first time someone opens one (the page starts faster without them)
+let fileLoaders = null;
+function loadersFor() {
+  const A = '../lib/addons/';
+  return fileLoaders || (fileLoaders = Promise.all(['loaders/FBXLoader.js', 'loaders/OBJLoader.js', 'loaders/MTLLoader.js', 'loaders/ColladaLoader.js', 'loaders/STLLoader.js', 'loaders/PLYLoader.js', 'loaders/3MFLoader.js', 'loaders/TDSLoader.js', 'loaders/DRACOLoader.js', 'loaders/KTX2Loader.js'].map((f) => import(A + f)))
+    .then((m) => Object.assign({}, ...m)).catch((e) => { fileLoaders = null; throw e; }));
+}
 async function loadModelRaw(data) {
   if (data.builtin === 'mannequin') return buildMannequin(data.color, data.accent);
   if (data.builtin === 'combo') return comboModel(data);
@@ -692,6 +688,7 @@ async function loadModelRaw(data) {
   if (data.builtin === 'person') return loadPerson(data.person);
   if (data.builtin === 'city') return loadCityPiece(data.item);
   const fmt = data.format || 'glb';
+  const { FBXLoader, OBJLoader, MTLLoader, ColladaLoader, STLLoader, PLYLoader, ThreeMFLoader, TDSLoader, DRACOLoader, KTX2Loader } = await loadersFor();
   const buf = dataURLToBuffer(data.model);
   const manager = fileManager(data.files);
   const text = () => new TextDecoder().decode(buf);
@@ -4355,6 +4352,7 @@ async function handleFiles(list, preset = null) {
   for (const f of list) {
     if (extOf(f.name) === 'zip') {
       try {
+        const { unzipSync } = await import('../lib/addons/libs/fflate.module.js');
         const all = unzipSync(new Uint8Array(await f.arrayBuffer()));
         for (const [path, bytes] of Object.entries(all)) {
           const name = path.split('/').pop();

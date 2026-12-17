@@ -9,3 +9,7 @@
   Cache-Control: public, max-age=31536000, immutable
 /lib/*
   Cache-Control: public, max-age=604800
+
+# the free 3D models (people, animals, city) never change: let browsers keep them for a week
+/models/*
+  Cache-Control: public, max-age=604800
