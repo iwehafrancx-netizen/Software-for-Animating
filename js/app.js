@@ -106,15 +106,55 @@ function pivotAt(e) {
   const cam = orbit.object; orbit.target.copy(cam.position).addScaledVector(cam.getWorldDirection(_fwd), d);
   return d;
 }
-let wheelPivotAt = 0;
+// Mouse-wheel zoom (the app's own, smooth). Each notch glides toward what is under the mouse, a part of the
+// way there, but never less than a small step: so it does not brake in front of a wall, it keeps going in
+// and through. Zooming out takes bigger steps the farther away you are. The turning point moves along too.
+const zoomGlide = new THREE.Vector3(); let zoomBurst = false, zoomLast = 0, zoomT = 0, zoomSpeed = 0, zoomDir = 0, depthCache = { t: 0, d: null, x: -1, y: -1 };
+function depthUnder(e) { // the same as depthAt, but not worked out again for every tiny trackpad scroll
+  const now = performance.now();
+  if (now - depthCache.t > 90 || Math.abs(e.clientX - depthCache.x) + Math.abs(e.clientY - depthCache.y) > 6) depthCache = { t: now, d: depthAt(e), x: e.clientX, y: e.clientY };
+  return depthCache.d;
+}
 canvas.addEventListener('wheel', (e) => {
   if (fly.on) return;
+  e.preventDefault(); e.stopImmediatePropagation(); // the orbit controls' own jumpy wheel zoom is not used
+  if (!orbit.enabled) return;
   const cam = orbit.object;
-  if (e.deltaY < 0 && performance.now() - wheelPivotAt > 120) { wheelPivotAt = performance.now(); pivotAt(e); }
-  // so close it touches: keep going through ("infinite" zoom)
-  const d = cam.position.distanceTo(orbit.target);
-  if (e.deltaY < 0 && d < 0.01) orbit.target.add(cam.getWorldDirection(_fwd).multiplyScalar(0.3));
-}, { capture: true, passive: true });
+  let dy = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
+  if (e.ctrlKey) dy *= 2.5; // a trackpad pinch
+  const notches = THREE.MathUtils.clamp(-dy / 100, -2, 2); // more than 0 = closer
+  if (!notches) return;
+  if (state.view === 'shot' && !zoomBurst) pushUndo();
+  zoomBurst = true; const now = performance.now();
+  const r = canvas.getBoundingClientRect();
+  _ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(_ndc, cam);
+  const shot = state.view === 'shot'; // the video camera: it moves straight ahead, calmly
+  if (shot) raycaster.ray.direction.copy(cam.getWorldDirection(_fwd));
+  const toPivot = cam.position.distanceTo(orbit.target), d = shot ? null : depthUnder(e);
+  // keep the speed you had while you keep scrolling the same way (it does not brake in front of a wall)
+  const going = now - zoomLast < 400 && Math.sign(notches) === zoomDir ? zoomSpeed * 0.9 : 0;
+  const least = THREE.MathUtils.clamp(toPivot * 0.04, 0.12, 2);
+  let per;
+  if (shot) per = Math.max(Math.min(toPivot, 12) * 0.12, 0.08, going);
+  else if (notches > 0) per = Math.max((d !== null && d > 0 ? d : toPivot) * 0.2, least, going); // d: how far the thing under the mouse is
+  else per = Math.max(Math.max(toPivot, d !== null && d > 0 ? d : 0) * 0.15, least, going);
+  zoomSpeed = per; zoomDir = Math.sign(notches); zoomLast = now;
+  zoomGlide.addScaledVector(raycaster.ray.direction, per * notches);
+}, { capture: true, passive: false });
+// each frame: glide part of the way (about a tenth of a second for the whole move)
+function glideZoom() {
+  const now = performance.now(), dt = Math.min(0.1, (now - (zoomT || now)) / 1000); zoomT = now;
+  if (zoomGlide.lengthSq() > 1e-12) {
+    const cam = orbit.object, k = 1 - Math.exp(-dt / 0.06);
+    const step = zoomGlide.lengthSq() < 1e-8 ? zoomGlide.clone() : zoomGlide.clone().multiplyScalar(k);
+    cam.position.add(step); orbit.target.add(step); zoomGlide.sub(step);
+    orbit.update();
+  } else if (zoomBurst && now - zoomLast > 250) {
+    zoomBurst = false;
+    if (state.view === 'shot') { if (state.autoKey) saveKey(state.frame, ['camera']); else changed(); }
+  }
+}
 canvas.addEventListener('pointerdown', (e) => {
   // left button turns the view: turn around the thing under the mouse
   if (fly.on || e.button !== 0 || !orbit.enabled || gizmo.axis || state.view !== 'free') return;
@@ -172,7 +212,8 @@ function flyStep(dt) {
 }
 // near and far edges follow the zoom, so nothing gets cut off close up or far away
 function fitCamRange(cam, d) {
-  const near = THREE.MathUtils.clamp(d * 0.002, 0.002, 100), far = Math.max(1000, d * 200);
+  // a near edge that is not too tiny keeps far-away things from flickering
+  const near = THREE.MathUtils.clamp(d * 0.008, 0.02, 100), far = Math.max(1000, d * 200);
   if (Math.abs(cam.near - near) / near > 0.2 || cam.far !== far) { cam.near = near; cam.far = far; cam.updateProjectionMatrix(); }
 }
 // back home: show the whole scene (or the starting view when it is empty)
@@ -213,7 +254,7 @@ const ikProxy = new THREE.Object3D(); ikProxy.name = 'ik-target'; editorOnly.add
 
 const groundTex = tex('grassTop').clone();
 groundTex.wrapS = groundTex.wrapT = THREE.RepeatWrapping; groundTex.repeat.set(1000, 1000); groundTex.needsUpdate = true;
-const ground = new THREE.Mesh(new THREE.PlaneGeometry(1000, 1000), new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1 }));
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(1000, 1000), new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 })); // always drawn just under roads and floors laid on it (no flicker)
 ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
 scene.add(ground);
 
@@ -1852,7 +1893,7 @@ function renderShot(x, y, w, h) {
 }
 const _look = new THREE.Vector3();
 function draw() {
-  resize();
+  resize(); glideZoom();
   updateControls();
   // shadows are worked out around what is being looked at
   if (state.view === 'shot') world.follow(_look.set(0, 0, -12).applyQuaternion(shotCam.quaternion).add(shotCam.position)); else world.follow(orbit.target);

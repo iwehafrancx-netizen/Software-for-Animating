@@ -4,6 +4,7 @@
 // a glowing moon, twinkling stars and the Milky Way at night) and blocky (Minecraft: flat colours, square sun, block clouds).
 import * as THREE from 'three';
 import { setNightGlow } from './houses.js';
+const _sd = new THREE.Vector3(), _sr = new THREE.Vector3(), _su = new THREE.Vector3(), _sp = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0); // shadow follow (no new objects every frame)
 
 const C = (h) => new THREE.Color(h);
 // sky colors by how high the sun is (-1 = deep night, 1 = sun straight up)
@@ -171,8 +172,14 @@ export function createSky(scene, { sun, hemi, renderer }) {
     // the shadows follow the part of the world being looked at (a big city has shadows everywhere you go)
     follow(p) {
       if (!world.real) return;
-      sun.target.position.set(p.x, 0, p.z); sun.target.updateMatrixWorld();
-      sun.position.copy(sun.userData.dir || new THREE.Vector3(0, 1, 0)).multiplyScalar(30).add(sun.target.position);
+      // move the shadow picture only in whole shadow-pixel steps, so shadows stay still (no shimmer) when the view moves
+      const dir = _sd.copy(sun.userData.dir || _up).normalize(), cam = sun.shadow.camera;
+      const texel = (cam.right - cam.left) / sun.shadow.mapSize.x;
+      _sr.crossVectors(_up, dir); if (_sr.lengthSq() < 1e-6) _sr.set(1, 0, 0); _sr.normalize(); _su.crossVectors(dir, _sr);
+      _sp.set(p.x, 0, p.z);
+      const u = Math.round(_sp.dot(_sr) / texel) * texel, v = Math.round(_sp.dot(_su) / texel) * texel, w = _sp.dot(dir);
+      sun.target.position.copy(_sr).multiplyScalar(u).addScaledVector(_su, v).addScaledVector(dir, w); sun.target.updateMatrixWorld();
+      sun.position.copy(dir).multiplyScalar(30).add(sun.target.position);
     },
     // hours: any number (it wraps around every 24)
     setTime(hours) {
