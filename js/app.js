@@ -23,6 +23,7 @@ import { bigVillage } from './bigvillage.js';
 import { hugeVillage } from './hugevillage.js';
 import { robloxCity } from './robloxcity.js';
 import { lowCity, CITY, CARS } from './lowcity.js';
+import { buildHouse, KINDS as HOUSE_KINDS } from './houses.js';
 import { skinLook, buildPixelGuy, buildBlockyGuy, setPixelSkin, setBlockyColor, setShirtPicture, applyFace, composeSkin, colorKey, drawBlockyFace } from './characters.js';
 import { EXPRESSIONS, EYES, BROWS, MOUTHS, DEFAULT_FACE, normalizeFace, expressionFace, matchExpression } from './faces.js';
 import { PRESETS, presetsFor, findPreset, FAMILY_LABEL } from './presets.js';
@@ -687,6 +688,7 @@ async function loadModelRaw(data) {
   if (data.builtin === 'animal') return loadAnimal(data.animal);
   if (data.builtin === 'person') return loadPerson(data.person);
   if (data.builtin === 'city') return loadCityPiece(data.item);
+  if (data.builtin === 'house') return buildHouse(data);
   const fmt = data.format || 'glb';
   const { FBXLoader, OBJLoader, MTLLoader, ColladaLoader, STLLoader, PLYLoader, ThreeMFLoader, TDSLoader, DRACOLoader, KTX2Loader } = await loadersFor();
   const buf = dataURLToBuffer(data.model);
@@ -915,9 +917,9 @@ async function buildModel(obj) {
   const An = obj.data.builtin === 'animal' ? ANIMALS[obj.data.animal] : obj.data.builtin === 'person' && PEOPLE[obj.data.person] && { tall: 2 * PEOPLE[obj.data.person].h / 1.8 };
   const k = An && An.tall ? An.tall / (size.y || 1) : An && An.long ? An.long / Math.max(size.x, size.z, 1e-6) : 2 / (size.y > big * 0.3 ? size.y : big);
   const C = obj.data.builtin === 'city' && CITY[obj.data.item];
-  const holder = new THREE.Group(); holder.scale.setScalar(obj.data.natural ? 1 : C ? C.k : k);
+  const holder = new THREE.Group(); holder.scale.setScalar(obj.data.natural || obj.data.builtin === 'house' ? 1 : C ? C.k : k);
   // "natural": kept at its own size and place (the city's streets); everything else stands in the middle, on the floor
-  if (!obj.data.natural) model.position.set(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
+  if (!obj.data.natural && obj.data.builtin !== 'house') model.position.set(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
   holder.add(model);
   obj.root = new THREE.Group(); obj.root.add(holder);
   let texSize = 0;
@@ -939,7 +941,7 @@ async function buildModel(obj) {
     return;
   }
   const rig = obj.data.rig;
-  const asObject = obj.data.asObject || obj.data.builtin === 'city' || obj.data.natural || (arm && (!arm.points || arm.editing));
+  const asObject = obj.data.asObject || obj.data.builtin === 'city' || obj.data.builtin === 'house' || obj.data.natural || (arm && (!arm.points || arm.editing));
   const scan = asObject ? { kind: 'object', label: '📦 Object', F: new THREE.Quaternion() } : rig && rig.joints ? applyRig(model, rig) : scanModel(model, { texSize });
   // the joint tool can also just change the body type or which way is front
   if (rig && !rig.joints && scan.kind !== 'object') {
@@ -4817,7 +4819,7 @@ async function buildWorld(make, label, noQuestion = false) {
   if (!noQuestion && !await ask(`Build the ${label}? Your characters stay. The blocks you placed are swapped for the world. (Ctrl+Z puts everything back.)`, { yes: '🏗️ Build it', title: label })) return;
   const w = make();
   stop(); pushUndo(); selectNode(null);
-  for (const o of [...objects]) if (o.type === 'block' || o.type === 'build' || o.data.builtin === 'city' || o.data.world) removeObject(o);
+  for (const o of [...objects]) if (o.type === 'block' || o.type === 'build' || o.data.builtin === 'city' || o.data.builtin === 'house' || o.data.world) removeObject(o);
   toast('🏗️ Building…');
   worldBusy = true;
   try { await fillWorld(w); } finally { worldBusy = false; }

@@ -1,12 +1,14 @@
 // Sunny City: a big low-poly town (smooth shapes, not blocks), for Roblox-style animations.
 //   · a grid of roads with crossings, street lamps and pavement
-//   · about 30 buildings: shops, offices and tall towers, each facing its street
+//   · about 30 buildings you can walk into (js/houses.js): shops, cafés, offices, flats, hotels and tall towers,
+//     each facing its street, with stairs to every floor and furniture inside
 //   · a park with a fountain and trees
 //   · real-looking cars (sedan, taxi, police car, vans, trucks, ambulance, fire truck) parked and on the road
 //   · low-poly people with hair and clothes, already rigged
 // The models are free CC0 art (Kenney, via the NetForge CC0 library) kept in models/city/ (see CREDITS.txt).
 // Each building, car and tree is its own thing, so it can be clicked, moved and animated.
 import * as THREE from 'three';
+import { KINDS, STOREY } from './houses.js';
 
 // k: how many app units one model unit becomes (people are about 2 units tall)
 export const CITY = {
@@ -45,14 +47,12 @@ function roadPiece(need) {
 }
 
 export function lowCity() {
-  const R = rng(7), things = [], ground = [], people = [];
+  const R = rng(7), things = [], ground = [], people = [], houses = [];
   const half = (N - 1) / 2, X = (i) => (i - half) * T;
   const isRoad = (i, j) => i >= 0 && j >= 0 && i < N && j < N && (i % 4 === 0 || j % 4 === 0);
   const add = (item, at, rot = 0, name = null) => things.push({ type: 'model', name: name || CITY[item].name, at, rot, data: { builtin: 'city', item } });
   // the park: the city block in the middle-left
   const inPark = (i, j) => i > 4 && i < 8 && j > 4 && j < 8;
-  const shops = ['building_c', 'building_e', 'building_a', 'building_b', 'building_h', 'building_d', 'building_f', 'building_g'];
-  const towers = ['skyscraper_a', 'skyscraper_b', 'skyscraper_c'];
   for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
     const x = X(i), z = X(j);
     if (isRoad(i, j)) {
@@ -72,9 +72,16 @@ export function lowCity() {
     // a building on every lot, its front (+z) to the nearest road
     const face = ['S', 'N', 'E', 'W'].find((d) => isRoad(i + DIR[d][0], j + DIR[d][1])) || 'S';
     const rot = { S: 0, N: Math.PI, E: Math.PI / 2, W: -Math.PI / 2 }[face];
+    // every building can be walked into: a door at the front, stairs to every floor, furniture inside
     const centre = (i % 4 === 2 && j % 4 === 2);
-    const item = centre ? towers[(i + j) % 3] : shops[Math.floor(R() * shops.length)];
-    add(item, [x, 0.15, z], rot);
+    const nearPark = Math.abs(i - 6) <= 3 && Math.abs(j - 6) <= 3;
+    const kind = centre ? 'tower' : nearPark && R() < 0.75 ? (R() < 0.5 ? 'shop' : 'cafe') : ['shop', 'cafe', 'office', 'apartments', 'apartments', 'hotel'][Math.floor(R() * 6)];
+    const [f0, f1] = KINDS[kind].floors, floors = f0 + Math.floor(R() * (f1 - f0 + 1));
+    const size = centre ? 9 : 7.6 + Math.round(R() * 2) * 0.4;
+    const seed = 1 + i * 31 + j * 7;
+    const name = KINDS[kind].label;
+    things.push({ type: 'model', name, at: [x, -0.05, z], rot, data: { builtin: 'house', kind, floors, w: size, d: size, seed } });
+    houses.push({ kind, at: [x, z], rot, d: size, floors });
   }
   things.unshift({ type: 'model', name: 'Streets', at: [0, 0, 0], data: { builtin: 'combo', natural: true, parts: ground } });
   // trees along the park and a few on the corners
@@ -105,6 +112,14 @@ export function lowCity() {
     ['Skyscrapers', [X(2) + 20, 30, X(2) + 30], [X(2), 10, X(2)]],
     ['Crossing', [X(8) + 12, 8, X(8) + 12], [X(8), 0, X(8)]],
   ].map(([name, cam, look]) => ({ name, cam, look }));
+  // places inside: stand just inside the front door and look in (local +z is the front)
+  const inside = (h, lx, ly, lz) => { const c = Math.cos(h.rot), s = Math.sin(h.rot); return [+(h.at[0] + lx * c + lz * s).toFixed(2), ly, +(h.at[1] - lx * s + lz * c).toFixed(2)]; };
+  const near = (k) => houses.filter((h) => h.kind === k).sort((a, b) => Math.hypot(...a.at) - Math.hypot(...b.at))[0];
+  for (const [label, k] of [['Inside a café', 'cafe'], ['Inside a shop', 'shop'], ['Inside a flat', 'apartments'], ['Office floor', 'office'], ['Tower lobby', 'tower']]) {
+    const h = near(k); if (!h) continue;
+    const up = k === 'office' ? STOREY : 0;
+    places.push({ name: label, cam: inside(h, 1.2, up + 1.85, h.d / 2 - 0.7), look: inside(h, 0.2, up + 1.1, -h.d / 2 + 1.5) });
+  }
   return {
     things, realPeople: people, places, time: 14,
     camera: { edit: [14, 12, 24], target: [0, 1, -2], shot: [0, 2.2, 10], look: [0, 1.2, 0] },

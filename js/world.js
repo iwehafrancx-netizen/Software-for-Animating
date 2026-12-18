@@ -3,6 +3,7 @@
 // Two looks: "realistic" (General and Roblox: light scattered by the air like the real sky, soft clouds,
 // a glowing moon, twinkling stars and the Milky Way at night) and blocky (Minecraft: flat colours, square sun, block clouds).
 import * as THREE from 'three';
+import { setNightGlow } from './houses.js';
 
 const C = (h) => new THREE.Color(h);
 // sky colors by how high the sun is (-1 = deep night, 1 = sun straight up)
@@ -247,6 +248,7 @@ export function createSky(scene, { sun, hemi, renderer }) {
     hemi.color.copy(skyC.clone().lerp(new THREE.Color('#5a6680'), night));
     hemi.groundColor.set('#5a5246').multiplyScalar(0.25 + 0.75 * day);
     hemi.intensity = 0.4 + 0.85 * day + 0.35 * (1 - day) * (1 - night); // a little light stays in the air at dusk
+    setNightGlow(1 - smooth(-0.1, 0.12, y)); // lit windows in the town at dusk and night
     // haze colour near the ground (also the fog colour)
     realFogColor.setRGB(0.62 + 0.3 * warm, 0.72 + 0.05 * warm, 0.86 - 0.25 * warm).multiplyScalar(0.08 + 0.92 * day).lerp(new THREE.Color('#0b1222'), night * 0.9);
   };
