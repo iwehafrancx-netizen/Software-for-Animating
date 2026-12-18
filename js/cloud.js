@@ -61,8 +61,10 @@ async function refreshIfNeeded() {
 }
 
 // ---- accounts ----
+// where links in emails (and Google) send people back to: this very page
+const backHere = () => encodeURIComponent(location.origin + location.pathname);
 export async function signUp(email, password) {
-  const j = await call('/auth/v1/signup', { method: 'POST', body: { email, password }, auth: false });
+  const j = await call('/auth/v1/signup?redirect_to=' + backHere(), { method: 'POST', body: { email, password }, auth: false });
   // with "confirm email" on, there is no session yet: the person must click the link in the email first
   if (j && j.access_token) return { user: keep(j), confirm: false };
   return { user: null, confirm: true };
@@ -75,7 +77,11 @@ export async function signOut() {
   setSession(null);
 }
 export async function resetPassword(email) {
-  await call('/auth/v1/recover', { method: 'POST', body: { email }, auth: false });
+  await call('/auth/v1/recover?redirect_to=' + backHere(), { method: 'POST', body: { email }, auth: false });
+}
+// after a "forgot password" link: choose the new password
+export async function setPassword(password) {
+  await call('/auth/v1/user', { method: 'PUT', body: { password } });
 }
 // ---- Continue with Google / Apple ----
 // which ways to sign in are switched on in the Supabase project (Authentication → Sign In / Providers)
@@ -86,8 +92,7 @@ export async function providers() {
 }
 // go to Google's (or Apple's) sign-in page; it comes back here with #access_token=… in the address
 export function signInWith(provider) {
-  const back = location.origin + location.pathname;
-  location.href = `${URL_}/auth/v1/authorize?provider=${provider}&redirect_to=${encodeURIComponent(back)}`;
+  location.href = `${URL_}/auth/v1/authorize?provider=${provider}&redirect_to=${backHere()}`;
 }
 // coming back with an error instead (#error_description=…)
 export function readAuthError() {
@@ -96,14 +101,15 @@ export function readAuthError() {
   history.replaceState(null, '', location.pathname);
   return msg.replace(/\+/g, ' ');
 }
-// coming back from the email link (#access_token=… in the address)
+// coming back from Google or an email link (#access_token=… in the address).
+// Gives the person, plus how they came: 'recovery' (forgot password), 'signup' (confirm email) or '' (Google / Apple)
 export function readSessionFromURL() {
   if (!location.hash.includes('access_token=')) return null;
-  const p = new URLSearchParams(location.hash.slice(1));
+  const p = new URLSearchParams(location.hash.slice(1)); const via = p.get('type') || '';
   const j = { access_token: p.get('access_token'), refresh_token: p.get('refresh_token'), expires_in: +p.get('expires_in') || 3600 };
   history.replaceState(null, '', location.pathname + location.search);
   setSession({ ...j, expires_at: Math.floor(Date.now() / 1000) + j.expires_in, user: null });
-  return call('/auth/v1/user').then((u) => { session.user = u; setSession(session); return user(); });
+  return call('/auth/v1/user').then((u) => { session.user = u; setSession(session); return { ...user(), via }; });
 }
 
 // ---- projects ----

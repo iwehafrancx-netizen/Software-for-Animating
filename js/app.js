@@ -5592,7 +5592,11 @@ function updateCloudButton() {
 }
 cloud.onAuthChange(() => { updateCloudButton(); if (!$('cloudModal').hidden) drawCloud(); });
 function cloudMsg(t, id = 'cloudMsg') { $(id).textContent = t; }
-function openCloud() { $('cloudModal').hidden = false; drawCloud(); }
+function openCloud() {
+  $('cloudModal').hidden = false; drawCloud();
+  // only show Apple when it is switched on in Supabase (Google always shows, and explains itself if it is off)
+  if (cloud.cloudReady()) cloud.providers().then((on) => { $('cloudApple').hidden = !on.apple; }).catch(() => {});
+}
 async function drawCloud() {
   const ready = cloud.cloudReady(), u = cloud.user();
   $('cloudOff').hidden = ready; $('cloudSignIn').hidden = !ready || !!u; $('cloudIn').hidden = !ready || !u;
@@ -5664,6 +5668,13 @@ $('cloudForgot').onclick = async () => {
   const em = $('cloudEmail').value.trim(); if (!em) return cloudMsg('Type your email first.');
   try { await cloud.resetPassword(em); cloudMsg('If that email has an account, a link to set a new password is on its way.'); } catch (er) { cloudMsg(er.message); }
 };
+$('cloudNewPw').onsubmit = async (e) => {
+  e.preventDefault(); const pw = $('cloudNewPass').value;
+  if (pw.length < 6) return cloudMsg('Use at least 6 letters or numbers.', 'cloudMsg3');
+  cloudMsg('Saving…', 'cloudMsg3');
+  try { await cloud.setPassword(pw); $('cloudNewPass').value = ''; $('cloudNewPw').hidden = true; cloudMsg('', 'cloudMsg3'); toast('🔑 New password saved'); }
+  catch (er) { cloudMsg(er.message, 'cloudMsg3'); }
+};
 $('cloudSignOut').onclick = async () => { await cloud.signOut().catch(() => {}); cloudId = null; toast('Signed out'); };
 $('cloudSave').onclick = async () => {
   const name = $('cloudName').value.trim() || 'My animation'; $('cloudName').value = name;
@@ -5697,7 +5708,11 @@ async function start() {
   drawKeyDots(); setFrame(state.frame); updatePip(); updateUndoButtons(); updateSoundUI(); refreshFollowList();
   let showStart = true; try { showStart = localStorage.getItem('blocky-start-hide') !== '1'; } catch (e) { /* ignore */ }
   { const bad = cloud.readAuthError(); if (bad) tell('Sign-in did not work: ' + bad); }
-  cloud.readSessionFromURL()?.then?.((u) => { if (u) toast('☁️ Signed in as ' + u.email); }).catch(() => {});
+  cloud.readSessionFromURL()?.then?.((u) => {
+    if (!u) return;
+    if (u.via === 'recovery') { closeStart(); openCloud(); $('cloudNewPw').hidden = false; $('cloudNewPass').focus(); return; }
+    toast('☁️ Signed in as ' + u.email);
+  }).catch((er) => tell('Sign-in did not work: ' + er.message));
   updateCloudButton();
   let toured = true; try { toured = localStorage.getItem('blocky-tour-done') === '1'; } catch (e) { /* ignore */ }
   if (!toured) setTimeout(() => runTour(() => { if (showStart) openStart(); }), 600); // first visit: the tour, then the start screen

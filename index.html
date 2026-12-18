@@ -831,6 +831,12 @@
       </div>
       <p id="cloudMsg" class="soft" role="status"></p>
     </form>
+    <form id="cloudNewPw" hidden>
+      <p><b>Choose a new password</b></p>
+      <label class="field"><span>New password</span><input type="password" id="cloudNewPass" autocomplete="new-password" minlength="6" required></label>
+      <div class="row-buttons"><button type="submit" class="green">Save new password</button></div>
+      <p id="cloudMsg3" class="soft" role="status"></p>
+    </form>
     <div id="cloudIn" hidden>
       <p class="soft">Signed in as <b id="cloudWho"></b> · <button id="cloudSignOut" class="link">Sign out</button></p>
       <div class="row-buttons">
