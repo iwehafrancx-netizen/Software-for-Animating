@@ -124,48 +124,48 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--yellow); }
 #btnGroup, #btnUngroup { flex-basis: 100%; }
 
 /* ---------- timeline ---------- */
-#timeline { background: #141417; padding: 10px 12px 8px; position: relative; container-type: inline-size; }
-.tl-row { display: flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; }
+#timeline { background: #141417; padding: 6px 10px 5px; position: relative; container-type: inline-size; }
+.tl-row { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } /* one thin row, never a second line */
 .tl-row::-webkit-scrollbar { display: none; }
 .tl-row > * { flex-shrink: 0; }
-.tl-row button { min-height: 34px; padding: 6px 10px; }
-#frameLabel { padding: 7px 10px !important; }
+.tl-row button { min-height: 28px; padding: 3px 8px; font-size: 13px; }
+#frameLabel { padding: 4px 8px !important; }
 /* the grip on top of the timeline: drag it to make the timeline taller or shorter */
 #tlGrip { position: absolute; left: 0; right: 0; top: -4px; height: 12px; cursor: ns-resize; z-index: 3; touch-action: none; display: flex; justify-content: center; align-items: center; }
 #tlGrip span { width: 54px; height: 5px; border-radius: 3px; background: #3a3a42; }
 #tlGrip:hover span, #tlGrip.on span { background: var(--key); }
-#tlToggle { font-size: 16px; padding: 6px 10px; }
+#tlToggle { font-size: 14px; padding: 3px 8px; }
 #timeline.closed #tlScroll, #timeline.nolanes #lanes { display: none; }
 #timeline.closed #tlToggle { transform: rotate(180deg); }
 /* when the timeline is narrow, buttons show only their picture (the words are in the tooltip) */
-@container (max-width: 1260px) { .tl-row .lbl { display: none; } .key-sel #keySelInfo { font-size: 13px; } }
+@container (max-width: 1500px) { .tl-row .lbl { display: none; } .key-sel #keySelInfo { font-size: 13px; } }
 @container (max-width: 760px) { .zoom-seg #zoomLabel, #frameLabel .tot { display: none; } #frameLabel { font-size: 13px; min-width: 0; } .tl-row { gap: 5px; } }
 @container (max-width: 420px) { #pip .lbl { display: none; } }
-.transport button { padding: 8px 10px; }
-.transport .play { min-width: 92px; background: var(--green); }
-#frameLabel { min-width: 130px; text-align: center; font-weight: 800; font-size: 14px; background: var(--panel); padding: 8px 10px; border-radius: 6px; white-space: nowrap; }
+.transport button { padding: 3px 8px; }
+.transport .play { min-width: 76px; background: var(--green); }
+#frameLabel { min-width: 110px; text-align: center; font-weight: 800; font-size: 13px; background: var(--panel); padding: 4px 8px; border-radius: 6px; white-space: nowrap; }
 #settingsPop {
   position: absolute; right: 12px; bottom: calc(100% - 4px); background: var(--panel2); padding: 12px; border-radius: 8px;
   display: flex; flex-direction: column; gap: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.5); z-index: 5;
 }
-#tlScroll { margin-top: 8px; overflow-x: auto; overflow-y: hidden; border-radius: 6px; scrollbar-width: thin; scrollbar-color: #55555f transparent; }
+#tlScroll { margin-top: 5px; overflow-x: auto; overflow-y: hidden; border-radius: 6px; scrollbar-width: thin; scrollbar-color: #55555f transparent; }
 #tlInner { position: relative; width: 100%; }
-#track { position: relative; height: 58px; border-radius: 6px; background: var(--panel); cursor: crosshair; touch-action: none; overflow: hidden; }
+#track { position: relative; height: 44px; border-radius: 6px; background: var(--panel); cursor: crosshair; touch-action: none; overflow: hidden; }
 #ruler { position: absolute; left: 0; right: 0; top: 0; height: 18px; background: #1c1c20; cursor: ew-resize; }
 #boxSel { position: absolute; top: 18px; bottom: 0; background: rgba(79,209,255,.18); border: 1px solid #4fd1ff; pointer-events: none; z-index: 4; }
 .zoom-seg { align-items: center; }
-.zoom-seg button { min-height: 32px; padding: 5px 9px; font-size: 13px; }
+.zoom-seg button { min-height: 28px; padding: 3px 7px; font-size: 13px; }
 #zoomLabel { font-size: 13px; font-weight: 700; min-width: 34px; text-align: center; }
 #trackIn { position: absolute; inset: 0 12px; pointer-events: none; }
 #ticks, #keyDots { position: absolute; inset: 0; pointer-events: none; }
 .tick { position: absolute; top: 0; bottom: 0; border-left: 2px solid #3a3a42; font-size: 11px; color: #aab; padding-left: 3px; line-height: 17px; white-space: nowrap; }
 .tick.minor { top: 10px; bottom: auto; height: 8px; border-left: 1px solid #3a3a42; }
 .tick.frame { border-left-color: #33333a; color: #8a8a94; }
-.keydot { position: absolute; top: 28px; width: 10px; height: 10px; margin-left: -5px; background: #55555f; border-radius: 50%; }
-.keydot.mine { background: var(--key); border: 2px solid #222; width: 14px; height: 14px; margin-left: -7px; top: 26px; z-index: 1; }
+.keydot { position: absolute; top: 24px; width: 10px; height: 10px; margin-left: -5px; background: #55555f; border-radius: 50%; }
+.keydot.mine { background: var(--key); border: 2px solid #222; width: 14px; height: 14px; margin-left: -7px; top: 22px; z-index: 1; }
 .keydot.cut::after { content: '✂'; position: absolute; top: -15px; left: -3px; font-size: 11px; color: var(--text, #ddd); }
-.keydot.move { background: var(--key); width: 6px; height: 6px; margin-left: -3px; top: 30px; opacity: .8; }
-.facedot { position: absolute; top: 45px; width: 8px; height: 8px; margin-left: -4px; background: var(--pink); transform: rotate(45deg); }
+.keydot.move { background: var(--key); width: 6px; height: 6px; margin-left: -3px; top: 26px; opacity: .8; }
+.facedot { position: absolute; top: 35px; width: 8px; height: 8px; margin-left: -4px; background: var(--pink); transform: rotate(45deg); }
 #playhead { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1px; background: #ff4d4d; pointer-events: none; }
 #playhead::before { content: ""; position: absolute; top: 0; left: -6px; border: 7px solid transparent; border-top: 9px solid #ff4d4d; }
 
@@ -221,8 +221,11 @@ details.sub[open] { display: flex; flex-direction: column; gap: 6px; }
 #beatMarks { position: absolute; inset: 0; pointer-events: none; }
 .beat { position: absolute; bottom: 0; height: 9px; width: 2px; margin-left: -1px; background: #4fd1ff; opacity: .7; }
 .beat.bar { height: 14px; opacity: 1; }
-#lanes { display: flex; flex-direction: column; gap: 3px; margin-top: 4px; }
-.lane { position: relative; height: 22px; border-radius: 8px; background: #1c1c20; touch-action: none; }
+#lanes { display: flex; flex-direction: column; gap: 3px; margin-top: 3px; }
+/* a sound or words row only shows once it has something in it */
+#timeline:not(.has-audio) #audioLane, #timeline:not(.has-text) #textLane { display: none; }
+#timeline:not(.has-audio):not(.has-text) #lanes { display: none; }
+.lane { position: relative; height: 20px; border-radius: 8px; background: #1c1c20; touch-action: none; }
 .laneIn { position: absolute; inset: 0 12px; }
 .lane-empty { position: absolute; left: 14px; top: 4px; font-size: 11px; color: #6f6f78; pointer-events: none; white-space: nowrap; overflow: hidden; right: 8px; text-overflow: ellipsis; }
 .clip { position: absolute; top: 2px; height: 18px; line-height: 10px; min-width: 8px; border-radius: 6px; font-size: 11px; font-weight: 700; color: #111; padding: 2px 6px;
@@ -551,7 +554,7 @@ body[data-mode=roblox] [data-for]:not([data-for~=roblox]) { display: none !impor
 .arm-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 @media (max-width: 520px) { .arm-choices { grid-template-columns: 1fr; } }
 .tl-len { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--soft); white-space: nowrap; }
-.tl-len input { width: 62px; min-height: 30px; padding: 3px 6px; }
+.tl-len input { width: 56px; min-height: 26px; padding: 2px 6px; }
 @media (max-width: 760px) { #tlMore { display: none; } .tl-len input { width: 52px; } }
 
 /* all mobs picker */

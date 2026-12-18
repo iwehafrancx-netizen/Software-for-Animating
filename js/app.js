@@ -206,7 +206,7 @@ editorOnly.add(grid);
 const pathGroup = new THREE.Group(); editorOnly.add(pathGroup);
 const selBoxes = new THREE.Group(); editorOnly.add(selBoxes);
 // rig controls (see 'Rig controls' below)
-const ctl = { show: true, ik: null, byObj: new Map() };
+const ctl = { show: false, ik: null, byObj: new Map() }; // the old pose boxes stay off: parts are posed like in Blender (click, then turn or move)
 const ctlGroup = new THREE.Group(); ctlGroup.name = 'rig-controls'; editorOnly.add(ctlGroup);
 const ikProxy = new THREE.Object3D(); ikProxy.name = 'ik-target'; editorOnly.add(ikProxy);
 
@@ -1527,8 +1527,82 @@ function setMode(mode) {
   if (ctl && ctl.ik && mode !== 'translate' && selected) { ctl.ik = null; gizmo.attach(nodes.get(selected.nodeId)); }
   gizmo.setMode(mode);
   gizmo.setSpace(mode === 'translate' || multi.length ? 'world' : 'local');
-  for (const [id, m] of [['modeMove', 'translate'], ['modeTurn', 'rotate'], ['modeSize', 'scale']]) $(id).classList.toggle('on', m === mode);
+  for (const [id, m] of [['modeMove', 'translate'], ['modeTurn', 'rotate']]) $(id).classList.toggle('on', m === mode);
+  placeHandle();
   updateHint();
+}
+// ---- Move and Turn on a body part: the handles sit on the joint that was clicked (every character, every mode) ----
+//   🔄 Turn: the coloured rings sit on the joint (shoulder, elbow, wrist, knee, neck…) and turn that part
+//   ✋ Move: the arrows sit on the joint too —
+//       a hand or foot: it goes where you drag it and the elbow or knee bends by itself
+//       an elbow or knee: the upper arm or thigh swings so the elbow or knee goes where you drag (the hand or foot comes along)
+//       the hips: the body moves and the feet stay on the ground
+//       any other part (head, chest, shoulder…): the whole character moves
+const moveProxy = new THREE.Object3D(); moveProxy.name = 'move-handle'; editorOnly.add(moveProxy);
+let moveJob = null;
+function pickedPart() {
+  if (!selected || multi.length || drawingPath) return null;
+  const o = selObj(); if (!o || !o.joints || !isCharacter(o) || selected.nodeId === o.joints.root) return null;
+  const name = Object.keys(o.joints).find((k) => o.joints[k] === selected.nodeId);
+  return name ? { o, name } : null;
+}
+function placeHandle() {
+  moveJob = null;
+  const pp = pickedPart(); if (!pp) return;
+  const { o, name } = pp, node = nodes.get(o.joints[name]);
+  if (gizmo.mode !== 'translate') { if (gizmo.object !== node && !ctl.ik) gizmo.attach(node); return; }
+  const chains = limbChains(o);
+  const side = name.replace(/^(hand|foot|paw)/, '');
+  const endOf = /^(hand|foot|paw)/.test(name) ? chains.find((c) => c.chain[1] === 'forearm' + side || c.chain[1] === 'shin' + side) : null;
+  const mid = chains.find((c) => c.chain[1] === name);
+  node.updateWorldMatrix(true, false);
+  if (endOf) {
+    const L = nodes.get(o.joints[endOf.chain[1]]); L.updateWorldMatrix(true, false);
+    moveJob = { kind: 'ik', c: endOf, o }; moveProxy.position.copy(endOf.tip).applyMatrix4(L.matrixWorld);
+  } else if (mid) {
+    moveJob = { kind: 'pole', c: mid, o }; node.getWorldPosition(moveProxy.position);
+  } else if (name === 'body') {
+    moveJob = { kind: 'hips', o }; node.getWorldPosition(moveProxy.position);
+  } else {
+    moveJob = { kind: 'whole', o }; node.getWorldPosition(moveProxy.position);
+  }
+  moveProxy.quaternion.identity(); moveProxy.updateMatrixWorld(true);
+  gizmo.attach(moveProxy); gizmo.setSpace('world');
+}
+// the arms and legs of a character (upper bone, lower bone and where the hand or foot is), for moving a hand, foot, elbow or knee
+function limbChains(o) {
+  return controlSpecs(o).filter((c) => c.shape === 'box' && c.chain && o.joints[c.chain[0]] && o.joints[c.chain[1]])
+    .map((c) => ({ ...c, o, tip: jointTip(o, c.chain[1]) }));
+}
+function startMoveJob() {
+  const j = moveJob; if (!j || gizmo.object !== moveProxy) return;
+  const root = nodes.get(j.o.joints.root);
+  j.start = moveProxy.position.clone(); j.rootPos = root.position.clone();
+  j.pins = j.kind === 'hips' ? footPins(j.o) : null;
+  if (j.kind === 'pole') { const U = nodes.get(j.o.joints[j.c.chain[0]]); U.updateWorldMatrix(true, false); j.q0 = U.quaternion.clone(); }
+}
+function runMoveJob() {
+  const j = moveJob; if (!j || !j.start || gizmo.object !== moveProxy) return false;
+  if (j.kind === 'ik') solveIK(j.c, moveProxy.position);
+  else if (j.kind === 'pole') {
+    // swing the upper bone from where it was, so its end (the elbow or knee) points at the handle
+    const U = nodes.get(j.o.joints[j.c.chain[0]]), L = nodes.get(j.o.joints[j.c.chain[1]]);
+    U.quaternion.copy(j.q0); U.updateWorldMatrix(true, true);
+    const A = U.getWorldPosition(new THREE.Vector3()), B = L.getWorldPosition(new THREE.Vector3());
+    const from = B.sub(A), to = moveProxy.position.clone().sub(A);
+    if (from.lengthSq() > 1e-10 && to.lengthSq() > 1e-10) {
+      const q = new THREE.Quaternion().setFromUnitVectors(from.normalize(), to.normalize());
+      const wq = U.getWorldQuaternion(new THREE.Quaternion()), pq = U.parent.getWorldQuaternion(new THREE.Quaternion());
+      U.quaternion.copy(pq.invert().multiply(q.multiply(wq))); U.updateWorldMatrix(false, true);
+    }
+  }
+  else {
+    const root = nodes.get(j.o.joints.root), par = root.parent; par.updateWorldMatrix(true, false);
+    const a = par.worldToLocal(j.start.clone()), b = par.worldToLocal(moveProxy.position.clone());
+    root.position.copy(j.rootPos).add(b.sub(a)); root.updateWorldMatrix(false, true);
+    if (j.pins) keepFeet(j.pins);
+  }
+  return true;
 }
 
 const CHILD = { body: 'head', armL: 'forearmL', armR: 'forearmR', legL: 'shinL', legR: 'shinR' };
@@ -1571,14 +1645,14 @@ canvas.addEventListener('pointerup', (e) => {
   if (rw.obj) return; // the rig steps handle their own clicks
   if (jt.mode && jtObj()) {
     // the joint tool waits for a click on the model
-    const obj = jtObj(), list = []; obj.root.traverse((m) => { if (m.isMesh) { if (m.isSkinnedMesh) m.boundingSphere = null; m.boundingBox = null; list.push(m); } });
+    const obj = jtObj(), list = []; obj.root.traverse((m) => { if (m.isMesh) { if (m.isSkinnedMesh) { m.boundingSphere = null; m.boundingBox = null; } list.push(m); } });
     const h = raycaster.intersectObjects(list, false)[0];
     if (h) jointToolClick(h); else toast('Click on the model itself');
     return;
   }
   if (ctlClick(e)) return; // a rig control (ring, box, arrows) was clicked
   const targets = [];
-  scene.traverse((o) => { if (o.isMesh && o.userData.pick && isShown(o)) { if (o.isSkinnedMesh) o.boundingSphere = null; o.boundingBox = null; targets.push(o); } });
+  scene.traverse((o) => { if (o.isMesh && o.userData.pick && isShown(o)) { if (o.isSkinnedMesh) { o.boundingSphere = null; o.boundingBox = null; } targets.push(o); } });
   const hits = raycaster.intersectObjects(targets, false);
   const hit = hits.find((h) => h.object.userData.boneShape) || hits[0]; // bones are seen through things, so they are clicked first
   if (!hit) { if (!e.shiftKey) selectNode(null); return; }
@@ -1618,12 +1692,13 @@ canvas.addEventListener('pointerup', (e) => {
 // moving several things together
 let groupStart = null;
 gizmo.addEventListener('mouseDown', () => {
+  startMoveJob();
   if (!multi.length) return;
   groupPivot.updateMatrixWorld(true);
   groupStart = { inv: groupPivot.matrixWorld.clone().invert(), mats: selObjs().map((o) => [o, o.root.matrix.clone()]) };
 });
 gizmo.addEventListener('objectChange', () => {
-  if (ctl.ik && gizmo.object === ikProxy) { solveIK(ctl.ik, ikProxy.position); return; }
+  if (runMoveJob()) return;
   if (!multi.length || !groupStart) return;
   groupPivot.updateMatrixWorld(true);
   const delta = groupPivot.matrixWorld.clone().multiply(groupStart.inv);
@@ -1636,6 +1711,7 @@ gizmo.addEventListener('dragging-changed', (e) => {
     groupStart = null;
     if (state.autoKey) { saveKey(); firstKeyHint(); } else changed();
     if (multi.length) placePivot();
+    if (moveJob) placeHandle(); // the arrows go to where the joint is now
   }
 });
 orbit.addEventListener('start', () => { if (state.view === 'shot') pushUndo(); });
@@ -1742,8 +1818,8 @@ function updateHint() {
   else {
     const obj = selObj();
     const name = selected.objId === 'camera' ? 'camera' : (obj && obj.parts.find((p) => p.nodeId === selected.nodeId) || {}).label || 'it';
-    const how = gizmo.mode === 'rotate' ? 'drag the colored rings to turn' : gizmo.mode === 'scale' ? 'drag the boxes to resize' : 'drag the arrows to move';
-    if (posingPart()) t = `Picked: ${name.replace('🦴 ', '')} — drag its box to turn it · drag a hand or foot box and the arm or leg follows` + (selected.nodeId === obj.joints.body ? ' · drag the hips box to lower or raise the body (Alt+drag turns it)' : '');
+    const how = gizmo.mode === 'rotate' ? 'drag the colored rings to turn' : 'drag the arrows to move';
+    if (pickedPart()) t = `Picked: ${name.replace('🦴 ', '')} — ` + (gizmo.mode === 'translate' ? 'drag the arrows to move it' : 'drag the rings to turn it') + ' · 🔄 Turn (R) · ✋ Move (G)';
     else t = `Picked: ${name.replace('🦴 ', '')} — ${how}`;
   }
   $('hint').textContent = t;
@@ -1789,7 +1865,8 @@ function draw() {
     const v = viewRect(); renderShot(v.x, v.y, v.w, v.h);
   } else {
     editorStuff(true);
-    { const pp = posingPart(); if (pp || !gizmo.object) gizmoHelper.visible = false; gizmo.enabled = !pp && !state.playing; }
+    { const pp = !!pickedPart(); if (!gizmo.object) gizmoHelper.visible = false; gizmo.enabled = !state.playing;
+      const sz = pp ? 0.6 : 0.85; if (gizmo.size !== sz) gizmo.setSize(sz); } // smaller handles on a body part
     renderer.setViewport(0, 0, w, h);
     renderer.render(scene, editCam);
     if (!$('pip').hidden) {
@@ -1810,13 +1887,13 @@ const axisBall = $('axisBall'), abx = axisBall.getContext('2d');
 const AXES = [['X', [1, 0, 0], '#ff3352'], ['Y', [0, 1, 0], '#8bdc00'], ['Z', [0, 0, 1], '#2890ff']];
 let abSpots = [], abDrag = null, abAnim = null;
 function drawAxisBall() {
-  const hide = state.view === 'shot' || !!rw.obj || fly.on || rendering;
+  const hide = rendering;
   if (axisBall.hidden !== hide) axisBall.hidden = hide;
   if (hide) return;
   const pr = Math.min(window.devicePixelRatio || 1, 2), S = 100;
   if (axisBall.width !== S * pr) { axisBall.width = axisBall.height = S * pr; }
   abx.setTransform(pr, 0, 0, pr, 0, 0); abx.clearRect(0, 0, S, S);
-  const inv = editCam.quaternion.clone().invert(), c = S / 2, R = 34;
+  const inv = activeCam().quaternion.clone().invert(), c = S / 2, R = 34;
   const spots = [];
   for (const [name, v, col] of AXES) for (const sgn of [1, -1]) {
     const p = new THREE.Vector3(...v).multiplyScalar(sgn).applyQuaternion(inv);
@@ -1831,15 +1908,20 @@ function drawAxisBall() {
   }
   abSpots = spots;
 }
+function abDone() { if (state.view === 'shot') { if (state.autoKey) saveKey(state.frame, ['camera']); else changed(); } }
 function abLookAlong(dir) { // put the camera on that side of what it looks at, keeping the distance
-  const t = orbit.target.clone(), dist = editCam.position.distanceTo(t);
+  const cam = activeCam();
+  if (fly.on) { // walking and flying: just look the other way along that line, from where you stand
+    const to = cam.position.clone().sub(dir); if (Math.abs(dir.y) > 0.999) cam.up.set(0, 0, -Math.sign(dir.y)); cam.lookAt(to); cam.up.set(0, 1, 0); return;
+  }
+  const t = orbit.target.clone(), dist = cam.position.distanceTo(t);
   const to = dir.clone(); if (Math.abs(to.y) > 0.999) to.z += 0.0005; to.normalize();
-  const from = editCam.position.clone().sub(t).normalize(), t0 = performance.now();
+  const from = cam.position.clone().sub(t).normalize(), t0 = performance.now();
   abAnim = () => {
     const k = Math.min(1, (performance.now() - t0) / 260), e = k * k * (3 - 2 * k);
     const q = new THREE.Quaternion().setFromUnitVectors(from, to), d = from.clone().applyQuaternion(new THREE.Quaternion().slerp(q, e));
-    editCam.position.copy(t).addScaledVector(d, dist); editCam.lookAt(t); orbit.update();
-    if (k >= 1) abAnim = null;
+    cam.position.copy(t).addScaledVector(d, dist); cam.lookAt(t); orbit.update();
+    if (k >= 1) { abAnim = null; abDone(); }
   };
 }
 axisBall.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); abDrag = { x: e.clientX, y: e.clientY, moved: false }; axisBall.setPointerCapture(e.pointerId); });
@@ -1848,16 +1930,21 @@ axisBall.addEventListener('pointermove', (e) => {
   const dx = e.clientX - abDrag.x, dy = e.clientY - abDrag.y;
   if (!abDrag.moved && Math.hypot(dx, dy) < 3) return;
   abDrag.moved = true; abDrag.x = e.clientX; abDrag.y = e.clientY; abAnim = null;
+  const cam = activeCam();
+  if (fly.on) { // walking and flying: turn the head
+    const eu = new THREE.Euler().setFromQuaternion(cam.quaternion, 'YXZ');
+    eu.y -= dx * 0.012; eu.x = Math.max(-1.55, Math.min(1.55, eu.x - dy * 0.012)); cam.quaternion.setFromEuler(eu); return;
+  }
   // turn around what the view looks at: left/right around the up line, up/down over the top
-  const t = orbit.target, off = editCam.position.clone().sub(t);
+  const t = orbit.target, off = cam.position.clone().sub(t);
   off.applyAxisAngle(new THREE.Vector3(0, 1, 0), -dx * 0.012);
   const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), off).normalize();
   const tilted = off.clone().applyAxisAngle(right, dy * 0.012);
   if (Math.abs(tilted.clone().normalize().y) < 0.998) off.copy(tilted);
-  editCam.position.copy(t).add(off); editCam.lookAt(t); orbit.update();
+  cam.position.copy(t).add(off); cam.lookAt(t); orbit.update();
 });
 axisBall.addEventListener('pointerup', (e) => {
-  const d = abDrag; abDrag = null; if (!d || d.moved) return;
+  const d = abDrag; abDrag = null; if (!d) return; if (d.moved) { abDone(); return; }
   const r = axisBall.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
   let best = null, bd = 14;
   for (const s of abSpots) { const dd = Math.hypot(s.x - x, s.y - y); if (dd < bd || (best && dd <= bd + 0.01 && s.z > best.z)) { bd = dd; best = s; } }
@@ -2568,7 +2655,6 @@ for (const b of document.querySelectorAll('#bodyMap [data-j]')) b.onclick = () =
 $('boneSelect').onchange = (e) => { if (e.target.value) selectNode(e.target.value); };
 $('modeMove').onclick = () => setMode('translate');
 $('modeTurn').onclick = () => setMode('rotate');
-$('modeSize').onclick = () => setMode('scale');
 
 // animals (and anything that is not a person): a list of all its parts, by name
 function drawJointChips(obj) {
@@ -3166,14 +3252,14 @@ function ctlShape(kind, shape) {
   const g = new THREE.Group();
   if (shape === 'pole') {
     // a small diamond in front of the knee (behind the elbow), with a dashed line to it, like Rigify's pole targets
-    const d = new THREE.Group(); d.add(new THREE.LineSegments(UNIT_BOX, new THREE.LineBasicMaterial({ color: CTL_COLORS[kind], depthTest: false, transparent: true })), new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: CTL_COLORS[kind], depthTest: false, depthWrite: false, transparent: true, opacity: 0.18 })));
+    const d = new THREE.Group(); d.add(new THREE.LineSegments(UNIT_BOX, new THREE.LineBasicMaterial({ color: CTL_COLORS[kind], depthTest: false, transparent: true, opacity: 0.55 })), new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: CTL_COLORS[kind], depthTest: false, depthWrite: false, transparent: true, opacity: 0.04 })));
     const pick = new THREE.Mesh(new THREE.SphereGeometry(0.9, 8, 6), ctlPickMat); pick.userData.ctlPick = true;
     const lg = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0, 0, 0], 3));
     const line = new THREE.Line(lg, new THREE.LineDashedMaterial({ color: CTL_COLORS[kind], dashSize: 0.25, gapSize: 0.18, depthTest: false, transparent: true }));
     line.name = 'pole-line'; g.add(d, pick, line);
   } else if (shape === 'box' || shape === 'jbox') {
-    const l = new THREE.LineSegments(UNIT_BOX, new THREE.LineBasicMaterial({ color: CTL_COLORS[kind], depthTest: false, transparent: true }));
-    const fill = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: CTL_COLORS[kind], depthTest: false, depthWrite: false, transparent: true, opacity: 0.18 }));
+    const l = new THREE.LineSegments(UNIT_BOX, new THREE.LineBasicMaterial({ color: CTL_COLORS[kind], depthTest: false, transparent: true, opacity: 0.55 }));
+    const fill = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: CTL_COLORS[kind], depthTest: false, depthWrite: false, transparent: true, opacity: 0.04 }));
     const pick = new THREE.Mesh(PICK_BOX, ctlPickMat); g.add(l, fill, pick); pick.userData.ctlPick = true;
   } else {
     const ring = new THREE.Mesh(UNIT_RING, ctlMaterial(kind)); ring.rotation.x = Math.PI / 2;
@@ -3429,7 +3515,8 @@ canvas.addEventListener('pointermove', (e) => {
   } else {
     const ang = Math.atan2(e.clientY - d.sp.y, e.clientX - d.sp.x);
     if (d.a0 === null) d.a0 = Math.atan2(d.y - d.sp.y, d.x - d.sp.x);
-    const q = new THREE.Quaternion().setFromAxisAngle(d.axis, -(ang - d.a0));
+    // the part turns the same way the mouse goes round it (the view looks along d.axis, into the screen)
+    const q = new THREE.Quaternion().setFromAxisAngle(d.axis, ang - d.a0);
     const pq = d.node.parent.getWorldQuaternion(new THREE.Quaternion()).invert();
     d.node.quaternion.copy(pq.multiply(q.multiply(d.q0.clone())));
   }
@@ -3438,11 +3525,9 @@ canvas.addEventListener('pointermove', (e) => {
 });
 // the feet stay planted while the body above them moves or turns (the legs bend to reach them, like IK feet in Blender)
 function footPins(o) {
-  const rec = ctl.byObj.get(o.id); if (!rec) return null;
   const pins = [];
-  for (const g of rec.list) {
-    const c = g.userData.ctl;
-    if (!c || !c.chain || c.shape !== 'box' || !/^leg/.test(c.chain[0])) continue;
+  for (const c of limbChains(o)) {
+    if (!/^leg/.test(c.chain[0])) continue;
     const L = nodes.get(o.joints[c.chain[1]]); if (!L) continue; L.updateWorldMatrix(true, false);
     const foot = nodes.get(o.joints['foot' + c.chain[0].slice(3)]);
     pins.push({ c, target: c.tip.clone().applyMatrix4(L.matrixWorld), pole: poleOf(c).at, foot, fq: foot ? foot.getWorldQuaternion(new THREE.Quaternion()) : null });
@@ -3469,7 +3554,6 @@ window.addEventListener('pointerup', () => {
 // the 👁️ Show menu opens just under its button (the bar itself may scroll sideways)
 $('showMenu').addEventListener('toggle', () => { const m = $('showMenu'); if (!m.open) return; const r = m.querySelector('summary').getBoundingClientRect(), list = m.querySelector('.show-list'); list.style.top = (r.bottom + 4) + 'px'; list.style.left = Math.min(r.left, window.innerWidth - 220) + 'px'; });
 document.addEventListener('pointerdown', (e) => { const m = $('showMenu'); if (m.open && !m.contains(e.target)) m.open = false; });
-$('ctlToggle').onchange = (e) => { ctl.show = e.target.checked; if (!ctl.show && ctl.ik) selectNode(selected ? selected.nodeId : null); };
 $('btnBind').onclick = () => bindToBones();
 $('armEdit').onclick = () => { const o = selObj(); if (o && o.type === 'armature') startBoneEdit(o); };
 $('btnBonesEdit') && ($('btnBonesEdit').onclick = () => editBonesOf(selObj()));
@@ -5312,9 +5396,8 @@ window.addEventListener('keydown', (e) => {
     else if (!deletePickedKeys() && selObjs().length) $('btnDelete').click();
   }
   else if (k === 'b') nextBeat();
-  else if (k === 'w') setMode('translate');
-  else if (k === 'e') setMode('rotate');
-  else if (k === 'r') setMode('scale');
+  else if (k === 'w' || k === 'g') setMode('translate'); // G = grab, like Blender
+  else if (k === 'e' || k === 'r') setMode('rotate'); // R = rotate, like Blender
   else if (e.key === 'Enter' && drawingPath) stopPathDrawing();
   else if (e.key === 'Escape') { if (drawingPath) stopPathDrawing(); else if (selKeys.size) unpickKeys(); else selectNode(null); }
 });
@@ -5477,7 +5560,7 @@ function tourSteps() {
     { at: '#addSculpt', title: '✋ Sculpt', text: 'Make your own model from soft clay with brushes, then bring it into the scene. You can also sculpt any model that is already in your scene.' },
     { at: '#viewport', title: 'The 3D view', text: '<b>Click</b> a character to pick it. <b>Drag</b> on empty space to look around, <b>right-drag</b> to slide, use the <b>mouse wheel</b> to zoom. On a phone: one finger turns, two fingers zoom.' },
     { at: '#viewHome', title: '⌂ Home view', text: 'Lost? This brings everything back into sight (or press H).' },
-    { at: '#right', title: 'The picked thing', before: () => { const o = firstBody(); if (o) selectNode(o.joints.root); }, text: 'When you pick a character, its body parts show here. Click a part (arm, knee, head…), choose <b>Move</b>, <b>Turn</b> or <b>Size</b>, then drag the coloured arrows or rings in the 3D view.' },
+    { at: '#right', title: 'The picked thing', before: () => { const o = firstBody(); if (o) selectNode(o.joints.root); }, text: 'When you pick a character, its body parts show here. Click a part (arm, knee, head…), choose <b>Move</b> or <b>Turn</b>, then drag the coloured arrows or rings that appear on that joint.' },
     { at: '#secMoves', title: '🏃 Ready-made moves', before: () => { $('secMoves').open = true; }, text: 'Walk, run, jump, wave, dance… One click puts the whole move on the timeline. Every rig type has its own moves (birds fly, snakes slither, fish swim).' },
     { at: '#secJoints', title: '🦴 Rig & joints', before: () => { const s = $('secJoints'); if (!s.hidden) s.open = true; }, text: 'Here you can rig a model, move its bones again, or press <b>✋ Sculpt this model</b> to change its shape. It keeps its colours, textures and rig.' },
     { at: '#keySave', title: '📸 Save pose', before: () => { $('secJoints').open = false; }, text: 'Make your own moves: pose the character, press <b>Save pose</b>. Move the red line on the timeline to a later time, change the pose, and press Save pose again. The app fills in the movement between.' },
