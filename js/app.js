@@ -1771,9 +1771,12 @@ function renderShot(x, y, w, h) {
   renderer.render(scene, shotCam);
   renderer.setScissorTest(false);
 }
+const _look = new THREE.Vector3();
 function draw() {
   resize();
   updateControls();
+  // shadows are worked out around what is being looked at
+  if (state.view === 'shot') world.follow(_look.set(0, 0, -12).applyQuaternion(shotCam.quaternion).add(shotCam.position)); else world.follow(orbit.target);
   fitCamRange(editCam, editCam.position.distanceTo(state.view === 'shot' ? freeTarget : orbit.target)); checkLost();
   for (const b of selBoxes.children) b.update();
   if (rw.obj && !$('rigPanel').hidden) rwTag();
@@ -4922,6 +4925,7 @@ function setAppMode(m) {
   state.mode = m; document.body.dataset.mode = m; $('modeSel').value = m;
   ground.material = m === 'general' ? floorGrey : floorGrass;
   grid.material.opacity = m === 'general' ? 0.22 : 0.12;
+  if (world.real !== (m !== 'minecraft')) world.setRealistic(m !== 'minecraft'); // a real-looking sky, except in Minecraft
 }
 // projects saved before there were modes: guess from what is in them
 const guessMode = (p) => { const t = (p.objects || []).map((o) => o.type); return t.includes('pixel') || t.includes('block') || t.includes('build') ? 'minecraft' : t.includes('blocky') ? 'roblox' : 'general'; };
@@ -5070,6 +5074,7 @@ function makeFrameDrawer(W, H) {
   const glc = document.createElement('canvas'); glc.width = W; glc.height = H;
   const r2 = new THREE.WebGLRenderer({ canvas: glc, antialias: true, preserveDrawingBuffer: true });
   r2.shadowMap.enabled = true; r2.shadowMap.type = THREE.PCFSoftShadowMap; r2.outputColorSpace = THREE.SRGBColorSpace;
+  r2.toneMapping = renderer.toneMapping; r2.toneMappingExposure = renderer.toneMappingExposure;
   const out = document.createElement('canvas'); out.width = W; out.height = H;
   const ctx = out.getContext('2d');
   const cam = shotCam.clone(false);
