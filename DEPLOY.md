@@ -1,4 +1,4 @@
-# Putting Blocky Animator online (Cloudflare Pages + Supabase)
+# Putting 3D Animator online (Cloudflare Pages + Supabase)
 
 The app is just files (HTML, CSS, JavaScript). There is nothing to build. You need two free accounts:
 

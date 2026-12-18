@@ -506,7 +506,7 @@ export function createSculpt({ toast = () => {}, ask = async () => true, onUse =
   // ---- OBJ file: every piece as its own object, with the colour as a material name ----
   function toOBJ() {
     // colours go on each point (v x y z r g b), and the smooth directions (vn) so it looks soft, not faceted
-    let s = '# Made in the Blocky Animator sculpt workspace\n', base = 1; const v = new THREE.Vector3(), nm = new THREE.Matrix3();
+    let s = '# Made in the 3D Animator sculpt workspace\n', base = 1; const v = new THREE.Vector3(), nm = new THREE.Matrix3();
     const out = [s];
     for (const p of pieces) {
       p.updateMatrixWorld(true); nm.getNormalMatrix(p.matrixWorld);

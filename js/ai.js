@@ -83,7 +83,7 @@ LIGHTS AND LOOKS
 `;
 
 export function buildPrompt(request, scene) {
-  return `You are helping me make an animation in "Blocky Animator", a simple 3D animator for Minecraft-style and Roblox-style videos.
+  return `You are helping me make an animation in "3D Animator", a simple 3D animator for Minecraft-style and Roblox-style videos.
 Reply with ONLY a JSON array of commands (no other text). I will paste it into the app and it will run them in order.
 
 COMMANDS

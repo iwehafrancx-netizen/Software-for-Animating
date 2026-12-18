@@ -1,4 +1,4 @@
-# 🧱 Blocky Animator
+# 🧱 3D Animator
 
 A simple 3D animator for any kind of animation: your own characters and models, or Minecraft-style and Roblox-style videos (YouTube, Shorts, TikTok). It runs in your web browser, with nothing to install.
 

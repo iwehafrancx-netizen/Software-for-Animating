@@ -1,4 +1,4 @@
-# Blocky Animator: guide for AI assistants
+# 3D Animator: guide for AI assistants
 
 This file explains the whole app to an AI assistant (Claude, ChatGPT and others) or to a developer. With it, an assistant can:
 
@@ -10,7 +10,7 @@ A short version for crawlers is in [`llms.txt`](llms.txt).
 
 ## 1. What the app is
 
-Blocky Animator is a 3D animator that runs in a web browser. It makes Minecraft-style and Roblox-style videos for YouTube, Shorts and TikTok.
+3D Animator is a 3D animator that runs in a web browser. It makes Minecraft-style and Roblox-style videos for YouTube, Shorts and TikTok.
 
 - Everything runs in the page. There is no server and no account.
 - Work is saved in the browser's `localStorage` (key `blocky-animator-project`). The user can also save it as a `.blocky.json` file.
@@ -199,6 +199,15 @@ Some limits apply:
 4. The user pastes the answer into `aiReply` and presses `aiRun`. The app reports ✅ or ⚠️ for each command in `aiLog`, and one Undo removes them all.
 
 **For an assistant answering that message:** reply with only the JSON array, keep frames inside the length (or add a `length` command), and use names from the scene description.
+
+## 4b. Claude Code, Codex and other MCP apps (the connector)
+
+`connector/3d-animator-mcp.mjs` is a small MCP server (Node 18+, no packages). The AI app starts it; it listens on
+127.0.0.1:47833 (or the next two ports) and the 3D Animator tab links to it after the person presses
+🤖 AI helper → 🔗 Link Claude Code / Codex (or opens the page with `?ai=1`). Tools: animator_status, animator_help,
+animator_scene, animator_run (the commands of section 3), animator_screenshot, animator_timeline, animator_projects,
+animator_open_project, animator_save_project, animator_import, animator_undo_ai, animator_js.
+The page side is `js/ailink.js` plus `aiOps` at the end of `js/app.js`. Setup steps for people: `connect.md`.
 
 ## 5. JavaScript access (for browser-automation tools)
 

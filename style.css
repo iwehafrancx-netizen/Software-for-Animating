@@ -1,4 +1,4 @@
-/* Blocky Animator — layout and colors.
+/* 3D Animator — layout and colors.
    Layout: top bar / [left panel | 3D view | right panel] / timeline.
    Every row wraps instead of overlapping when the screen is small. */
 [hidden] { display: none !important; }
@@ -215,6 +215,11 @@ details.sub[open] { display: flex; flex-direction: column; gap: 6px; }
 .ai-steps { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .ai-step { display: flex; flex-direction: column; gap: 8px; }
 .ai-log { background: #141417; border-radius: 6px; padding: 10px; font: 13px/1.5 ui-monospace, Menlo, monospace; max-height: 30vh; overflow-y: auto; white-space: pre-wrap; user-select: text; }
+.ai-link-box { margin-top: 12px; padding: 12px; border: 1px solid #3a3a46; border-radius: 8px; background: #1b1b22; }
+.ai-link-box .tip { margin: 6px 0 10px; }
+.ai-badge { position: absolute; left: 10px; bottom: 10px; z-index: 3; cursor: pointer; background: #2a2a33; color: #ddd; border: 1px solid #44444f; border-radius: 999px; padding: 4px 12px; font-size: 13px; white-space: nowrap; }
+.ai-badge.live { background: #1f5133; border-color: #2f8a52; color: #fff; animation: aiPulse 2s ease-in-out infinite; }
+@keyframes aiPulse { 50% { box-shadow: 0 0 0 4px rgba(47,138,82,.25); } }
 @media (max-width: 860px) { .ai-steps { grid-template-columns: 1fr; } }
 
 /* ---------- v3.1: sound lanes, words, export ---------- */

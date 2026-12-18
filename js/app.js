@@ -1,4 +1,4 @@
-// Blocky Animator — main program.
+// 3D Animator — main program.
 // A tiny 3D animator for Minecraft-style and Roblox-style videos. Runs fully in the browser.
 // Guide for people and AI tools: AI_GUIDE.md
 import * as THREE from 'three';
@@ -36,6 +36,7 @@ import { QUALITIES, SHAPES, videoSize, canWebCodecs, exportMP4, exportRecorder }
 import { buildPrompt, parseReply, runActions, COMMANDS } from './ai.js';
 import { ask, tell, saveFile, initDialog, dialogOpen } from './dialog.js';
 import * as cloud from './cloud.js';
+import { startAiLink } from './ailink.js';
 import { createSculpt, geoToJSON, geoFromJSON } from './sculpt.js';
 import { startTour, tourIsOpen } from './tour.js';
 import { RIG_TYPES, RIG_ORDER, allPoints, allBones, isLeft, twin, autoFit, buildArmature, boneAtFace, buildMannequin, MANNEQUIN_POINTS, boneChain, addBoneShapes, defaultPoints, rigFamily, baseRig, RIG_GROUPS, derivePoints, carriedPoints, handPoints, lastFit } from './armature.js';
@@ -54,7 +55,7 @@ try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true }); }
 catch (err) {
   // this computer or browser cannot draw 3D: say so plainly instead of leaving dead buttons
   const box = document.createElement('div'); box.className = 'no3d';
-  box.innerHTML = '<div><b>😕 3D is switched off in this browser</b><p>Blocky Animator needs 3D graphics (WebGL) to work.</p>' +
+  box.innerHTML = '<div><b>😕 3D is switched off in this browser</b><p>3D Animator needs 3D graphics (WebGL) to work.</p>' +
     '<p>Try this:</p><ol><li>Open the app in <b>Chrome</b> or <b>Edge</b>.</li>' +
     '<li>In the browser settings, turn on <b>"Use graphics acceleration when available"</b>, then restart the browser.</li>' +
     '<li>Update your browser and your computer\'s graphics driver.</li></ol></div>';
@@ -5463,8 +5464,12 @@ async function generalStarter() {
   personNext = 2;
   a.root.position.set(-0.9, 0, 0); b.root.position.set(0.9, 0, 0);
   for (const o of objects) for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
+  frameTwo();
+}
+// the video camera and the working view, looking at two characters standing in the middle
+function frameTwo() {
   shotCam.position.set(0, 1.4, 5.5); shotCam.lookAt(0, 1, 0);
-  editCam.position.set(4, 3, 6); orbit.target.set(0, 1, 0); orbit.update();
+  editCam.position.set(4, 3, 6); orbit.target.set(0, 1, 0); freeTarget.set(0, 1, 0); orbit.update();
 }
 $('stNewMinecraft').onclick = () => freshProject(async () => {
   await setRealTextures(true, true); // the game's own block pictures (falls back to the app's own when offline)
@@ -5474,16 +5479,16 @@ $('stNewMinecraft').onclick = () => freshProject(async () => {
   const vskin = await Promise.race([officialSkin(ve).then((s) => s.url), new Promise((res) => setTimeout(() => res(null), 12000))]).catch(() => null);
   const b = await addObject('mob', { mob: 'villager', name: 'Villager', geo: vskin ? 'villager' : undefined, skin: vskin || undefined }, null, false); b.root.position.set(0.8, 0, 0);
   for (const o of objects) for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
-  await buildWorld(village, 'Block village', true);
-}, 'minecraft').catch(() => null).then((r) => r !== null && toast('▦ Minecraft animation: everything Minecraft is in ➕ Add on the left'));
+  frameTwo(); // just the two of them in an empty world: villages are in ➕ Add → Worlds
+}, 'minecraft').catch(() => null).then((r) => r !== null && toast('▦ Minecraft animation: Steve and a villager. Villages, blocks and mobs are in ➕ Add on the left'));
 $('stNewRoblox').onclick = () => freshProject(async () => {
   // low-poly people with hair and clothes in a low-poly town (the blocky guys are still in ➕ Add)
   const a = await addRealPerson(PEOPLE_IDS[2], null, null, false).catch(() => addObject('blocky', { name: 'Noob' }, null, false));
   const b = await addRealPerson(PEOPLE_IDS[3], null, null, false).catch(() => addObject('blocky', { name: 'Guest' }, null, false));
   a.root.position.set(-0.8, 0, 0); b.root.position.set(0.8, 0, 0);
   for (const o of objects) for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
-  await buildWorld(lowCity, 'Sunny City', true);
-}, 'roblox').catch(() => null).then((r) => r !== null && toast('◧ Roblox animation: everything Roblox is in ➕ Add on the left'));
+  frameTwo(); // just the two of them in an empty world: towns and cities are in ➕ Add → Worlds
+}, 'roblox').catch(() => null).then((r) => r !== null && toast('◧ Roblox animation: two Roblox people. Towns, cities and parts are in ➕ Add on the left'));
 $('stSculpt').onclick = () => { closeStart(); openSculpt(); };
 $('stOpenFile').onclick = () => { closeStart(); $('fileProject').click(); };
 $('stImport').onclick = () => { closeStart(); $('fileUpload').click(); };
@@ -5552,7 +5557,7 @@ $('wsAnimate').onclick = () => { if (sculpt && sculpt.isOpen()) sculpt.close(); 
 function tourSteps() {
   const firstBody = () => objects.find((o) => o.parts.length > 1 && o.joints && o.joints.root);
   return [
-    { at: null, title: '👋 Welcome to Blocky Animator', text: 'This short tour shows you the main parts of the app, one at a time. It takes about a minute.<br><br>Press <b>Next</b> (or the → key). You can close it any time with <b>Skip tour</b>, and see it again from ❓ Help or ⚙️.' },
+    { at: null, title: '👋 Welcome to 3D Animator', text: 'This short tour shows you the main parts of the app, one at a time. It takes about a minute.<br><br>Press <b>Next</b> (or the → key). You can close it any time with <b>Skip tour</b>, and see it again from ❓ Help or ⚙️.' },
     { at: '#btnStart', title: 'Start here', text: 'The start screen. Begin a <b>new animation</b>: empty, with characters, Minecraft style or Roblox style. You can also <b>sculpt</b> a model or <b>open</b> your saved work.' },
     { at: '#modeSel', title: 'Pick a style', text: '<b>General</b> is for any kind of animation. <b>Minecraft</b> and <b>Roblox</b> give you their characters, blocks and worlds. The Add panel changes with it.' },
     { at: '#left', title: '➕ Add things', text: 'Click a tile and it appears in your scene: people, shapes, animals, lights and more.' },
@@ -5768,3 +5773,104 @@ window.blocky = {
     return { x: Math.round(r.left + vr.x + (v.x + 1) / 2 * vr.w), y: Math.round(r.top + vr.y + (1 - v.y) / 2 * vr.h) };
   },
 };
+window.animator = window.blocky; // the same scripting object, under the app's new name
+
+// ===========================================================================
+// Link to an AI on this computer (Claude Code, Codex…): see js/ailink.js and connect.md
+// ===========================================================================
+let aiBackup = null; // the scene as it was before the AI changed it (for "Undo AI changes")
+function aiBefore() { if (!aiBackup) { aiBackup = JSON.stringify(serialize()); $('aiUndoAll').hidden = false; } }
+function aiSay(who, what) { toast(`🤖 ${who}: ${what}`); }
+function needSignIn() { if (!cloud.cloudReady()) throw new Error('Online saving is not set up on this website.'); if (!cloud.user()) throw new Error('Nobody is signed in to 3D Animator in the browser. Ask the person to press ☁️ Sign in at the top of the app, then try again.'); }
+function shrinkShot(src, w) {
+  const h = Math.round(src.height * w / src.width), c = document.createElement('canvas'); c.width = w; c.height = h;
+  c.getContext('2d').drawImage(src, 0, 0, w, h); return c.toDataURL('image/jpeg', 0.85);
+}
+const aiOps = {
+  status: () => ({
+    app: '3D Animator', website: location.origin + location.pathname, signedIn: (cloud.user() || {}).email || null,
+    onlineProject: cloudId ? { id: cloudId, name: $('cloudName').value || null } : null, style: state.mode,
+    things: objects.map((o) => o.name), frame: state.frame, seconds: state.seconds, fps: state.fps, playing: !!state.playing,
+  }),
+  help: () => COMMANDS + `
+MORE
+- To change things the commands can't, use animator_js with the "blocky" scripting object.
+- Frames are counted from 0. The video length is set with {"do":"length","seconds":N}.
+- After building, look at animator_screenshot (camera view) at a few frames to check the result.`,
+  describe: () => describeScene(),
+  run: async ({ commands }, who) => {
+    if (!Array.isArray(commands)) throw new Error('commands must be a list');
+    aiBefore(); aiSay(who, `doing ${commands.length} step${commands.length === 1 ? '' : 's'}…`);
+    const lines = await runCommands(commands);
+    return { result: lines, things: objects.map((o) => o.name), seconds: state.seconds };
+  },
+  screenshot: async ({ view = 'camera', frame, width = 960 }) => {
+    width = Math.max(160, Math.min(1920, width | 0 || 960));
+    const at = frame == null ? state.frame : Math.max(0, frame | 0);
+    if (view === 'editor') {
+      if (at !== state.frame) setFrame(at);
+      draw(); return { image: shrinkShot(canvas, Math.min(width, canvas.width)), note: `Editor view at frame ${at}.` };
+    }
+    const fd = makeFrameDrawer(width, Math.round(width / VIDEO_ASPECT));
+    try { const pic = fd.draw(at); return { image: pic.toDataURL('image/jpeg', 0.85), note: `Camera view at frame ${at} of ${Math.round(state.seconds * state.fps)}.` }; }
+    finally { fd.dispose(); setFrame(state.frame); }
+  },
+  timeline: ({ frame, play: p, stop: s }) => {
+    if (s) stop(); if (frame != null) setFrame(Math.max(0, frame | 0)); if (p) play();
+    return { frame: state.frame, playing: !!state.playing };
+  },
+  projects: async () => { needSignIn(); return (await cloud.listProjects()).map((p) => ({ id: p.id, name: p.name, saved: p.updated_at })); },
+  open: async ({ id, name }, who) => {
+    needSignIn();
+    const all = await cloud.listProjects();
+    const p = all.find((x) => x.id === id) || (name && all.find((x) => x.name.toLowerCase() === String(name).toLowerCase())) || (name && all.find((x) => x.name.toLowerCase().includes(String(name).toLowerCase())));
+    if (!p) throw new Error('No online project called ' + (id || name) + '. Use animator_projects to see them.');
+    aiBefore(); aiSay(who, 'opening "' + p.name + '"');
+    const data = await cloud.openProject(p.id);
+    await load(data); cloudId = p.id; $('cloudName').value = p.name; changed();
+    return { opened: p.name, id: p.id, things: objects.map((o) => o.name), seconds: state.seconds };
+  },
+  save: async ({ name, as_new }, who) => {
+    needSignIn();
+    const nm = name || $('cloudName').value || 'My animation';
+    aiSay(who, 'saving "' + nm + '" online');
+    cloudId = await cloud.saveProject({ id: as_new ? null : cloudId, name: nm, data: serialize(), thumb: thumbnail() });
+    $('cloudName').value = nm;
+    return { saved: nm, id: cloudId };
+  },
+  import: async ({ name, data, kind = 'auto' }, who) => {
+    const bin = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+    aiBefore(); aiSay(who, 'bringing in ' + name);
+    const before = new Set(objects.map((o) => o.id));
+    await handleFiles([new File([bin], name)], { kind: ['auto', 'object', 'rig'].includes(kind) ? kind : 'auto' });
+    const added = objects.filter((o) => !before.has(o.id)).map((o) => ({ name: o.name, joints: isCharacter(o) ? Object.keys(o.joints).filter((j) => j !== 'root') : undefined }));
+    return { added, note: kind === 'rig' ? 'The person can now check the bones and press Done.' : undefined };
+  },
+  undoAi: async (a, who) => {
+    if (!aiBackup) return 'Nothing to undo: the AI has not changed this scene yet.';
+    await load(JSON.parse(aiBackup)); aiBackup = null; $('aiUndoAll').hidden = true; changed(); aiSay(who, 'put the scene back');
+    return 'The scene is back to how it was before the AI started.';
+  },
+  js: async ({ code }) => {
+    aiBefore();
+    const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
+    const r = await new AsyncFn('blocky', 'THREE', code)(window.blocky, THREE);
+    drawKeyDots(); updateSelUI(); changed();
+    try { return JSON.parse(JSON.stringify(r === undefined ? null : r)); } catch (e) { return String(r); }
+  },
+};
+const aiLink = startAiLink({
+  ops: aiOps,
+  notify: (t) => toast(t),
+  onStatus: ({ on, linked, who, replaced }) => {
+    const b = $('aiLinkBadge');
+    b.hidden = !on; b.classList.toggle('live', linked);
+    b.textContent = linked ? '🤖 ' + who.join(' + ') + ' linked' : replaced ? '🤖 Linked in another tab' : '🤖 Waiting for AI…';
+    b.title = linked ? 'An AI on this computer is working in this tab. Click to unlink.' : 'Looking for Claude Code or Codex on this computer. Click to stop.';
+    $('aiLinkBtn').textContent = on ? '⛔ Unlink' : '🔗 Link Claude Code / Codex';
+    $('aiLinkState').textContent = linked ? `Linked to ${who.join(' and ')}. Ask it in your terminal to make or change an animation.` : on ? 'Waiting… start Claude Code (or Codex) with the 3D Animator connector installed.' : '';
+  },
+});
+$('aiLinkBtn').onclick = () => { if (aiLink.isOn()) aiLink.off(); else aiLink.start(); };
+$('aiLinkBadge').onclick = () => { if (aiLink.linked() ? confirm('Unlink the AI from this tab?') : true) aiLink.off(); };
+$('aiUndoAll').onclick = async () => { await aiOps.undoAi({}, 'You'); };

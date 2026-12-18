@@ -1,6 +1,8 @@
-# Blocky Animator
+# 3D Animator
 
 > A free, browser-only 3D animator for any kind of animation (General style), and for Minecraft-style and Roblox-style videos (YouTube, Shorts, TikTok). Made to be easy for complete beginners. No server needed; optional accounts for online saving (Supabase). 30 frames per second by default.
+
+AI on your computer (Claude Code, Codex, any MCP app): see connect.md. The connector (connector/3d-animator-mcp.mjs) lets the AI build, animate, import, open and save projects inside the open browser tab, live.
 
 Main features:
 

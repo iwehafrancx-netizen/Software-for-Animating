@@ -1,4 +1,4 @@
-# Project Book: Blocky Animator + "Minecraft vs Roblox"
+# Project Book: 3D Animator + "Minecraft vs Roblox"
 
 This book holds everything we agreed: what was decided, what's allowed, the story, and the plan.
 Read this first before doing any work on the animation. Update it whenever something new is decided.
