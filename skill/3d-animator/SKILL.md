@@ -17,6 +17,8 @@ how to check your work, and what to do when something goes wrong.
 - **The connector** (`3d-animator` MCP server) is a small program on the person's computer. It passes your tool
   calls to the open 3D Animator tab. Everything you do appears live in that tab, so the person watches you work.
 - **The person may not be technical.** Explain what you did in plain words, without code, and keep it short.
+- **What you cannot do:** add music or voice files they have not given you, or use the app when their computer
+  is off. Everything else in the app, you can do.
 
 ### The three styles (modes)
 
@@ -48,6 +50,8 @@ Roblox mode add `roblox` characters, in General mode add `person` and real anima
 | `animator_run` | Runs a list of commands (section 3). Returns ✅ or ⚠️ per command | Your main building tool |
 | `animator_screenshot` | A picture. `view:"camera"` = the video; `view:"editor"` = the working view. `frame` picks the moment | **After every build**, at several frames |
 | `animator_timeline` | Go to a frame, play, stop | To show the person the result |
+| `animator_new_project` | Starts a new animation: `style` general, minecraft or roblox; `starter` true = two characters, false = empty | When the person asks for something new and the scene holds other work |
+| `animator_export_video` | Makes the finished MP4 (with sound and words) and saves it on the computer. `shape` wide, tall or square; `quality` 720 by default. Returns the file's place | When the person wants the video, or asked you to "make it and send it" |
 | `animator_projects` | Lists online projects (needs sign-in) | When the person mentions a saved project |
 | `animator_open_project` | Opens an online project by name or id. Replaces what is open | Only after saving the current work, or when the person says so |
 | `animator_save_project` | Saves online, over the open project or `as_new` | When the person wants it kept |
@@ -73,6 +77,16 @@ Roblox mode add `roblox` characters, in General mode add `person` and real anima
 9. **Tell the person** in two to four plain sentences what you made, and that they can press
    **↩️ Undo AI changes** (or Ctrl+Z) if they don't like it.
 10. **Save** with `animator_save_project` only if they asked, or ask them if they want it saved online.
+11. **The video file:** if they want the finished video, call `animator_export_video` (YouTube = `wide`,
+    Shorts/TikTok = `tall`) and tell them where the file is, for example "It's in Videos/3D Animator/fight.mp4".
+
+### When the person is not watching
+
+The person may give you the whole job and walk away ("make a 10 second Minecraft fight and give me the video").
+Then do everything on your own without asking questions: new project (save the old one first if it has their work),
+build, check with screenshots, fix, save online if they are signed in, export the video, and at the end tell them
+in a few plain sentences what you made and where the video file is. The browser tab can stay in the background
+while you work.
 
 ## 4. The command language
 

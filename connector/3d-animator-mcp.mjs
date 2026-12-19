@@ -26,7 +26,7 @@ import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const APP_URL = (process.env.ANIMATOR_URL || 'https://3d-animator.iwehafrancx.workers.dev/').replace(/\/?$/, '/');
 const FIRST_PORT = +process.env.ANIMATOR_PORT || 47833;
 const PORTS = [FIRST_PORT, FIRST_PORT + 1, FIRST_PORT + 2];
@@ -266,6 +266,40 @@ const TOOLS = [
     },
   },
   {
+    name: 'animator_new_project',
+    description: 'Start a new, empty animation (what is open now is replaced; the person can get it back with "Undo AI changes", but save it first with animator_save_project if it matters). style: general (realistic), minecraft or roblox. starter: true = two characters standing in the middle, like the start screen; false = nothing in the scene.',
+    inputSchema: obj({
+      style: { type: 'string', enum: ['general', 'minecraft', 'roblox'] },
+      starter: { type: 'boolean', description: 'Put two characters in it (default true).' },
+      name: { type: 'string', description: 'A name for the project, used when it is saved online.' },
+    }),
+    run: async (a) => [text(await ask('newProject', a, 180000))],
+  },
+  {
+    name: 'animator_export_video',
+    description: 'Make the finished video (MP4, with sound and words) from the open animation and save it as a file on this computer. Returns where it was saved. shape: wide (YouTube 16:9), tall (Shorts/TikTok 9:16) or square. quality: 360, 480, 720 (default), 1080, 1440 or 2160. It takes a little while; the app shows the progress.',
+    inputSchema: obj({
+      shape: { type: 'string', enum: ['wide', 'tall', 'square'] },
+      quality: { type: 'integer', enum: [180, 360, 480, 720, 1080, 1440, 2160] },
+      name: { type: 'string', description: 'File name without the ending (default: the project name and the time).' },
+      folder: { type: 'string', description: 'Folder to save it in (default: Videos/3D Animator in the home folder).' },
+    }),
+    run: async (a) => {
+      const r = await ask('exportVideo', { shape: a.shape, quality: a.quality }, 1800000);
+      const home = os.homedir();
+      const dir = a.folder ? path.resolve(a.folder.replace(/^~(?=$|[\\/])/, home))
+        : path.join(fs.existsSync(path.join(home, 'Videos')) ? path.join(home, 'Videos') : home, '3D Animator');
+      fs.mkdirSync(dir, { recursive: true });
+      const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ').replace(':', '-');
+      const base = (a.name || ('animation ' + stamp)).replace(/[\\/:*?"<>|]+/g, '-').slice(0, 80);
+      const file = path.join(dir, base + '.' + r.ext);
+      const fd = fs.openSync(file, 'w');
+      try { for (let i = 0; i < r.parts; i++) fs.writeSync(fd, Buffer.from((await ask('videoPart', { i }, 120000)).data, 'base64')); }
+      finally { fs.closeSync(fd); }
+      return [text({ saved: file, size_mb: +(r.size / 1e6).toFixed(1), width: r.width, height: r.height, seconds: r.seconds, with_sound: r.withSound })];
+    },
+  },
+  {
     name: 'animator_undo_ai',
     description: 'Put the scene back the way it was before the AI started changing it in this session.',
     inputSchema: obj({}),
@@ -282,7 +316,8 @@ const TOOLS = [
 const INSTRUCTIONS = `This connects you to 3D Animator, a 3D animation app open in the person's web browser (${APP_URL}).
 Everything you do shows live in their tab. Before anything else, read the handbook with animator_guide (once per conversation).
 Then: animator_status, animator_help once, and build with animator_run.
-Check your work with animator_screenshot (look at it!) and fix what looks wrong. Save with animator_save_project when the person wants it kept online.
+Check your work with animator_screenshot (look at it!) and fix what looks wrong. Save with animator_save_project when the person wants it kept online,
+and make the video file with animator_export_video when they want the finished video.
 The person may not be technical: explain what you did in plain words.`;
 
 // ---------------------------------------------------------------------------

@@ -105,6 +105,8 @@ To update both later, run step 1 (and 1b) again and restart.
    - "Make Steve run to Noob, then both dance, 8 seconds, with a camera that follows Steve."
    - "Open my project called Village fight and make the ending funnier, then save it."
    - "Import ~/Downloads/robot.glb, rig it and make it wave."
+   - "Make a new Roblox animation where two people race, 10 seconds, for TikTok, and give me the video."
+     The video is saved in your Videos folder, in "3D Animator".
 
 The AI sees the scene as data and can take pictures of the camera view to check its work.
 If you don't like what it did, press **↩️ Undo AI changes** in the 🤖 AI helper window (or Ctrl+Z).
@@ -123,5 +125,5 @@ To stop the link, click the green badge.
 - Tell the person, in plain words, to restart Claude Code or Codex, open the 3D Animator page, press
   🤖 AI helper → 🔗 Link Claude Code / Codex, and press Allow when the browser asks about local network access.
 - Tools: animator_guide (the handbook; read it first), animator_status, animator_help, animator_scene, animator_run, animator_screenshot, animator_timeline,
-  animator_projects, animator_open_project, animator_save_project, animator_import, animator_undo_ai, animator_js.
+  animator_projects, animator_open_project, animator_save_project, animator_new_project, animator_export_video, animator_import, animator_undo_ai, animator_js.
 - The connector listens only on 127.0.0.1 (port 47833, or the next two if taken) and only accepts the 3D Animator page.

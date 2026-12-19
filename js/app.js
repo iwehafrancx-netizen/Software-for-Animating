@@ -5234,7 +5234,7 @@ async function exportVideo(W, H, { fadeOut = 0 } = {}) {
   const drawer = makeFrameDrawer(W, H);
   const t0 = performance.now();
   const job = {
-    W, H, fps: state.fps, frames, audio,
+    W, H, fps: state.fps, frames, audio, pause: breathe,
     drawFrame: (f) => drawer.draw(f),
     isCancelled: () => cancelRender,
     onProgress: (done, total) => {
@@ -5256,6 +5256,12 @@ async function exportVideo(W, H, { fadeOut = 0 } = {}) {
   $('renderLink').download = `my-animation-${W}x${H}.${result.ext}`;
   $('renderDoneText').textContent = `✅ ${W} × ${H} ${result.ext.toUpperCase()}, ${(result.blob.size / 1e6).toFixed(1)} MB${result.withSound ? ', with sound' : ''}. Ready to upload!`;
   $('renderProgress').hidden = true; $('renderDone').hidden = false;
+  return { ...result, W, H };
+}
+// a short pause that lets the page breathe; in a hidden tab, timers are slowed down a lot, so use a message instead
+function breathe(ms = 0) {
+  if (!document.hidden) return new Promise((r) => setTimeout(r, ms));
+  return new Promise((r) => { const ch = new MessageChannel(); ch.port1.onmessage = () => r(); ch.port2.postMessage(0); });
 }
 
 // ===========================================================================
@@ -5483,8 +5489,8 @@ async function drawStartCloud() {
     }
   } catch (e) { box.innerHTML = ''; const m = document.createElement('p'); m.className = 'soft'; m.textContent = 'Could not load: ' + e.message; box.appendChild(m); }
 }
-async function freshProject(make, mode = 'general') {
-  if (objects.some((o) => o.type !== 'light') && !await ask('Start a new animation? What is open now will be replaced. (Press 💾 Save or ☁️ Save online first to keep it.)', { yes: 'Start new', danger: true, title: 'New animation' })) throw new Error('cancelled');
+async function freshProject(make, mode = 'general', quiet = false) {
+  if (!quiet && objects.some((o) => o.type !== 'light') && !await ask('Start a new animation? What is open now will be replaced. (Press 💾 Save or ☁️ Save online first to keep it.)', { yes: 'Start new', danger: true, title: 'New animation' })) throw new Error('cancelled');
   closeStart(); stop(); await load({ objects: [], mode }); cloudId = null;
   if (make) await make();
   else { editCam.position.set(5, 4, 7); orbit.target.set(0, 1, 0); orbit.update(); shotCam.position.set(0, 1.4, 5.5); shotCam.lookAt(0, 1, 0); }
@@ -5512,7 +5518,7 @@ function frameTwo() {
   shotCam.position.set(0, 1.4, 5.5); shotCam.lookAt(0, 1, 0);
   editCam.position.set(4, 3, 6); orbit.target.set(0, 1, 0); freeTarget.set(0, 1, 0); orbit.update();
 }
-$('stNewMinecraft').onclick = () => freshProject(async () => {
+async function minecraftStarter() {
   await setRealTextures(true, true); // the game's own block pictures (falls back to the app's own when offline)
   const a = await addObject('pixel', { name: 'Steve' }, null, false); a.root.position.set(-0.8, 0, 0);
   // the game's own villager (real model and skin) when there is internet; the app's copy otherwise
@@ -5521,15 +5527,17 @@ $('stNewMinecraft').onclick = () => freshProject(async () => {
   const b = await addObject('mob', { mob: 'villager', name: 'Villager', geo: vskin ? 'villager' : undefined, skin: vskin || undefined }, null, false); b.root.position.set(0.8, 0, 0);
   for (const o of objects) for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
   frameTwo(); // just the two of them in an empty world: villages are in ➕ Add → Worlds
-}, 'minecraft').catch(() => null).then((r) => r !== null && toast('▦ Minecraft animation: Steve and a villager. Villages, blocks and mobs are in ➕ Add on the left'));
-$('stNewRoblox').onclick = () => freshProject(async () => {
+}
+$('stNewMinecraft').onclick = () => freshProject(minecraftStarter, 'minecraft').catch(() => null).then((r) => r !== null && toast('▦ Minecraft animation: Steve and a villager. Villages, blocks and mobs are in ➕ Add on the left'));
+async function robloxStarter() {
   // low-poly people with hair and clothes in a low-poly town (the blocky guys are still in ➕ Add)
   const a = await addRealPerson(PEOPLE_IDS[2], null, null, false).catch(() => addObject('blocky', { name: 'Noob' }, null, false));
   const b = await addRealPerson(PEOPLE_IDS[3], null, null, false).catch(() => addObject('blocky', { name: 'Guest' }, null, false));
   a.root.position.set(-0.8, 0, 0); b.root.position.set(0.8, 0, 0);
   for (const o of objects) for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
   frameTwo(); // just the two of them in an empty world: towns and cities are in ➕ Add → Worlds
-}, 'roblox').catch(() => null).then((r) => r !== null && toast('◧ Roblox animation: two Roblox people. Towns, cities and parts are in ➕ Add on the left'));
+}
+$('stNewRoblox').onclick = () => freshProject(robloxStarter, 'roblox').catch(() => null).then((r) => r !== null && toast('◧ Roblox animation: two Roblox people. Towns, cities and parts are in ➕ Add on the left'));
 $('stSculpt').onclick = () => { closeStart(); openSculpt(); };
 $('stOpenFile').onclick = () => { closeStart(); $('fileProject').click(); };
 $('stImport').onclick = () => { closeStart(); $('fileUpload').click(); };
@@ -5834,6 +5842,7 @@ function shrinkShot(src, w) {
   const h = Math.round(src.height * w / src.width), c = document.createElement('canvas'); c.width = w; c.height = h;
   c.getContext('2d').drawImage(src, 0, 0, w, h); return c.toDataURL('image/jpeg', 0.85);
 }
+let aiVideo = null; const AI_PART = 4 * 1024 * 1024; // a finished video is sent to the connector in pieces
 const aiOps = {
   status: () => ({
     app: '3D Animator', website: location.origin + location.pathname, signedIn: (cloud.user() || {}).email || null,
@@ -5893,6 +5902,32 @@ MORE
     await handleFiles([new File([bin], name)], { kind: ['auto', 'object', 'rig'].includes(kind) ? kind : 'auto' });
     const added = objects.filter((o) => !before.has(o.id)).map((o) => ({ name: o.name, joints: isCharacter(o) ? Object.keys(o.joints).filter((j) => j !== 'root') : undefined }));
     return { added, note: kind === 'rig' ? 'The person can now check the bones and press Done.' : undefined };
+  },
+  newProject: async ({ style = 'general', starter = true, name }, who) => {
+    const mode = ['general', 'minecraft', 'roblox'].includes(style) ? style : 'general';
+    aiBefore(); aiSay(who, 'starting a new ' + mode + ' animation');
+    const make = !starter ? null : mode === 'minecraft' ? minecraftStarter : mode === 'roblox' ? robloxStarter : generalStarter;
+    await freshProject(make, mode, true);
+    $('cloudName').value = name || '';
+    return { style: mode, things: objects.map((o) => o.name), seconds: state.seconds, note: 'New project, not saved online yet (use animator_save_project).' };
+  },
+  exportVideo: async ({ shape = 'wide', quality = 720 }, who) => {
+    if (rendering) throw new Error('A video is already being made. Wait for it to finish.');
+    const sh = ['wide', 'tall', 'square'].includes(shape) ? shape : 'wide';
+    const q = [180, 360, 480, 720, 1080, 1440, 2160].includes(+quality) ? +quality : 720;
+    const [W, H] = videoSize(sh, q);
+    stop(); aiSay(who, `making the video (${W}×${H})`);
+    $('renderSetup').hidden = true; $('renderDone').hidden = true; $('renderProgress').hidden = false; $('renderBar').style.width = '0%'; $('renderModal').hidden = false;
+    const r = await exportVideo(W, H, { fadeOut: sound.loaded ? 1.5 : 0 });
+    if (!r) throw new Error('The video was stopped before it was finished.');
+    aiVideo = r.blob;
+    return { size: r.blob.size, ext: r.ext, width: W, height: H, seconds: +(totalFrames() / state.fps).toFixed(2), withSound: r.withSound, parts: Math.ceil(r.blob.size / AI_PART) };
+  },
+  videoPart: async ({ i }) => {
+    if (!aiVideo) throw new Error('No video has been made yet.');
+    const b = new Uint8Array(await aiVideo.slice(i * AI_PART, (i + 1) * AI_PART).arrayBuffer());
+    let bin = ''; for (let k = 0; k < b.length; k += 0x8000) bin += String.fromCharCode.apply(null, b.subarray(k, k + 0x8000));
+    return { data: btoa(bin) };
   },
   undoAi: async (a, who) => {
     if (!aiBackup) return 'Nothing to undo: the AI has not changed this scene yet.';

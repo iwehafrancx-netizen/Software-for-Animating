@@ -206,7 +206,7 @@ Some limits apply:
 127.0.0.1:47833 (or the next two ports) and the 3D Animator tab links to it after the person presses
 🤖 AI helper → 🔗 Link Claude Code / Codex (or opens the page with `?ai=1`). Tools: animator_status, animator_help,
 animator_guide (the handbook, `skill/3d-animator/SKILL.md`), animator_scene, animator_run (the commands of section 3), animator_screenshot, animator_timeline, animator_projects,
-animator_open_project, animator_save_project, animator_import, animator_undo_ai, animator_js.
+animator_open_project, animator_save_project, animator_new_project, animator_export_video (saves the MP4 on the computer), animator_import, animator_undo_ai, animator_js.
 The page side is `js/ailink.js` plus `aiOps` at the end of `js/app.js`. Setup steps for people: `connect.md`.
 The AI handbook (an Agent Skill) is `skill/3d-animator/SKILL.md`; the connector also serves it as the resource `animator://guide`.
 

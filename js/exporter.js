@@ -71,8 +71,9 @@ export async function exportMP4(job) {
     frame.close();
     job.onProgress(f + 1, frames);
     // let the encoder catch up and the page breathe
-    while (venc.encodeQueueSize > 4) await new Promise((r) => setTimeout(r, 4));
-    if (f % 3 === 0) await new Promise((r) => setTimeout(r, 0));
+    const pause = job.pause || ((ms) => new Promise((r) => setTimeout(r, ms)));
+    while (venc.encodeQueueSize > 4) await pause(4);
+    if (f % 3 === 0) await pause(0);
   }
   await venc.flush(); venc.close();
   if (failed) throw failed;
