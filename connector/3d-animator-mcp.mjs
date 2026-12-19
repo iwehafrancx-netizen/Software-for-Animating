@@ -24,8 +24,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const APP_URL = (process.env.ANIMATOR_URL || 'https://3d-animator.iwehafrancx.workers.dev/').replace(/\/?$/, '/');
 const FIRST_PORT = +process.env.ANIMATOR_PORT || 47833;
 const PORTS = [FIRST_PORT, FIRST_PORT + 1, FIRST_PORT + 2];
@@ -154,7 +155,36 @@ const text = (t) => ({ type: 'text', text: typeof t === 'string' ? t : JSON.stri
 const image = (dataUrl) => { const m = /^data:([^;]+);base64,(.*)$/.exec(dataUrl || ''); return m ? { type: 'image', mimeType: m[1], data: m[2] } : text('(no picture)'); };
 const obj = (props, required = []) => ({ type: 'object', properties: props, required, additionalProperties: false });
 
+// ---------------------------------------------------------------------------
+// The handbook ("skill") that teaches the AI how to use the app
+// Newest copy from the website first, then a copy saved on this computer, then a short version
+// ---------------------------------------------------------------------------
+const GUIDE_URL = APP_URL + 'skill/3d-animator/SKILL.md';
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const GUIDE_FILES = [path.join(HERE, 'SKILL.md'), path.join(os.homedir(), '.3d-animator', 'SKILL.md'),
+  path.join(os.homedir(), '.claude', 'skills', '3d-animator', 'SKILL.md'), path.join(os.homedir(), '.codex', 'skills', '3d-animator', 'SKILL.md')];
+let guideText = null;
+async function guide() {
+  if (guideText) return guideText;
+  try {
+    const r = await fetch(GUIDE_URL, { signal: AbortSignal.timeout(8000) });
+    if (r.ok) { const t = await r.text(); if (t.includes('name: 3d-animator')) return (guideText = t); }
+  } catch (e) { log('could not fetch the handbook:', e.message); }
+  for (const f of GUIDE_FILES) { try { return (guideText = fs.readFileSync(f, 'utf8')); } catch (e) { /* try the next */ } }
+  return `3D Animator handbook (short version; the full one is at ${GUIDE_URL}).
+Work like this: animator_status first, animator_help once, animator_scene for exact names and joints, then animator_run
+with a list of commands (start with {"do":"length","seconds":N}). 30 frames = 1 second. Check with animator_screenshot
+(view "camera") at several frames, fix what looks wrong, play it with animator_timeline, and explain in plain words.
+Never clear the person's scene, open another project or save over one unless they asked. Never ask for passwords.`;
+}
+
 const TOOLS = [
+  {
+    name: 'animator_guide',
+    description: 'The 3D Animator handbook: how the app works, the right order to use these tools, the command language with joint names and angles, how to make animation look good, saving, importing, and fixing problems. Read it once at the start, before anything else.',
+    inputSchema: obj({}),
+    run: async () => [text(await guide())],
+  },
   {
     name: 'animator_status',
     description: 'Check that the 3D Animator tab is open and linked. Says who is signed in, which project is open, what is in the scene, the frame and the length. Call this first.',
@@ -250,7 +280,8 @@ const TOOLS = [
 ];
 
 const INSTRUCTIONS = `This connects you to 3D Animator, a 3D animation app open in the person's web browser (${APP_URL}).
-Everything you do shows live in their tab. Start with animator_status, read animator_help once, then build with animator_run.
+Everything you do shows live in their tab. Before anything else, read the handbook with animator_guide (once per conversation).
+Then: animator_status, animator_help once, and build with animator_run.
 Check your work with animator_screenshot (look at it!) and fix what looks wrong. Save with animator_save_project when the person wants it kept online.
 The person may not be technical: explain what you did in plain words.`;
 
@@ -273,7 +304,7 @@ async function handle(msg) {
   if (method === 'initialize') {
     clientName = friendly(params.clientInfo && params.clientInfo.name);
     if (page) { try { wsSend(page, JSON.stringify({ type: 'hello', client: clientName, version: VERSION })); } catch (e) { /* gone */ } }
-    return reply(id, { protocolVersion: params.protocolVersion || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: '3d-animator', version: VERSION }, instructions: INSTRUCTIONS });
+    return reply(id, { protocolVersion: params.protocolVersion || '2025-06-18', capabilities: { tools: {}, resources: {}, prompts: {} }, serverInfo: { name: '3d-animator', version: VERSION }, instructions: INSTRUCTIONS });
   }
   if (method === 'ping') return reply(id, {});
   if (method === 'tools/list') return reply(id, { tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) });
@@ -282,8 +313,16 @@ async function handle(msg) {
     if (!t) return fail(id, -32602, 'Unknown tool ' + params.name);
     try { return reply(id, { content: await t.run(params.arguments || {}) }); } catch (e) { return reply(id, { content: [text(e.message)], isError: true }); }
   }
-  if (method === 'resources/list') return reply(id, { resources: [] });
-  if (method === 'prompts/list') return reply(id, { prompts: [] });
+  if (method === 'resources/list') return reply(id, { resources: [{ uri: 'animator://guide', name: '3D Animator handbook', mimeType: 'text/markdown', description: 'How to use 3D Animator through these tools.' }] });
+  if (method === 'resources/read') {
+    if (params.uri !== 'animator://guide') return fail(id, -32602, 'Unknown resource ' + params.uri);
+    return reply(id, { contents: [{ uri: 'animator://guide', mimeType: 'text/markdown', text: await guide() }] });
+  }
+  if (method === 'prompts/list') return reply(id, { prompts: [{ name: 'animate', description: 'Make an animation in 3D Animator', arguments: [{ name: 'idea', description: 'What the animation should show', required: true }] }] });
+  if (method === 'prompts/get') {
+    const idea = (params.arguments && params.arguments.idea) || '';
+    return reply(id, { messages: [{ role: 'user', content: { type: 'text', text: `Read the 3D Animator handbook (animator_guide), then make this animation in the open 3D Animator tab, check it with screenshots, play it and tell me in plain words what you made:\n\n${idea}` } }] });
+  }
   if (id !== undefined && id !== null) fail(id, -32601, 'Not supported: ' + method);
 }
 
