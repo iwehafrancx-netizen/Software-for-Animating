@@ -5686,7 +5686,8 @@ $('btnCloud').onclick = openCloud;
 $('cloudClose').onclick = () => { $('cloudModal').hidden = true; };
 $('cloudSignIn').onsubmit = async (e) => {
   e.preventDefault(); cloudMsg('Signing in…');
-  try { await cloud.signIn($('cloudEmail').value.trim(), $('cloudPass').value); cloudMsg(''); toast('☁️ Signed in'); $('cloudPass').value = ''; } catch (er) { cloudMsg(er.message); }
+  try { await cloud.signIn($('cloudEmail').value.trim(), $('cloudPass').value); cloudMsg(''); $('cloudResend').hidden = true; toast('☁️ Signed in'); $('cloudPass').value = ''; }
+  catch (er) { cloudMsg(er.message); $('cloudResend').hidden = !/not confirmed/.test(er.message); }
 };
 // Continue with Google / Apple (they only work once switched on in the Supabase project)
 for (const [id, prov, name] of [['cloudGoogle', 'google', 'Google'], ['cloudApple', 'apple', 'Apple']]) {
@@ -5706,9 +5707,15 @@ $('cloudDoSignUp').onclick = async () => {
   cloudMsg('Making your account…');
   try {
     const r = await cloud.signUp(em, pw);
-    cloudMsg(r.confirm ? 'Almost done: open the email we sent you and click the link, then sign in here.' : '');
+    cloudMsg(r.confirm ? 'Almost done: we sent a link to ' + em + '. Open that email (look in Spam or Promotions too) and click the link. It can take a few minutes.' : '');
+    $('cloudResend').hidden = !r.confirm;
     if (!r.confirm) toast('☁️ Account made. You are signed in.');
-  } catch (er) { cloudMsg(er.message); }
+  } catch (er) { cloudMsg(er.message); $('cloudResend').hidden = true; }
+};
+$('cloudResend').onclick = async () => {
+  const em = $('cloudEmail').value.trim(); if (!em) return cloudMsg('Type your email first.');
+  cloudMsg('Sending…');
+  try { await cloud.resendConfirm(em); cloudMsg('A new link is on its way to ' + em + '. Look in Spam too. Use the newest email only.'); } catch (er) { cloudMsg(er.message); }
 };
 $('cloudForgot').onclick = async () => {
   const em = $('cloudEmail').value.trim(); if (!em) return cloudMsg('Type your email first.');

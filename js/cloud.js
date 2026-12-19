@@ -38,11 +38,25 @@ async function call(path, { method = 'GET', body, headers = {}, auth = true, raw
     let msg = res.status + ' ' + res.statusText;
     try { const j = await res.json(); msg = j.msg || j.message || j.error_description || j.error || msg; } catch (e) { /* not json */ }
     if (res.status === 401 && auth && session) setSession(null);
-    throw new Error(msg);
+    throw new Error(plainError(msg, res.status));
   }
   if (raw) return res;
   const t = await res.text();
   return t ? JSON.parse(t) : null;
+}
+
+// Supabase's messages in plain words
+function plainError(msg, status) {
+  const m = String(msg).toLowerCase();
+  if (m.includes('rate limit') || status === 429) return 'Too many emails or tries in a short time. Please wait about an hour and try again.';
+  if (m.includes('email not confirmed')) return 'Your email is not confirmed yet. Open the email we sent (look in Spam too) and click the link, or press "Send the link again".';
+  if (m.includes('invalid login credentials')) return 'Wrong email or password. If you made the account with Google, use "Continue with Google".';
+  if (m.includes('already registered') || m.includes('already been registered')) return 'This email already has an account. Sign in, or press "Forgot password?".';
+  if (m.includes('error sending')) return 'We could not send the email right now. Please try again later.';
+  if (m.includes('password should be') || m.includes('weak password')) return 'That password is too short or too easy. Use at least 6 letters and numbers.';
+  if (m.includes('signups not allowed')) return 'New accounts are switched off on this site right now.';
+  if (m.includes('provider is not enabled')) return 'That sign-in way is not switched on yet. Use your email and password for now.';
+  return msg;
 }
 
 function keep(j) {
@@ -67,7 +81,14 @@ export async function signUp(email, password) {
   const j = await call('/auth/v1/signup?redirect_to=' + backHere(), { method: 'POST', body: { email, password }, auth: false });
   // with "confirm email" on, there is no session yet: the person must click the link in the email first
   if (j && j.access_token) return { user: keep(j), confirm: false };
+  // Supabase answers the same way for an email that already has an account, but with no "identities"
+  const u = (j && j.user) || j;
+  if (u && Array.isArray(u.identities) && u.identities.length === 0) throw new Error(plainError('already registered'));
   return { user: null, confirm: true };
+}
+// send the "confirm your email" link again
+export async function resendConfirm(email) {
+  await call('/auth/v1/resend?redirect_to=' + backHere(), { method: 'POST', body: { type: 'signup', email }, auth: false });
 }
 export async function signIn(email, password) {
   return keep(await call('/auth/v1/token?grant_type=password', { method: 'POST', body: { email, password }, auth: false }));
@@ -99,6 +120,8 @@ export function readAuthError() {
   const h = new URLSearchParams(location.hash.slice(1)), q = new URLSearchParams(location.search);
   const msg = h.get('error_description') || q.get('error_description'); if (!msg) return null;
   history.replaceState(null, '', location.pathname);
+  const code = h.get('error_code') || q.get('error_code') || '';
+  if (code === 'otp_expired' || /expired|invalid/i.test(msg)) return 'That email link has expired or was already used. Sign in with your email and password; if it says the email is not confirmed, press "Send the link again" for a new link.';
   return msg.replace(/\+/g, ' ');
 }
 // coming back from Google or an email link (#access_token=… in the address).
