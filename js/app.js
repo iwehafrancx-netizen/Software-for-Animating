@@ -2287,13 +2287,52 @@ function drawKeyDots() {
   for (const o of selObjs()) if (o.data.faceKeys) for (const [f] of o.data.faceKeys) {
     const d = document.createElement('div'); d.className = 'facedot' + (moving.has(f) ? ' sel' : ''); d.style.left = pct(f) + '%'; el.appendChild(d);
   }
-  for (const o of skinObjs()) for (const [f] of o.data.skinKeys) {
-    const d = document.createElement('div'); d.className = 'facedot skindot' + (moving.has(f) ? ' sel' : ''); d.style.left = pct(f) + '%'; d.title = '🎨 ' + o.name + "'s skin changes here (frame " + f + ') — drag to move it, click it and press Delete to remove it'; el.appendChild(d);
+  // ✂️ camera cuts and 🎨 skin changes: chips that can be picked, dragged and deleted on their own
+  for (const m of allMarks()) {
+    const d = document.createElement('div');
+    const on = selMark && selMark.type === m.type && selMark.f === m.f && selMark.obj === m.obj;
+    d.className = 'mark ' + m.type + (on ? ' on' : ''); d.textContent = m.type === 'cut' ? '✂️' : '🎨';
+    d.style.left = pct(m.f) + '%'; d.dataset.f = m.f; d.dataset.type = m.type; if (m.obj) d.dataset.obj = m.obj;
+    d.title = (m.type === 'cut' ? 'Camera cut on frame ' + m.f : '🎨 ' + (objectById(m.obj) || {}).name + "'s skin changes on frame " + m.f) + ' — drag to move it · click it, then Delete to remove it';
+    el.appendChild(d);
   }
   const n = selKeys.size;
-  $('keySelBar').hidden = !n;
-  if (n) $('keySelInfo').textContent = `🟡 ${n} keyframe${n > 1 ? 's' : ''} picked`;
+  $('keySelBar').hidden = !n && !selMark;
+  if (selMark) $('keySelInfo').textContent = selMark.type === 'cut' ? `✂️ Cut on frame ${selMark.f}` : `🎨 Skin change on frame ${selMark.f}`;
+  else if (n) $('keySelInfo').textContent = `🟡 ${n} keyframe${n > 1 ? 's' : ''} picked`;
+  $('keySelCopy').hidden = !!selMark;
   updateTimelineUI();
+}
+// every camera cut and skin change on the timeline
+let selMark = null, markDrag = null;
+function allMarks() {
+  const out = [];
+  for (const [f, k] of keys) if (isCut(k) && f < totalFrames()) out.push({ type: 'cut', f });
+  for (const o of objects) for (const [f] of o.data.skinKeys || []) if (f < totalFrames()) out.push({ type: 'skin', f, obj: o.id });
+  return out;
+}
+// move one cut or skin change from frame "from" to frame "to"
+function moveMark(m, from, to) {
+  if (from === to) return;
+  if (m.type === 'cut') {
+    const k = keys.get(from); if (!k || !k.camera) return;
+    const t = k.camera; delete k.camera; if (!Object.keys(k).length) keys.delete(from);
+    putKey(to, 'camera', t); tracksDirty = true;
+  } else {
+    const o = objectById(m.obj); if (!o || !o.data.skinKeys) return;
+    const it = o.data.skinKeys.find(([f]) => f === from); if (!it) return;
+    o.data = { ...o.data, skinKeys: o.data.skinKeys.filter(([f]) => f !== from && f !== to).concat([[to, it[1]]]).sort((a, b) => a[0] - b[0]) };
+    o._skinIdx = undefined;
+  }
+}
+function deleteMark() {
+  const m = selMark; if (!m) return false;
+  pushUndo();
+  if (m.type === 'cut') { const k = keys.get(m.f); if (k) { delete k.camera; if (!Object.keys(k).length) keys.delete(m.f); } tracksDirty = true; }
+  else { const o = objectById(m.obj); if (o && o.data.skinKeys) { o.data = { ...o.data, skinKeys: o.data.skinKeys.filter(([f]) => f !== m.f) }; skinKeysChanged(o); } }
+  selMark = null; drawKeyDots(); evaluate(state.frame); changed();
+  toast(m.type === 'cut' ? '🗑️ Camera cut removed' : '🗑️ Skin change removed');
+  return true;
 }
 function trackFrame(e) {
   const r = $('trackIn').getBoundingClientRect();
@@ -2333,6 +2372,7 @@ function shiftKeys(base, frames, delta) {
   tracksDirty = true;
 }
 function deletePickedKeys() {
+  if (selMark) return deleteMark();
   if (!selKeys.size) return false;
   pushUndo();
   const ids = new Set(keyIds());
@@ -2385,7 +2425,7 @@ function pasteKeys() {
   toast('📥 Keyframes pasted at frame ' + at);
   return true;
 }
-function unpickKeys() { if (selKeys.size) { selKeys.clear(); drawKeyDots(); } }
+function unpickKeys() { if (selKeys.size || selMark) { selKeys.clear(); selMark = null; drawKeyDots(); } }
 
 // ---- the timeline: ruler on top (move the red line), keyframes below (pick, box-pick, drag) ----
 let scrubbing = false, boxPick = null, lastArea = 'scene';
@@ -2393,6 +2433,14 @@ const RULER_H = 18;
 $('track').addEventListener('pointerdown', (e) => {
   stop(); lastArea = 'timeline'; $('track').setPointerCapture(e.pointerId);
   const inRuler = e.clientY - $('track').getBoundingClientRect().top < RULER_H;
+  const chip = e.target.closest && e.target.closest('.mark');
+  if (chip) { // a ✂️ cut or 🎨 skin change: pick it, drag to move just it
+    const m = { type: chip.dataset.type, f: +chip.dataset.f, obj: chip.dataset.obj ? +chip.dataset.obj || chip.dataset.obj : undefined };
+    selKeys.clear(); selMark = m; picked = 'keys';
+    markDrag = { x: e.clientX, f: m.f, at: m.f, base: snapshot() };
+    setFrame(m.f); drawKeyDots(); return;
+  }
+  selMark = null;
   const f = inRuler ? null : keyAt(e);
   if (f !== null) {
     // a keyframe: pick it (Shift = pick more / unpick), then drag to move
@@ -2409,6 +2457,12 @@ $('track').addEventListener('pointerdown', (e) => {
   boxPick = { x: e.clientX, y: e.clientY, shift: e.shiftKey, before: new Set(selKeys), moved: false };
 });
 $('track').addEventListener('pointermove', (e) => {
+  if (markDrag) {
+    const r = $('trackIn').getBoundingClientRect();
+    const to = Math.max(0, Math.min(totalFrames() - 1, markDrag.f + Math.round((e.clientX - markDrag.x) / r.width * (totalFrames() - 1))));
+    if (to !== markDrag.at) { moveMark(selMark, markDrag.at, to); markDrag.at = to; selMark.f = to; setFrame(to); drawKeyDots(); }
+    return;
+  }
   if (keyDrag) {
     const r = $('trackIn').getBoundingClientRect();
     let delta = Math.round((e.clientX - keyDrag.x) / r.width * (totalFrames() - 1));
@@ -2436,6 +2490,13 @@ $('track').addEventListener('pointermove', (e) => {
   if (scrubbing) setFrame(trackFrame(e));
 });
 $('track').addEventListener('pointerup', (e) => {
+  if (markDrag) {
+    if (markDrag.at !== markDrag.f) {
+      undoStack.push(markDrag.base); redoStack.length = 0; updateUndoButtons(); changed();
+      toast((selMark.type === 'cut' ? '✂️ Cut' : '🎨 Skin change') + ' moved to frame ' + markDrag.at);
+    }
+    markDrag = null; evaluate(state.frame); drawKeyDots(); return;
+  }
   if (keyDrag) {
     if (keyDrag.delta) {
       undoStack.push(keyDrag.base); redoStack.length = 0; updateUndoButtons();
