@@ -25,6 +25,7 @@ ADD THINGS
 
 PLACE / POSE (saved on a frame)
 {"do":"place","who":"Steve","frame":0,"at":[1,2],"turn":180}
+{"do":"place","who":"house","frame":0,"size":1.5}                 size: 1 = as it came in, 2 = twice as big, 0.5 = half (whole things only)
 {"do":"pose","who":"Steve","frame":30,"joints":{"armR":[-90,0,0],"head":[0,30,0]}}
    joints: head body armL forearmL armR forearmR legL shinL legR shinR (forearm = elbow, shin = knee)
    values are [x, y, z] degrees from standing straight:
@@ -121,7 +122,7 @@ export async function runActions(actions, api) {
         case 'add': await api.add(a); break;
         case 'delete': api.remove(who); break;
         case 'clear': await api.clear(); break;
-        case 'place': api.place(who, a.frame ?? 0, a.at, a.turn); break;
+        case 'place': api.place(who, a.frame ?? 0, a.at, a.turn, a.size); break;
         case 'pose': api.pose(who, a.frame ?? 0, a.joints || {}); break;
         case 'move': api.move(who, a.move, a.frame ?? 0, a.times ?? 2, a.forward !== false); break;
         case 'path': api.path(who, a.frame ?? 0, a.points || [], a.move || 'walk', a.speed || 'normal'); break;

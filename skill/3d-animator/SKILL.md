@@ -56,6 +56,8 @@ Roblox mode add `roblox` characters, in General mode add `person` and real anima
 | `animator_open_project` | Opens an online project by name or id. Replaces what is open | Only after saving the current work, or when the person says so |
 | `animator_save_project` | Saves online, over the open project or `as_new` | When the person wants it kept |
 | `animator_import` | Brings a file from the computer into the scene (models, skins, pictures, sounds) | When the person names a file |
+| `animator_pieces` | Lists the separate pieces inside an imported model (door, windows, roof…), takes pieces out of the group (`take_out`) or puts one back (`put_back`) | When one part of a model must move on its own (a door opening, a car wheel) |
+| `animator_sculpt` | Sculpt and paint: open a scene model (`edit`), shape it with brushes (`stroke`), paint it (`fill`, paint brushes), add shapes, then `done`. Or `open` for a new clay sculpt | When the person wants a model changed, painted, or a new model made |
 | `animator_undo_ai` | Puts the scene back as it was before you started | When the person does not like the result |
 | `animator_js` | Runs JavaScript in the page with the `blocky` object | Only when no command can do it |
 
@@ -100,6 +102,9 @@ this section explains how to use it well.
 - A character is about 2 blocks tall. Two people talking stand about 1.5 to 2 blocks apart.
 - `"turn"` is degrees around the up axis: 0 faces the default camera, 90 faces +x (right), -90 faces left, 180 faces away.
   Two characters facing each other: the one on the left `turn: 90`, the one on the right `turn: -90`.
+- `"size"` in `place` makes a whole thing bigger or smaller: 1 = as it came in, 2 = twice as big, 0.5 = half.
+  `{"do":"place","who":"house","frame":0,"size":1.5}`. It works on whole things (models, blocks, shapes,
+  characters), not on one body part. A size on a later frame makes it grow or shrink over time.
 
 ### Adding and removing things
 
@@ -295,8 +300,33 @@ Then: screenshots at frames 0, 60, 100 and 170; fix anything wrong; play it; exp
   their textures. People and animals are rigged automatically (`kind:"auto"`). Use `kind:"object"` for things that
   should not bend (a car, a chair). A `.png` Minecraft skin makes a new Minecraft character. After importing, call
   `animator_scene` to see its name and joints, then take an editor screenshot to check it.
+- **Pieces inside a model:** an imported model (a house, a car) comes in as one group. If its maker kept parts
+  separate (door, windows, roof, chairs, wheels), `animator_pieces {"thing":"house"}` lists them.
+  `{"thing":"house","take_out":["Door"]}` makes the door a thing of its own, in the same place and with the same
+  moves as the house so far; then animate it by name like any thing (turn it 90° to open it).
+  `{"thing":"Door","put_back":true}` puts it back. A model made as one single piece cannot be taken apart.
+  Models with no bones whose pieces are not body parts come in as objects by themselves.
 - T-pose or A-pose models rig best. If a rig looks wrong, tell the person they can fix the bones in the app with
   `kind:"rig"`, which opens the rig steps for them to check.
+
+## 7b. Sculpting and painting (`animator_sculpt`)
+
+The person can do this too: click a model, press **✋ Sculpt** at the top of the right panel. Sculpt tools are on
+the left (Draw, Clay, Smooth, Grab, Flatten, Scrape, Inflate, Pinch, Crease, Move piece) and paint tools under them
+(Brush, Ink, Spray, Fill, Soften, Eraser, Pick colour). Paint colours are on the right.
+
+1. `{"action":"edit","model":"house"}` opens a model from the scene. It answers with its pieces, each with a
+   `center` and `size` in sculpt space (y is up, the front faces +z, the model is about 2 tall).
+   For a brand-new model use `{"action":"open"}` instead (it starts with a clay ball; `add_shape` adds more).
+2. Paint: `{"action":"fill","piece":"Roof","color":"#c62828"}` paints a whole piece. For details,
+   `{"action":"stroke","piece":"Walls","brush":"pbrush","color":"#43a047","size":0.1,"points":[[x,y,z],…]}`
+   (brushes: pbrush ink spray soften erase). Points are snapped to the nearest spot on the surface.
+3. Shape: `stroke` with brush draw, clay, smooth, flatten, scrape, inflate, pinch or crease. `invert:true` pushes
+   in. `size` is the brush radius (0.05 small to 0.4 big); `strength` 0.1 to 1. `mirror:false` to do one side only.
+   `more_detail` gives a piece more points for fine work.
+4. Check with `{"action":"screenshot","turn":0}` (and `turn` 90, 180 to look around it).
+5. `{"action":"done"}` puts it back into the scene with its colours, textures and rig kept (`cancel` throws the
+   changes away). For a new sculpt, `done` adds it to the scene as a new model.
 
 ## 8. Advanced: `animator_js`
 

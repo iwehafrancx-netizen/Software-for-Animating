@@ -710,8 +710,21 @@ function dataURLToBuffer(url) {
   for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
   return buf.buffer;
 }
+// 🧩 a model taken apart reads the same file many times: read it once and copy it
+const pieceSrc = new Map();
+async function pieceSource(data) {
+  if (typeof data.model !== 'string') return loadModelRaw(data);
+  let pr = pieceSrc.get(data.model);
+  if (!pr) { pr = loadModelRaw(data); pieceSrc.set(data.model, pr); pr.catch(() => pieceSrc.delete(data.model)); if (pieceSrc.size > 2) pieceSrc.delete(pieceSrc.keys().next().value); }
+  const src = await pr;
+  let skinned = false; src.traverse((m) => { if (m.isSkinnedMesh) skinned = true; });
+  if (skinned) return loadModelRaw(data); // bones do not copy well: read it again
+  const c = src.clone(true);
+  c.traverse((m) => { if (m.isMesh) { m.geometry = m.geometry.clone(); m.material = Array.isArray(m.material) ? m.material.map((x) => x.clone()) : m.material.clone(); } });
+  return c;
+}
 async function loadModelFile(data) {
-  const model = await loadModelRaw(data);
+  const model = (data.piece != null || data.hidePieces) ? await pieceSource(data) : await loadModelRaw(data);
   // every piece gets a name that stays the same (m0, m1…), then sculpting done in the app is put on top
   let i = 0; model.traverse((m) => { if (m.isMesh) m.userData.sculptKey = 'm' + i++; });
   if (data.sculpted) applySculpted(model, data.sculpted);
@@ -921,13 +934,21 @@ async function comboModel(data) {
 function applySculpted(model, patch) {
   model.updateMatrixWorld(true);
   const byKey = new Map(); model.traverse((m) => { if (m.isMesh) byKey.set(m.userData.sculptKey, m); });
+  const home = piecesHome(model); // new pieces go next to the model's own pieces
+  const modelInv = model.matrixWorld.clone().invert();
   for (const [key, j] of Object.entries(patch.meshes || {})) {
     const old = byKey.get(key);
-    if (old) old.parent.remove(old);
+    const par = old ? old.parent : home, at = old ? par.children.indexOf(old) : -1;
+    if (old) par.remove(old);
     if (j.removed) continue;
-    const mat = old ? old.material : new THREE.MeshStandardMaterial({ color: j.color || '#c9a58a', roughness: 0.6 });
-    const m = new THREE.Mesh(geoFromJSON(j), mat); m.name = old ? old.name : j.name || key;
-    m.userData.sculptKey = key; model.add(m);
+    let mat = old ? old.material : new THREE.MeshStandardMaterial({ color: j.color || '#c9a58a', roughness: 0.6 });
+    if (j.painted) { const fix = (x) => { const c = x.clone(); c.vertexColors = true; if (!c.map) c.color.set(0xffffff); c.needsUpdate = true; return c; }; mat = Array.isArray(mat) ? mat.map(fix) : fix(mat); }
+    // the shape was saved in the model's own space: put it in the space of the place it goes
+    const geo = geoFromJSON(j);
+    geo.applyMatrix4(modelInv.clone().multiply(par.matrixWorld).invert());
+    const m = new THREE.Mesh(geo, mat); m.name = old ? old.name : j.name || key;
+    m.userData.sculptKey = key; par.add(m);
+    if (at >= 0) { par.children.splice(par.children.indexOf(m), 1); par.children.splice(at, 0, m); } // same place in the list, so pieces stay the same
   }
 }
 // the model's pieces as they look now, in the model's own space (for sculpting)
@@ -943,9 +964,56 @@ function modelPieces(model) {
     if (m.isSkinnedMesh) { m.skeleton.update(); const P = g.attributes.position; for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(src.attributes.position, i); m.applyBoneTransform(i, v); P.setXYZ(i, v.x, v.y, v.z); } }
     g.applyMatrix4(inv.clone().multiply(m.matrixWorld));
     if (!g.attributes.normal) g.computeVertexNormals();
-    out.push({ key: m.userData.sculptKey, geo: g, name: m.name || 'Piece' });
+    // its colours, one per point, so they show while sculpting and painting (white where a picture covers it)
+    const n = g.attributes.position.count, col = new Float32Array(n * 3).fill(1);
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    const tint = (mt) => (mt && !mt.map && mt.color ? mt.color : null);
+    const vc = src.attributes.color;
+    if (vc && mats.some((mt) => mt && mt.vertexColors)) for (let i = 0; i < n; i++) { col[i * 3] = vc.getX(i); col[i * 3 + 1] = vc.getY(i); col[i * 3 + 2] = vc.getZ(i); }
+    if (!Array.isArray(m.material)) { const c = tint(m.material); if (c) for (let i = 0; i < n; i++) { col[i * 3] *= c.r; col[i * 3 + 1] *= c.g; col[i * 3 + 2] *= c.b; } }
+    else {
+      const I = g.index.array, seen = new Uint8Array(n);
+      for (const gr of g.groups) { const c = tint(mats[gr.materialIndex]); if (!c) continue; for (let t = gr.start; t < Math.min(I.length, gr.start + gr.count); t++) { const i = I[t]; if (seen[i]) continue; seen[i] = 1; col[i * 3] *= c.r; col[i * 3 + 1] *= c.g; col[i * 3 + 2] *= c.b; } }
+    }
+    out.push({ key: m.userData.sculptKey, geo: g, name: m.name || 'Piece', colors: col });
   });
   return out;
+}
+// ---- 🧩 Pieces inside one imported model (a house: door, windows, roof, chairs…) ----
+// The model comes in as one group. The pieces its maker kept separate can be clicked, and one piece
+// can be taken out of the group: then it is a thing of its own (move, turn, size, animate it).
+const cleanName = (t) => (t || '').replace(/_+/g, ' ').replace(/\.\d{3}$/, '').replace(/\s+/g, ' ').trim();
+const dullName = (t) => !t || /^(mesh|object|node|group|geometry|polysurface|default|scene|root|model)?[\s_-]*\d*$/i.test(t);
+function hasMeshIn(n) { let y = false; n.traverse((m) => { if (m.isMesh) y = true; }); return y; }
+function pathIn(model, node) { const p = []; for (let n = node; n && n !== model; n = n.parent) p.unshift(n.parent.children.indexOf(n)); return p.join('/'); }
+function nodeAt(model, path) { let n = model; for (const i of String(path).split('/')) n = n && n.children[+i]; return n || null; }
+function piecesHome(model) {
+  let n = model;
+  for (let g = 0; g < 30; g++) { const kids = n.children.filter(hasMeshIn); if (kids.length === 1 && !kids[0].isMesh) n = kids[0]; else break; }
+  return n;
+}
+// keep only one piece, or leave out the pieces that were taken out of the model
+function trimPieces(model, data) {
+  if (data.piece != null) {
+    const keep = nodeAt(model, data.piece);
+    if (keep) for (let n = keep; n !== model; n = n.parent) for (const s of [...n.parent.children]) if (s !== n && hasMeshIn(s)) n.parent.remove(s);
+    return null;
+  }
+  const all = findPieces(model), out = new Set(data.hidePieces || []);
+  for (const p of all) if (out.has(p.path) && p.node.parent) p.node.parent.remove(p.node);
+  return all.filter((p) => !out.has(p.path));
+}
+function findPieces(model) {
+  const n = piecesHome(model);
+  const kids = n.children.filter(hasMeshIn);
+  if (kids.length < 2) return []; // one single piece: its maker joined everything
+  const count = {};
+  return kids.slice(0, 500).map((c, i) => {
+    let name = cleanName(c.name);
+    if (dullName(name)) { let mn = ''; c.traverse((m) => { if (!mn && m.isMesh && !dullName(cleanName(m.name))) mn = cleanName(m.name); }); name = mn || 'Piece ' + (i + 1); }
+    count[name] = (count[name] || 0) + 1;
+    return { node: c, path: pathIn(model, c), name, n: count[name] };
+  }).map((p, i, all) => { if (all.filter((q) => q.name === p.name).length > 1) p.name += ' ' + p.n; return p; });
 }
 async function buildModel(obj) {
   const model = await loadModelFile(obj.data);
@@ -969,6 +1037,14 @@ async function buildModel(obj) {
   // number the pieces and bones as they are in the file, so joints set by hand find them again next time
   let ri = 0, rb = 0;
   model.traverse((o) => { if (o.isMesh) o.userData.rawIndex = ri++; if (o.isBone) o.userData.rawBone = rb++; });
+  obj._pieces = null; obj.pieceOffset = null;
+  const kept = trimPieces(model, obj.data);
+  if (obj.data.piece != null) {
+    // a piece taken out of a model: only that piece is kept, and it turns around its own middle
+    obj.root.updateMatrixWorld(true);
+    const pb = new THREE.Box3().setFromObject(model);
+    if (!pb.isEmpty()) { const c = new THREE.Vector3((pb.min.x + pb.max.x) / 2, pb.min.y, (pb.min.z + pb.max.z) / 2); holder.position.sub(c); obj.pieceOffset = c.toArray(); }
+  } else obj._pieces = kept; // pieces taken out are things of their own now
   obj._model = model; obj.armature = false;
   // rigged with an armature (bones placed step by step): the model is tied to real bones
   if (arm && arm.points && !arm.editing && RIG_TYPES[arm.type]) {
@@ -983,6 +1059,9 @@ async function buildModel(obj) {
     return;
   }
   const rig = obj.data.rig;
+  // no bones, and its separate pieces are not body parts (door, roof, wheel…): it is a thing, not a creature
+  const looksLikeThing = () => { let bones = false; model.traverse((o) => { if (o.isBone || o.isSkinnedMesh) bones = true; }); if (bones) return false; const pcs = findPieces(model); return pcs.length >= 3 && !pcs.some((q) => /head|arm|leg|torso|body|hand|foot|feet|tail|wing|neck|spine|hip|pelvis|shoulder|chest|fin|paw|thigh|shin|elbow|knee|skull|eye|ear|nose|mouth/i.test(q.name)); };
+  if (!obj.data.asObject && !obj.data.builtin && !rig && !arm && obj.data.piece == null && looksLikeThing()) obj.data.asObject = true;
   const asObject = obj.data.asObject || obj.data.builtin === 'city' || obj.data.builtin === 'house' || obj.data.natural || (arm && (!arm.points || arm.editing));
   const scan = asObject ? { kind: 'object', label: '📦 Object', F: new THREE.Quaternion() } : rig && rig.joints ? applyRig(model, rig) : scanModel(model, { texSize });
   // the joint tool can also just change the body type or which way is front
@@ -1469,8 +1548,8 @@ async function restoreObjects(u) {
     }
     // blocks broken, placed or taken out of a build
     if (o.type === 'build' && o.data.blocks !== r.data.blocks) { o.data.blocks = r.data.blocks; rebuildBuild(o); }
-    if (o.type === 'model' && ['rig', 'armature', 'asObject', 'model', 'format', 'sculpted'].some((k) => o.data[k] !== r.data[k])) {
-      for (const k of ['rig', 'armature', 'asObject', 'model', 'format', 'sculpted']) { if (r.data[k] !== undefined) o.data[k] = r.data[k]; else delete o.data[k]; }
+    if (o.type === 'model' && ['rig', 'armature', 'asObject', 'model', 'format', 'sculpted', 'hidePieces', 'piece'].some((k) => o.data[k] !== r.data[k])) {
+      for (const k of ['rig', 'armature', 'asObject', 'model', 'format', 'sculpted', 'hidePieces', 'piece']) { if (r.data[k] !== undefined) o.data[k] = r.data[k]; else delete o.data[k]; }
       await rebuildModelObj(o, false);
     }
   }
@@ -1564,12 +1643,107 @@ function afterSelect() {
 function updateSelBoxes() {
   for (const c of [...selBoxes.children]) { selBoxes.remove(c); c.geometry.dispose(); }
   for (const o of selObjs()) { const b = new THREE.BoxHelper(o.root, multi.length ? 0xffd23f : 0xffffff); b.userData.target = o.root; b.material.transparent = true; b.material.opacity = multi.length ? 0.9 : 0.35; selBoxes.add(b); }
+  const pc = currentPiece();
+  if (pc) { const b = new THREE.BoxHelper(pc.node, 0xffd23f); b.userData.target = pc.node; b.material.depthTest = false; selBoxes.add(b); }
+}
+// ---- 🧩 the Pieces section ----
+let pickedPiece = null; // { objId, path } of the piece last clicked inside a model
+function currentPiece() {
+  if (!pickedPiece || multi.length || !selected || selected.objId !== pickedPiece.objId) return null;
+  const o = selObj(); return (o && o._pieces && o._pieces.find((p) => p.path === pickedPiece.path)) || null;
+}
+function updatePiecesUI() {
+  const o = !multi.length && selected && selected.objId !== 'camera' ? selObj() : null;
+  const isPiece = !!(o && o.type === 'model' && o.data.piece != null);
+  const show = !!(o && o.type === 'model' && (isPiece || o.kind === 'object'));
+  $('secPieces').hidden = !show; if (!show) return;
+  $('piecesMain').hidden = isPiece; $('piecesBack').hidden = !isPiece;
+  if (isPiece) {
+    const from = objectById(o.data.pieceOf);
+    $('pieceBack').disabled = !from;
+    $('pieceFrom').textContent = from ? `This piece came out of “${from.name}”.` : 'The model it came out of is gone, so it stays on its own.';
+    return;
+  }
+  const list = o._pieces || [];
+  $('pieceNone').hidden = list.length > 0; $('pieceSome').hidden = !list.length;
+  if (!list.length) return;
+  const sel = $('pieceList'), sig = o.id + ':' + list.map((p) => p.path).join(',');
+  if (sel.dataset.sig !== sig) {
+    sel.dataset.sig = sig; sel.innerHTML = '';
+    const head = document.createElement('option'); head.value = ''; head.textContent = `— ${list.length} pieces: click one on the model, or pick it here —`; sel.appendChild(head);
+    for (const p of list) { const op = document.createElement('option'); op.value = p.path; op.textContent = '🧩 ' + p.name; sel.appendChild(op); }
+  }
+  const cur = currentPiece();
+  sel.value = cur ? cur.path : '';
+  $('pieceOut').disabled = !cur;
+  $('pieceOut').textContent = cur ? `✂️ Take “${cur.name}” out of the group` : '✂️ Take the piece out of the group';
+}
+async function takePieceOut(o, path) {
+  const pc = o && o._pieces && o._pieces.find((q) => q.path === path); if (!pc) return null;
+  pushUndo();
+  const data = { ...o.data, piece: path, pieceOf: o.id, asObject: true, name: pc.name };
+  for (const k of ['hidePieces', 'rig', 'armature', 'group', 'groupName', 'path', 'paint', 'skinKeys', 'skinBase', 'faceKeys', 'holdKeys']) delete data[k];
+  o.data.hidePieces = [...(o.data.hidePieces || []), path];
+  const n = await addObject('model', data, null, false);
+  await rebuildModelObj(o, false);
+  // it stays exactly where it was, and it keeps the model's moves (then it can get its own)
+  const off = new THREE.Matrix4().makeTranslation(...(n.pieceOffset || [0, 0, 0]));
+  const t = new THREE.Object3D();
+  const place = (a) => { unpack(t, a); t.updateMatrix(); t.matrix.clone().multiply(off).decompose(t.position, t.quaternion, t.scale); const out = pack(t); if (a.length > 10) out.push(...a.slice(10)); return out; };
+  const rid = o.joints.root, nid = n.joints.root;
+  unpack(n.root, place(pack(o.root)));
+  for (const k of keys.values()) if (k[rid]) k[nid] = place(k[rid]);
+  restPose.set(nid, restPose.has(rid) ? place(restPose.get(rid)) : pack(n.root));
+  tracksDirty = true; evaluate(state.frame);
+  pickedPiece = null; selectNode(nid); changed();
+  toast(`✂️ “${pc.name}” is on its own now: move it, turn it, size it or animate it`, 3500);
+  return n;
+}
+async function putPieceBack(n) {
+  const o = n && objectById(n.data.pieceOf); if (!o) return;
+  pushUndo();
+  const path = n.data.piece;
+  o.data.hidePieces = (o.data.hidePieces || []).filter((x) => x !== path); if (!o.data.hidePieces.length) delete o.data.hidePieces;
+  removeObject(n);
+  await rebuildModelObj(o, false);
+  pickedPiece = { objId: o.id, path }; selectNode(o.joints.root);
+  toast('↩️ The piece is back in the model');
+}
+// 📏 Size works on whole things (an imported model, a block, a shape, a character…), never on one body part, the camera or a light
+function sizeTargets() {
+  if (!selected && !multi.length) return [];
+  if (!multi.length && (selected.objId === 'camera' || pickedPart())) return [];
+  const o = selObj(); if (!multi.length && o && selected.nodeId !== o.joints.root) return [];
+  return selObjs().filter((x) => x.type !== 'light');
+}
+function updateSizeUI() {
+  const list = sizeTargets(), can = list.length > 0;
+  const one = !multi.length && selected && selected.objId !== 'camera' ? selObj() : null;
+  if ($('modeSize')) $('modeSize').hidden = !(can || (one && one.type !== 'light'));
+  if (!$('sizeRow')) return;
+  $('sizeRow').hidden = !(can && gizmo.mode === 'scale');
+  if (can) { const s = list[0].root.scale; $('sizeNum').textContent = Math.round(((s.x + s.y + s.z) / 3) * 100) + '%'; }
+}
+function resizeBy(f, reset) {
+  const list = sizeTargets(); if (!list.length) return;
+  pushUndo();
+  for (const o of list) { if (reset) o.root.scale.set(1, 1, 1); else { o.root.scale.multiplyScalar(f); const m = Math.max(o.root.scale.x, o.root.scale.y, o.root.scale.z); if (m < 0.01) o.root.scale.multiplyScalar(0.01 / m); if (m > 100) o.root.scale.multiplyScalar(100 / m); } o.root.updateMatrixWorld(true); }
+  if (multi.length) placePivot();
+  if (state.autoKey) saveKey(); else changed();
+  updateSelBoxes(); updateSizeUI();
 }
 function setMode(mode) {
+  if (mode === 'scale' && !sizeTargets().length) {
+    // a body part was picked: size the whole character instead (body parts have no size)
+    const o = !multi.length && selected && selected.objId !== 'camera' ? selObj() : null;
+    if (o && o.type !== 'light' && selected.nodeId !== o.joints.root) { selected = { objId: o.id, nodeId: o.joints.root }; ctl.ik = null; gizmo.attach(nodes.get(o.joints.root)); afterSelect(); }
+    if (!sizeTargets().length) mode = 'translate';
+  }
   if (ctl && ctl.ik && mode !== 'translate' && selected) { ctl.ik = null; gizmo.attach(nodes.get(selected.nodeId)); }
   gizmo.setMode(mode);
   gizmo.setSpace(mode === 'translate' || multi.length ? 'world' : 'local');
-  for (const [id, m] of [['modeMove', 'translate'], ['modeTurn', 'rotate']]) $(id).classList.toggle('on', m === mode);
+  for (const [id, m] of [['modeMove', 'translate'], ['modeTurn', 'rotate'], ['modeSize', 'scale']]) $(id).classList.toggle('on', m === mode);
+  updateSizeUI();
   placeHandle();
   updateHint();
 }
@@ -1728,6 +1902,8 @@ canvas.addEventListener('pointerup', (e) => {
   if (nodeId === '@near') { const j = nearestJoint(obj, hit.point); nodeId = (!j || j === 'body') ? obj.joints.root : obj.joints[j]; }
   if (nodeId === '@skin') { const j = boneAtFace(hit.object, hit.face); nodeId = (!j || j === 'body') ? obj.joints.root : obj.joints[j]; }
   if (obj && selected && !multi.length && selected.nodeId === nodeId && nodeId === obj.joints.root && obj.joints.body) nodeId = obj.joints.body;
+  pickedPiece = null;
+  if (obj && obj._pieces && obj._pieces.length) for (let n = hit.object; n; n = n.parent) { const pc = obj._pieces.find((q) => q.node === n); if (pc) { pickedPiece = { objId: obj.id, path: pc.path }; break; } }
   selectNode(nodeId);
 });
 
@@ -1740,6 +1916,7 @@ gizmo.addEventListener('mouseDown', () => {
   groupStart = { inv: groupPivot.matrixWorld.clone().invert(), mats: selObjs().map((o) => [o, o.root.matrix.clone()]) };
 });
 gizmo.addEventListener('objectChange', () => {
+  if (gizmo.mode === 'scale') updateSizeUI();
   if (runMoveJob()) return;
   if (!multi.length || !groupStart) return;
   groupPivot.updateMatrixWorld(true);
@@ -1860,8 +2037,9 @@ function updateHint() {
   else {
     const obj = selObj();
     const name = selected.objId === 'camera' ? 'camera' : (obj && obj.parts.find((p) => p.nodeId === selected.nodeId) || {}).label || 'it';
-    const how = gizmo.mode === 'rotate' ? 'drag the colored rings to turn' : 'drag the arrows to move';
+    const how = gizmo.mode === 'rotate' ? 'drag the colored rings to turn' : gizmo.mode === 'scale' ? 'drag the middle box to resize (or a coloured box to stretch), or use ➖ ➕' : 'drag the arrows to move';
     if (pickedPart()) t = `Picked: ${name.replace('🦴 ', '')} — ` + (gizmo.mode === 'translate' ? 'drag the arrows to move it' : 'drag the rings to turn it') + ' · 🔄 Turn (R) · ✋ Move (G)';
+    else if (currentPiece() && gizmo.mode === 'translate') t = `Picked: ${obj.name} · 🧩 ${currentPiece().name} lit up in yellow — ✂️ take it out of the group (right panel) to move it alone`;
     else t = `Picked: ${name.replace('🦴 ', '')} — ${how}`;
   }
   $('hint').textContent = t;
@@ -2716,6 +2894,8 @@ function updateSelUI() {
   $('lookPixel').hidden = !(obj && obj.type === 'pixel');
   $('lookBlocky').hidden = !(obj && obj.type === 'blocky');
   $('lookOther').hidden = !obj || hasFace(obj);
+  updatePiecesUI();
+  $('btnSculptQuick').hidden = !(obj && !many && !cam && obj.type === 'model');
   $('btnSkinEditM').hidden = !(obj && !many && (obj.type === 'model' || obj.type === 'mob'));
   $('btnSkinQuick').hidden = !(obj && !many && !cam && ['pixel', 'blocky', 'model', 'mob'].includes(obj.type));
   $('lookWear').hidden = !(obj && hasFace(obj) && !many);
@@ -2758,6 +2938,13 @@ for (const b of document.querySelectorAll('#bodyMap [data-j]')) b.onclick = () =
 $('boneSelect').onchange = (e) => { if (e.target.value) selectNode(e.target.value); };
 $('modeMove').onclick = () => setMode('translate');
 $('modeTurn').onclick = () => setMode('rotate');
+$('modeSize').onclick = () => setMode('scale');
+$('pieceList').onchange = (e) => { const o = selObj(); pickedPiece = e.target.value && o ? { objId: o.id, path: e.target.value } : null; updatePiecesUI(); updateSelBoxes(); };
+$('pieceOut').onclick = () => { const pc = currentPiece(); if (pc) takePieceOut(selObj(), pc.path); };
+$('pieceBack').onclick = () => putPieceBack(selObj());
+$('sizeDown').onclick = () => resizeBy(1 / 1.1);
+$('sizeUp').onclick = () => resizeBy(1.1);
+$('sizeReset').onclick = () => resizeBy(1, true);
 
 // animals (and anything that is not a person): a list of all its parts, by name
 function drawJointChips(obj) {
@@ -3696,6 +3883,7 @@ function updateRigBox(obj) {
   }
 }
 $('rigSculpt').onclick = () => { const o = jtObj(); if (o) sculptModel(o); };
+$('btnSculptQuick').onclick = async () => { const o = selObj(); if (!o || o.type !== 'model') return; await sculptModel(o); $('wsSculpt').classList.add('on'); $('wsAnimate').classList.remove('on'); };
 $('rigStart').onclick = () => { const o = jtObj(); if (o) startRig(o, $('rigType').value, { fresh: !(o.data.armature && o.data.armature.points) }); };
 $('rigEdit').onclick = () => { const o = jtObj(); if (o && o.data.armature) startRig(o, o.data.armature.type); };
 $('rigBonesOut').onclick = () => { const o = jtObj(); if (o && o.data.armature && o.data.armature.points) bonesOut(o); };
@@ -4619,7 +4807,7 @@ async function handleFile(f, preset = null, extra = null) {
         return;
       }
       if (choice.kind === 'object') toast('📦 Added as an object. You can move, turn and resize it.');
-      else toast(obj.kind === 'object' ? '📦 No body parts found, so it is an object. To animate it, use 🦴 Rig it step by step on the right.' : '✅ Found: ' + obj.scanLabel + '. Ready-made moves work on it!');
+      else toast(obj.kind === 'object' ? (obj._pieces && obj._pieces.length ? `📦 It came in as one object made of ${obj._pieces.length} pieces. Click a piece (a door, a window…) to take it out on its own in 🧩 Pieces.` : '📦 No body parts found, so it is an object. To animate it, use 🦴 Rig it step by step on the right.') : '✅ Found: ' + obj.scanLabel + '. Ready-made moves work on it!');
     } else if (['mp3', 'wav', 'ogg', 'm4a', 'aac', 'webm'].includes(ext) || f.type.startsWith('audio')) {
       await addSound(f);
     } else if (ext === 'blend') {
@@ -5123,13 +5311,34 @@ $('modeSel').onchange = (e) => { setAppMode(e.target.value); changed(); toast({ 
 // ===========================================================================
 // Save / open
 // ===========================================================================
+// pieces taken out of a model (and copies) use the same file: save it once
+function shareModels(list) {
+  const seen = new Map();
+  return list.map((r) => {
+    const m = r.data && r.data.model; if (typeof m !== 'string' || m.length < 4000) return r;
+    const first = seen.get(m); if (!first) { seen.set(m, r); return r; }
+    const d = { ...r.data, modelSame: first.id }; delete d.model;
+    if (d.files && d.files === first.data.files) { delete d.files; d.filesSame = first.id; }
+    return { ...r, data: d };
+  });
+}
+function unshareModels(list) {
+  const byId = new Map(list.map((o) => [o.id, o]));
+  for (const o of list) {
+    const d = o.data || {}; if (!d.modelSame) continue;
+    const src = byId.get(d.modelSame); if (!src || !src.data) continue;
+    o.data = { ...d, model: src.data.model }; if (d.filesSame) o.data.files = src.data.files;
+    delete o.data.modelSame; delete o.data.filesSame;
+  }
+  return list;
+}
 function serialize() {
   return {
     app: 'blocky-animator', version: 4, mode: state.mode,
     fps: state.fps, seconds: state.seconds, ease: state.ease, autoKey: state.autoKey, frame: state.frame,
     ground: ground.visible, nextId,
     world: { fog: world.fog, clouds: world.clouds.visible, shadows: sun.castShadow, skyChanges: $('dayAnim').checked },
-    objects: objects.map((o) => ({ id: o.id, type: o.type, data: o.data })),
+    objects: shareModels(objects.map((o) => ({ id: o.id, type: o.type, data: o.data }))),
     pose: Object.fromEntries([...nodes].map(([id, o]) => [id, pack(o)])),
     keys: [...keys],
     sounds: sound.toJSON(), texts,
@@ -5153,6 +5362,7 @@ async function load(p) {
   // fetch the city's and the people's models all at once, then build everything without redrawing the screen in between
   worldBusy = true;
   try {
+    unshareModels(p.objects || []);
     const items = new Set(), folk = new Set();
     for (const o of p.objects || []) { const d = o.data || {}; if (d.builtin === 'city') items.add(d.item); if (d.builtin === 'person') folk.add(d.person); for (const q of d.parts || []) if (q.data && q.data.builtin === 'city') items.add(q.data.item); }
     await Promise.all([...[...items].map((i) => loadCityPiece(i).catch(() => null)), ...[...folk].map((i) => loadPerson(i).catch(() => null))]);
@@ -5375,8 +5585,9 @@ const aiApi = {
   wear(o, items) { if (!hasFace(o)) throw new Error(o.name + ' cannot wear things'); setWear(o, items || []); },
   remove(o) { removeObject(o); },
   async clear() { await load({ objects: [], texturePack, mode: state.mode, realTextures: realTexOn || undefined }); }, // the project's texture pack stays
-  place(o, frame, at, turn) {
+  place(o, frame, at, turn, size) {
     evaluate(frame);
+    if (size != null && o.type !== 'light' && +size > 0) o.root.scale.setScalar(Math.max(0.01, Math.min(100, +size)));
     if (at) o.root.position.set(at[0], at.length > 2 ? at[1] : o.root.position.y, at.length > 2 ? at[2] : at[1]);
     if (turn !== undefined) o.root.quaternion.setFromAxisAngle(UP, deg(turn)).multiply(o.F.clone().invert());
     ensureLength(frame); saveKey(frame, [o.joints.root]);
@@ -5507,6 +5718,7 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'b') nextBeat();
   else if (k === 'w' || k === 'g') setMode('translate'); // G = grab, like Blender
   else if (k === 'e' || k === 'r') setMode('rotate'); // R = rotate, like Blender
+  else if (k === 's' && !e.altKey && !e.shiftKey) setMode('scale'); // S = size, like Blender
   else if (e.key === 'Enter' && drawingPath) stopPathDrawing();
   else if (e.key === 'Escape') { if (drawingPath) stopPathDrawing(); else if (selKeys.size) unpickKeys(); else selectNode(null); }
 });
@@ -5615,6 +5827,7 @@ async function sculptModel(obj) {
   stop(); selectNode(null);
   toast('✋ Opening the model for sculpting…');
   const model = await loadModelFile(obj.data);
+  trimPieces(model, obj.data); // a piece on its own: only that piece; a model with pieces taken out: without them
   const list = modelPieces(model);
   // make it a handy size: about 2 tall, standing in the middle (and turned back on the way out)
   const box = new THREE.Box3(); for (const x of list) { x.geo.computeBoundingBox(); box.union(x.geo.boundingBox); }
@@ -5623,14 +5836,14 @@ async function sculptModel(obj) {
   const T = new THREE.Matrix4().makeScale(k, k, k).multiply(new THREE.Matrix4().makeTranslation(-c.x, -c.y, -c.z)), Tinv = T.clone().invert();
   for (const x of list) x.geo.applyMatrix4(T);
   const hadBones = !obj.armature && obj.kind !== 'object' && list.length && model.getObjectByProperty('isSkinnedMesh', true);
-  getSculpt().openEdit({
+  await getSculpt().openEdit({
     pieces: list, title: 'Sculpt: ' + obj.name,
     onDone: async ({ edited, added, removed }) => {
       const meshes = { ...((obj.data.sculpted && obj.data.sculpted.meshes) || {}) };
-      for (const e of edited) { e.geo.applyMatrix4(Tinv); meshes[e.key] = geoToJSON(e.geo); }
+      for (const e of edited) { e.geo.applyMatrix4(Tinv); const was = meshes[e.key]; meshes[e.key] = { ...geoToJSON(e.geo), painted: e.painted || !!(was && was.painted) }; }
       for (const k2 of removed) meshes[k2] = { removed: true };
       let n = Object.keys(meshes).filter((x) => x.startsWith('add')).length;
-      for (const a of added) { a.geo.applyMatrix4(Tinv); meshes['add' + n++] = { ...geoToJSON(a.geo), color: a.color, name: a.name }; }
+      for (const a of added) { a.geo.applyMatrix4(Tinv); meshes['add' + n++] = { ...geoToJSON(a.geo), color: a.color, name: a.name, painted: true }; }
       pushUndo();
       obj.data = { ...obj.data, sculpted: { meshes } };
       delete obj.data.rig;
@@ -5995,6 +6208,47 @@ MORE
     await load(JSON.parse(aiBackup)); aiBackup = null; $('aiUndoAll').hidden = true; changed(); aiSay(who, 'put the scene back');
     return 'The scene is back to how it was before the AI started.';
   },
+  // 🧩 the pieces inside an imported model (door, windows, roof…)
+  pieces: async ({ thing, take_out, put_back }, who) => {
+    const o = findObj(thing || ''); if (!o) throw new Error('No thing called ' + thing + '. Things: ' + objects.map((x) => x.name).join(', '));
+    if (put_back) {
+      if (o.data.piece == null) throw new Error(o.name + ' is not a piece taken out of a model');
+      aiBefore(); aiSay(who, 'putting ' + o.name + ' back in its model'); await putPieceBack(o);
+      return { things: objects.map((x) => x.name) };
+    }
+    const list = o._pieces || [];
+    if (take_out) {
+      const want = (Array.isArray(take_out) ? take_out : [take_out]).map((x) => String(x).toLowerCase());
+      aiBefore(); const made = [];
+      for (const w of want) {
+        const pc = (o._pieces || []).find((p) => p.name.toLowerCase() === w) || (o._pieces || []).find((p) => p.name.toLowerCase().includes(w));
+        if (!pc) throw new Error('No piece called ' + w + ' in ' + o.name + '. Pieces: ' + (o._pieces || []).map((p) => p.name).join(', '));
+        aiSay(who, 'taking ' + pc.name + ' out of ' + o.name);
+        const n = await takePieceOut(o, pc.path); if (n) made.push(n.name);
+      }
+      return { tookOut: made, note: 'Each one is now a thing of its own: use its name with place/pose/path like any other thing.', things: objects.map((x) => x.name) };
+    }
+    return { thing: o.name, pieces: list.map((p) => p.name), pieceOf: o.data.piece != null ? (objectById(o.data.pieceOf) || {}).name || null : undefined,
+      note: list.length ? 'Use take_out with piece names to make them things of their own.' : o.data.piece != null ? 'This is a piece on its own; put_back puts it back in its model.' : 'This model is one single piece: it cannot be taken apart.' };
+  },
+  // ✋ sculpt and paint: a new sculpt, or a model from the scene
+  sculpt: async (a, who) => {
+    const act = String(a.action || 'describe').replace(/_(\w)/g, (m, c) => c.toUpperCase());
+    if (act === 'edit') {
+      const o = findObj(a.model || a.thing || ''); if (!o || o.type !== 'model') throw new Error('No model called ' + (a.model || a.thing) + '. Models: ' + objects.filter((x) => x.type === 'model').map((x) => x.name).join(', '));
+      if (sculpt && sculpt.isEditing()) throw new Error('A model is already open in sculpt: use done or cancel first');
+      aiBefore(); aiSay(who, 'opening ' + o.name + ' in sculpt');
+      await sculptModel(o); $('wsSculpt').classList.add('on'); $('wsAnimate').classList.remove('on');
+      return getSculpt().api.describe();
+    }
+    if (act === 'open') { aiSay(who, 'opening sculpt'); openSculpt(); return getSculpt().api.open(); }
+    const api = getSculpt().api;
+    if (act === 'done' || act === 'finish') { aiSay(who, 'putting the sculpt back'); const before = new Set(objects.map((x) => x.id)); await api.finish(); return { done: true, added: objects.filter((x) => !before.has(x.id)).map((x) => x.name), things: objects.map((x) => x.name) }; }
+    if (!api[act]) throw new Error('action must be one of: describe open edit pick add_shape stroke fill transform copy remove more_detail smooth_all undo start_over screenshot done cancel close');
+    if (act === 'screenshot') return { image: api.screenshot(a), note: 'The sculpt seen from the front' + (a.turn ? `, turned ${a.turn}°` : '') + '.' };
+    if (act !== 'describe') aiSay(who, 'sculpting: ' + act);
+    return await api[act](a);
+  },
   js: async ({ code }) => {
     aiBefore();
     const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
@@ -6003,6 +6257,7 @@ MORE
     try { return JSON.parse(JSON.stringify(r === undefined ? null : r)); } catch (e) { return String(r); }
   },
 };
+window.blocky.ops = aiOps; // the same actions the AI connector uses (for scripts and tests)
 const aiLink = startAiLink({
   ops: aiOps,
   notify: (t) => toast(t),

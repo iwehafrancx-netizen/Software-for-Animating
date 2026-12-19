@@ -26,7 +26,7 @@ import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const APP_URL = (process.env.ANIMATOR_URL || 'https://3d-animator.iwehafrancx.workers.dev/').replace(/\/?$/, '/');
 const FIRST_PORT = +process.env.ANIMATOR_PORT || 47833;
 const PORTS = [FIRST_PORT, FIRST_PORT + 1, FIRST_PORT + 2];
@@ -263,6 +263,42 @@ const TOOLS = [
       const st = fs.statSync(p); if (st.size > 80 * 1024 * 1024) throw new Error('That file is bigger than 80 MB.');
       const data = fs.readFileSync(p).toString('base64');
       return [text(await ask('import', { name: path.basename(p), data, kind: a.kind || 'auto' }, 300000))];
+    },
+  },
+  {
+    name: 'animator_pieces',
+    description: 'The separate pieces inside an imported model (a house: door, windows, roof, chairs…). A model comes in as one group. With only "thing": lists its pieces. take_out: piece names to take out of the group; each becomes a thing of its own (same place, same moves) that you can place, size, turn and animate like any thing. put_back: true with a taken-out piece as "thing" puts it back in its model.',
+    inputSchema: obj({
+      thing: { type: 'string', description: 'The model (or, with put_back, the piece that was taken out).' },
+      take_out: { type: 'array', items: { type: 'string' }, description: 'Names of pieces to take out, e.g. ["Door"].' },
+      put_back: { type: 'boolean' },
+    }, ['thing']),
+    run: async (a) => [text(await ask('pieces', a, 180000))],
+  },
+  {
+    name: 'animator_sculpt',
+    description: `Sculpt and paint, like the person does in the Sculpt workspace. Actions:
+- edit {model}: open a model from the scene (by name) to change its shape and paint it; "done" puts it back (with its colours, textures and rig), "cancel" leaves it as it was.
+- open: the sculpt workspace for making a new model from clay ("done" then puts it in the scene).
+- describe: the pieces (name, center, size), the brush and the paint colour. Points are in sculpt space: y up, front faces +z.
+- stroke {piece, points:[[x,y,z],…], brush, size, strength, invert, color, mirror}: drag a brush along points near the surface. Shape brushes: draw clay smooth flatten scrape inflate pinch crease. Paint brushes: pbrush (brush) ink spray soften erase. size ≈ radius in sculpt units (the model is about 2 tall).
+- fill {piece, color}: paint a whole piece one colour. add_shape {shape: sphere box cylinder capsule torus plane, at:[x,y,z], color, name, size}. transform {piece, position, rotation (degrees), scale}. copy {piece, mirror}. remove {piece}. more_detail {piece} (sharper paint and shapes). smooth_all {piece, times}. pick {piece}. undo. start_over (new sculpts only).
+- screenshot {width, turn, tilt}: a picture of the sculpt (turn = degrees around it). Look at it after a few strokes.`,
+    inputSchema: obj({
+      action: { type: 'string', enum: ['describe', 'open', 'edit', 'pick', 'add_shape', 'stroke', 'fill', 'transform', 'copy', 'remove', 'more_detail', 'smooth_all', 'undo', 'start_over', 'screenshot', 'done', 'cancel'] },
+      model: { type: 'string', description: 'With edit: the model in the scene to open.' },
+      piece: { description: 'Piece name or number (default: the picked piece).' },
+      points: { type: 'array', items: { type: 'array', items: { type: 'number' } } },
+      brush: { type: 'string' }, size: { type: 'number' }, strength: { type: 'number' }, invert: { type: 'boolean' }, mirror: { type: 'boolean' },
+      color: { type: 'string', description: 'A colour like #e53935.' },
+      shape: { type: 'string' }, at: { type: 'array', items: { type: 'number' } }, name: { type: 'string' },
+      position: { type: 'array', items: { type: 'number' } }, rotation: { type: 'array', items: { type: 'number' } }, scale: {},
+      times: { type: 'integer' }, width: { type: 'integer' }, turn: { type: 'number' }, tilt: { type: 'number' },
+    }, ['action']),
+    run: async (a) => {
+      const r = await ask('sculpt', a, 180000);
+      if (r && typeof r === 'object' && r.image) return [image(r.image), text(r.note || '')];
+      return [text(r)];
     },
   },
   {

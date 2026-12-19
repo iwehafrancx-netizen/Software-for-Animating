@@ -84,7 +84,7 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--yellow); }
 #selBox { display: flex; flex-direction: column; gap: 10px; }
 .sel-head { display: flex; flex-direction: column; gap: 2px; }
 .selname { font-size: 17px; font-weight: 800; }
-.modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 6px; }
 .modes button { padding: 8px 4px; font-size: 13px; }
 #boneSelect { width: 100%; }
 
@@ -484,10 +484,25 @@ body.sculpting #app, body.sculpting #topbar { visibility: hidden; }
 .sc-swatch { flex: 0 0 28px !important; height: 28px; min-height: 0; padding: 0; border-radius: 50%; border: 2px solid transparent; }
 .sc-swatch.on { border-color: #fff; }
 .sc-tip { color: var(--soft); font-size: 12px; margin: 6px 0 0; }
+/* tool column: two pinned groups, Sculpt and Paint */
+.sc-th { position: sticky; top: -8px; z-index: 1; background: var(--panel); font-size: 10px; text-transform: uppercase; letter-spacing: .8px; color: var(--soft); font-weight: 700; text-align: center; padding: 4px 0 2px; border-bottom: 1px solid var(--line); margin-top: 4px; }
+.sc-num { min-width: 30px; color: var(--text, #ddd); font-weight: 600; font-size: 12px; }
+.sc-tgroup { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+#sculptSpace .sc-tools { width: 140px; }
+#sculptSpace .sc-tools button { padding: 5px 2px; }
+.sc-paintnow { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--soft); }
+.sc-paintnow input[type=color] { width: 44px; height: 32px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: none; cursor: pointer; }
+.sc-palette { gap: 5px; }
+.sc-palette .sc-swatch { flex: 0 0 24px !important; height: 24px; }
+.sc-swatch.small { flex: 0 0 20px !important; height: 20px; }
+.sel-quick { gap: 6px; } .sel-quick button { flex: 1; }
 @media (max-width: 760px) {
   .sc-main { flex-direction: column; }
   .sc-tools { width: auto; flex-direction: row; border-right: 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
   .sc-tools button { flex: 0 0 64px; }
+  .sc-th { position: static; writing-mode: vertical-rl; transform: rotate(180deg); border: 0; padding: 0 2px; margin: 0; }
+  .sc-tgroup { display: flex; flex-direction: row; flex: 0 0 auto; gap: 4px; }
+  #sculptSpace .sc-tools { width: auto; }
   .sc-side { width: auto; max-height: 34vh; border-left: 0; border-top: 1px solid var(--line); }
   .sc-top input[type=range] { width: 80px; }
 }
@@ -605,3 +620,10 @@ canvas.flying { cursor: crosshair; }
 .show-list label { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
 .show-list label:hover { background: var(--panel2); }
 @container (max-width: 1000px) { #viewHome .lbl, #btnBig .lbl, #camCut .lbl { display: none; } }
+/* 📏 Size row (whole things only) */
+.size-row { display: flex; align-items: center; gap: 6px; margin: 4px 0 8px; }
+.size-row b { min-width: 52px; text-align: center; }
+.size-row button { padding: 4px 10px; }
+
+#pieceList { width: 100%; max-width: 100%; margin: 4px 0 6px; }
+#pieceOut, #pieceBack { width: 100%; white-space: normal; }

@@ -97,7 +97,8 @@ Sections appear only when they make sense.
   - `pastePose` (Ctrl+V) pastes it.
   - `pasteMirror` (Ctrl+Shift+V) pastes it flipped left↔right.
   - `boneSelect` lists extra bones of uploaded models.
-- **Tool:** `modeMove` (W), `modeTurn` (E), `modeSize` (R).
+- **Tool:** `modeMove` (W/G), `modeTurn` (E/R), `modeSize` (S, whole things only: a body part picked switches to the whole character). The size row (`sizeRow`: `sizeDown` ➖, `sizeNum`, `sizeUp` ➕, `sizeReset`) resizes in 10% steps; sizes are saved in keyframes like position.
+- **🧩 Pieces** (`secPieces`): an imported model is one group; clicking a separate piece of it (door, window, roof…) outlines it in yellow and fills `pieceList`; `pieceOut` takes it out as its own `model` object (`data.piece` = path of the piece in the file, `data.pieceOf` = the model's id; the model keeps `data.hidePieces`). `pieceBack` puts it back. Saved projects keep the model file once (`modelSame`).
 - **🕺 Ready-made moves** (`secMoves`):
   - `presetGrid` holds idle, walk, run, jump, dance, wave, cheer, mine, zombie, sneak, sit and fall.
   - `repeatSeg` sets how many times a move repeats (1–4).
@@ -331,7 +332,7 @@ The free view has no zoom limit (in or out). Zooming in very close moves through
 
 ## Sculpt workspace
 
-Open with `wsSculpt` or Start → Sculpt. A sculpt is made of separate pieces (sphere, box, cylinder, capsule, ring, flat sheet). Brushes: Draw (D), Clay (C), Smooth (S, or Shift), Grab (G), Flatten (T), Inflate (I), Pinch (P), Crease (E), Move piece (M, then W/E/R). Ctrl or the "＋ Add / － Dig in" switch pushes in instead of out. Mirror X (X key) works on both sides. [ and ] change brush size, H frames the sculpt, Ctrl+Z / Ctrl+Y undo and redo, Esc goes back. "Use in animation" adds the sculpt as a `model` object (OBJ with vertex colours); each piece is a separate mesh, so the joint tool can turn pieces into joints. "Export .obj" downloads it.
+Open with `wsSculpt` or Start → Sculpt. A sculpt is made of separate pieces (sphere, box, cylinder, capsule, ring, flat sheet). Brushes: Draw (D), Clay (C), Smooth (S, or Shift), Grab (G), Flatten (T), Scrape (A), Inflate (I), Pinch (P), Crease (E), Move piece (M, then W/E/R). Paint tools: Brush (B), Ink (N), Spray (V), Fill (F), Soften (J), Eraser (K), Pick colour (O, or Alt+click). A brush smaller than the gaps between points first gives the piece more points by itself. Ctrl or the "＋ Add / － Dig in" switch pushes in instead of out. Mirror X (X key) works on both sides. [ and ] change brush size, H frames the sculpt, Ctrl+Z / Ctrl+Y undo and redo, Esc goes back. "Use in animation" adds the sculpt as a `model` object (OBJ with vertex colours); each piece is a separate mesh, so the joint tool can turn pieces into joints. "Export .obj" downloads it.
 
 ## Rigs placed step by step (`js/armature.js`)
 
@@ -344,7 +345,7 @@ Open with `wsSculpt` or Start → Sculpt. A sculpt is made of separate pieces (s
 
 ## Sculpting a model from the scene
 
-`rigSculpt` opens the model in the sculpt workspace (its pieces are listed). "＋ More detail" (`scMore`) splits every triangle in four. "✔ Done sculpting" writes the shape back; colours, textures and the rig are kept. The change is saved in `data.sculpted.meshes` (per piece `m0`, `m1`…, plus added pieces `add0`… and removed ones), and Ctrl+Z undoes it.
+`btnSculptQuick` (✋ Sculpt, top of the right panel for any model) and `rigSculpt` open the model in the sculpt workspace (its pieces are listed). "＋ More detail" (`scMore`) splits every triangle in four. "✔ Done sculpting" writes the shape back; colours, textures and the rig are kept. The change is saved in `data.sculpted.meshes` (per piece `m0`, `m1`…, plus added pieces `add0`… and removed ones), and Ctrl+Z undoes it.
 
 ## Guided tour (`js/tour.js`)
 

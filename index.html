@@ -283,7 +283,10 @@
       <div class="sel-head">
         <div id="selName" class="selname"></div>
         <div id="selKind" class="tip"></div>
-        <button id="btnSkinQuick" class="green" hidden title="Edit the skin: paint, erase, pick colours, put your own picture on one part or upload a whole skin">🎨 Skin</button>
+        <div class="row sel-quick">
+          <button id="btnSkinQuick" class="green" hidden title="Edit the skin: paint, erase, pick colours, put your own picture on one part or upload a whole skin">🎨 Skin</button>
+          <button id="btnSculptQuick" class="purple" hidden title="Open this model in Sculpt: change its shape with brushes, paint it, spray it, add or remove pieces. Press ✔ Done to bring it back.">✋ Sculpt</button>
+        </div>
       </div>
       <div id="armBox" class="arm-box" hidden>
         <div class="row">
@@ -320,6 +323,13 @@
       <div class="modes" id="modes">
         <button id="modeMove" title="Move (W)">✋ Move</button>
         <button id="modeTurn" title="Turn (E)">🔄 Turn</button>
+        <button id="modeSize" title="Make the whole thing bigger or smaller (S). Drag the middle box to keep its shape, or a coloured box to stretch one way.">📏 Size</button>
+      </div>
+      <div class="row size-row" id="sizeRow" hidden>
+        <button id="sizeDown" title="Smaller (10% at a time)">➖</button>
+        <b id="sizeNum" title="How big it is now (100% = how it came in)">100%</b>
+        <button id="sizeUp" title="Bigger (10% at a time)">➕</button>
+        <button id="sizeReset" title="Back to 100%, the same size in every direction">↺ 100%</button>
       </div>
 
       <details id="secMoves" class="sec" open>
@@ -336,6 +346,21 @@
         <label id="beatSyncRow" class="small" hidden title="Moves start on a beat and their speed matches the music"><input type="checkbox" id="beatSync" checked> 🥁 Move to the beat of the music</label>
       </details>
 
+      <details id="secPieces" class="sec" open hidden>
+        <summary>🧩 Pieces in this model</summary>
+        <div id="piecesMain">
+          <p class="tip" id="pieceNone">This model is one single piece (whoever made it joined everything together), so it cannot be taken apart here.</p>
+          <div id="pieceSome">
+            <p class="tip">The whole model is one group. Click a piece on the model (a door, a window, the roof…), then take just that piece out of the group to move or animate it on its own.</p>
+            <select id="pieceList" title="The pieces the model was made of"></select>
+            <button id="pieceOut" class="green" disabled title="This piece becomes a thing of its own; the rest of the model stays together">✂️ Take the piece out of the group</button>
+          </div>
+        </div>
+        <div id="piecesBack" hidden>
+          <p class="tip" id="pieceFrom"></p>
+          <button id="pieceBack" title="Put this piece back where it was, inside the model">↩️ Put it back in the model</button>
+        </div>
+      </details>
       <details id="secPath" class="sec">
         <summary>🛤️ Path (walk along a line)</summary>
         <div class="tip">Draw a line on the ground. It follows the line from the red line on the timeline.</div>
@@ -772,7 +797,7 @@
     <p><b>Keyframes:</b> click a dot on the timeline to pick it, <b>Shift+click</b> more dots to pick several, drag to move them, Delete to remove, Ctrl+C / Ctrl+V to copy them.</p>
     <p><b>Timeline:</b> drag on the empty part of the keyframe row to draw a box around many keyframes, then press Delete, drag them, or Ctrl+C / Ctrl+V. Drag in the time numbers at the top to move the red line. 🔍+ / 🔍− (or Ctrl + mouse wheel, or the + and − keys; the wheel alone slides left and right) zoom in and out; Fit shows the whole animation again.</p>
     <p><b>Groups:</b> Shift+click several things, then press <b>Ctrl+G</b> (or 🔗 Group). Now one click picks the whole group; click again to pick just one of them. <b>Ctrl+Shift+G</b> splits the group.</p>
-    <p><b>Keys:</b> Space play · ← → frame by frame · Shift+← / Shift+→ jump to the keyframe before / after · Home / End start / end · Ctrl+Z undo · Ctrl+Y redo · Ctrl+S save · Ctrl+O open · Ctrl+A pick all (things, or keyframes after you click the timeline) · Ctrl+C / Ctrl+V copy/paste · Ctrl+D copy thing · Ctrl+G group · F look at the picked thing · B next beat · Esc unpick · Delete · W/E/R move/turn/size</p>
+    <p><b>Keys:</b> Space play · ← → frame by frame · Shift+← / Shift+→ jump to the keyframe before / after · Home / End start / end · Ctrl+Z undo · Ctrl+Y redo · Ctrl+S save · Ctrl+O open · Ctrl+A pick all (things, or keyframes after you click the timeline) · Ctrl+C / Ctrl+V copy/paste · Ctrl+D copy thing · Ctrl+G group · F look at the picked thing · B next beat · Esc unpick · Delete · W/E move/turn · S size (whole things)</p>
     <p><b>More room:</b> drag the little bar on top of the timeline down (or click ▾) to make the 3D view bigger. ⛶ Big view hides the side panels. The length of the animation is in ⚙️.</p>
     <p>Your work is kept in this browser by itself. Use 💾 Save to keep a file. Adding, copying and deleting can all be undone with Ctrl+Z.</p>
     <button id="helpClose" class="wide green">Got it!</button>
