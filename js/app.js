@@ -1975,13 +1975,13 @@ axisBall.addEventListener('pointermove', (e) => {
   const cam = activeCam();
   if (fly.on) { // walking and flying: turn the head
     const eu = new THREE.Euler().setFromQuaternion(cam.quaternion, 'YXZ');
-    eu.y -= dx * 0.012; eu.x = Math.max(-1.55, Math.min(1.55, eu.x - dy * 0.012)); cam.quaternion.setFromEuler(eu); return;
+    eu.y -= dx * 0.012; eu.x = Math.max(-1.55, Math.min(1.55, eu.x - dy * 0.012)); cam.quaternion.setFromEuler(eu); return; // the ball follows the finger
   }
   // turn around what the view looks at: left/right around the up line, up/down over the top
   const t = orbit.target, off = cam.position.clone().sub(t);
   off.applyAxisAngle(new THREE.Vector3(0, 1, 0), -dx * 0.012);
   const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), off).normalize();
-  const tilted = off.clone().applyAxisAngle(right, dy * 0.012);
+  const tilted = off.clone().applyAxisAngle(right, -dy * 0.012); // drag down = the ball turns down with the finger
   if (Math.abs(tilted.clone().normalize().y) < 0.998) off.copy(tilted);
   cam.position.copy(t).add(off); cam.lookAt(t); orbit.update();
 });
@@ -5780,7 +5780,7 @@ window.blocky = {
   toScreen: (xyz) => screenOf(new THREE.Vector3(...xyz)),
   // which rig control is under a point of the page: blocky.ctlAt(x, y) → {joint, kind} or null
   ctlAt: (x, y) => { const g = ctlHit({ clientX: x, clientY: y, button: 0, shiftKey: false }); return g ? { joint: g.userData.ctl.joint, kind: g.userData.ctl.kind } : null; },
-  help: () => COMMANDS, run: runCommands, describe: describeScene,
+  help: () => COMMANDS, run: runCommands, axisSpots: () => { drawAxisBall(); return abSpots.map(({ name, sgn, x, y, z }) => ({ name, sgn, x, y, z })); }, describe: describeScene,
   state, keys, objects, nodes, setFrame, saveKey, selectNode, selectMany, setView, serialize, load,
   applyPreset, PRESETS, tour: () => runTour(), handleFile: (f, how = { kind: 'auto' }) => handleFile(f, how), handleFiles: (fs, how = { kind: 'auto' }) => handleFiles(fs, how), startRig, rig: rw, setFace, followPath, cameraMove, autoTalk, autoBlink, play, stop,
   sound, texts, addText, exportVideo, nextBeat, SFX,
