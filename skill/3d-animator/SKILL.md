@@ -301,7 +301,9 @@ Then: screenshots at frames 0, 60, 100 and 170; fix anything wrong; play it; exp
   seconds, and the project shows on their Start screen marked "being worked on right now". If they open it there
   (on this computer or any other), it follows your changes live. Tell them the project's name.
 - **Importing:** `animator_import` with the full file path. Models: glb gltf fbx obj stl ply dae 3mf 3ds, or a zip with
-  their textures. People and animals are rigged automatically (`kind:"auto"`). Use `kind:"object"` for things that
+  their textures. People and animals are rigged automatically (`kind:"auto"`). Minecraft and Roblox characters made of
+  boxes (a Roblox head can be a cylinder) are recognised from their shape in every style, even when their pieces are
+  only called "Cube.001", and get Minecraft or Roblox joints straight away. Use `kind:"object"` for things that
   should not bend (a car, a chair). A `.png` Minecraft skin makes a new Minecraft character. After importing, call
   `animator_scene` to see its name and joints, then take an editor screenshot to check it.
 - **Pieces inside a model:** an imported model (a house, a car) comes in as one group. If its maker kept parts

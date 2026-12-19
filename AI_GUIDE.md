@@ -279,7 +279,7 @@ A face is `{eyes, brows, mouth, look, eye, blush, tears, sweat, pic}`. The allow
 | `js/characters.js` | Minecraft and Roblox guy rigs, skins, face drawing hooks |
 | `js/faces.js` | Face parts, the 18 expressions, face painting |
 | `js/presets.js` | Ready-made moves as functions of time |
-| `js/scanner.js` | Recognises uploaded models (bones, named parts, loose boxes) and rigs them. People first; if it is not a person it looks for an animal (legs, wings, fins, tail; one long smooth piece becomes a snake) |
+| `js/scanner.js` | Recognises uploaded models (bones, named parts, loose boxes) and rigs them. `scanModel(model, {peopleOnly:true})` is used first when a model's pieces have no body-part names, so blocky Minecraft/Roblox characters are not mistaken for a house made of pieces. People first; if it is not a person it looks for an animal (legs, wings, fins, tail; one long smooth piece becomes a snake) |
 | `js/sound.js` | Sound clips, playback, mixing and the beat finder |
 | `js/sfx.js` | Built-in sound effects, made with math |
 | `js/captions.js` | Words on the video |
@@ -337,7 +337,7 @@ Open with `wsSculpt` or Start → Sculpt. A sculpt is made of separate pieces (s
 ## Rigs placed step by step (`js/armature.js`)
 
 - Rig types (`RIG_TYPES`): `humanoid` (Person), `quad` (four legs), `bird`, `fish`, `snake`, `spider`, `insect`. Each lists its bone points (`points`, with a label and hint) and bones.
-- `#uploadModal` asks for every uploaded model: `upKind` = `rig` (with `upRigType`), `object` or `auto`.
+- `#uploadModal` asks only when the app cannot tell what an uploaded model is: a model with its own skeleton, or Minecraft/Roblox boxes standing like a body (head, body, two arms, two legs; even with plain names like "Cube.001" and an outer skin layer) is rigged at once with no question. Choices: `upKind` = `rig` (with `upRigType`), `object` or `auto`.
 - The rig steps (`#rigPanel`): step 1 turns the model so its front faces you (`rpTurnL`, `rpTurnR`, `rpTurn180`), then one step per point: click on the model (the point goes to the middle of the body under the click) or drag a dot. `rpBack` / `rpNext`, `rpSkip` (optional parts only, "It has none"), `rpMirror` (left places right too), `rpAuto` (guess again), `rpView` (front / side / top), `rpCancel`, `rpDone`. Keys: Enter or → next, ← back, Esc cancel.
 - Done binds the model to real bones (automatic weights) and saves `data.armature = {type, face, points:{id:[x,y,z]}, mirror}` in the model's own space. The joint names follow the body type (see "Animals and the joint tool"), so every ready-made move for that type works.
 - In the right panel, `#secJoints` (🦴 Rig & joints): `rigSculpt` (✋ Sculpt this model), `rigType` + `rigStart` (rig it), `rigEdit` (move the bones), `rigRemove` (back to an object).

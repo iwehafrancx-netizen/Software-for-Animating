@@ -236,7 +236,7 @@ export function scanModel(model, info = {}) {
   // long, low models with animal words: try the animal scan first
   // (a person with arms stretched out is wide too: when the bone or piece names say "person", trust them)
   const personNames = (bones.length >= 4 && isCharacter(matchNames(bones).J)) || (named.length >= 4 && isCharacter(matchNames(named.filter((o) => !o.isBone)).J));
-  if (animalWords || (animalish && !personNames)) {
+  if (!info.peopleOnly && (animalWords || (animalish && !personNames))) {
     const a = scanAnimal(model, bones, named);
     if (a) return a;
   }
@@ -267,6 +267,7 @@ export function scanModel(model, info = {}) {
     }
   }
   if (!res) {
+    if (info.peopleOnly) return { kind: 'object', label: '📦 Object', joints: {}, F: new THREE.Quaternion(), mode: 'none' };
     // not a person: maybe an animal (or a snake: one long piece)
     const a = scanAnimal(model, bones, named);
     if (a) return a;

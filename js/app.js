@@ -1061,9 +1061,19 @@ async function buildModel(obj) {
   const rig = obj.data.rig;
   // no bones, and its separate pieces are not body parts (door, roof, wheel…): it is a thing, not a creature
   const looksLikeThing = () => { let bones = false; model.traverse((o) => { if (o.isBone || o.isSkinnedMesh) bones = true; }); if (bones) return false; const pcs = findPieces(model); return pcs.length >= 3 && !pcs.some((q) => /head|arm|leg|torso|body|hand|foot|feet|tail|wing|neck|spine|hip|pelvis|shoulder|chest|fin|paw|thigh|shin|elbow|knee|skull|eye|ear|nose|mouth/i.test(q.name)); };
-  if (!obj.data.asObject && !obj.data.builtin && !rig && !arm && obj.data.piece == null && looksLikeThing()) obj.data.asObject = true;
+  // (but boxes standing like a body, as Minecraft and Roblox characters are made, are a character)
+  let early = null;
+  if (!obj.data.asObject && !obj.data.builtin && !rig && !arm && obj.data.piece == null && looksLikeThing()) {
+    // tried on a copy first (the check splits boxes apart), and only a whole body counts: head, body, two arms, two legs
+    const whole = (sc) => sc.kind !== 'object' && ['head', 'body', 'armL', 'armR', 'legL', 'legR'].every((j) => sc.joints && sc.joints[j]);
+    const copy = model.clone(true); holder.add(copy); copy.updateMatrixWorld(true);
+    let ok = false; try { ok = whole(scanModel(copy, { texSize, peopleOnly: true })); } catch (e) { /* not a body */ }
+    holder.remove(copy);
+    if (ok) early = scanModel(model, { texSize, peopleOnly: true });
+    if (!early || !whole(early)) { early = null; obj.data.asObject = true; }
+  }
   const asObject = obj.data.asObject || obj.data.builtin === 'city' || obj.data.builtin === 'house' || obj.data.natural || (arm && (!arm.points || arm.editing));
-  const scan = asObject ? { kind: 'object', label: '📦 Object', F: new THREE.Quaternion() } : rig && rig.joints ? applyRig(model, rig) : scanModel(model, { texSize });
+  const scan = asObject ? { kind: 'object', label: '📦 Object', F: new THREE.Quaternion() } : early || (rig && rig.joints ? applyRig(model, rig) : scanModel(model, { texSize }));
   // the joint tool can also just change the body type or which way is front
   if (rig && !rig.joints && scan.kind !== 'object') {
     if (rig.family) { scan.family = rig.family; scan.label = familyLabel(rig.family); }
@@ -4780,15 +4790,23 @@ async function handleFile(f, preset = null, extra = null) {
           if (ver < 7000) { tell(`This FBX file is an old kind (version ${ver}). Please open it in Blender and export it again as FBX (7.4 binary) or, best of all, as .glb.`); return; }
         }
       }
-      const choice = preset || await askUploadKind(f.name);
-      if (!choice) return;
       toast('🔍 Opening ' + f.name + '…');
       const url = await fileToDataURL(f);
       const data = { model: url, format: ['gltf', 'vrm'].includes(ext) ? 'glb' : ext, name: base };
       if (extra) data.files = extra;
       if (ext === 'gltf' && !extra && /"uri"\s*:\s*"(?!data:)/.test(await f.text())) toast('⚠️ This .gltf needs other files (like a .bin or pictures). Pick them all together, or put them in a .zip.', 6000);
-      if (choice.kind === 'object') data.asObject = true;
-      const obj = await addAndPlace('model', data);
+      let choice = preset, obj = null;
+      if (!choice) {
+        // look at it first: a character the app knows (Minecraft or Roblox boxes, or a model with its own skeleton) needs no question
+        obj = await addAndPlace('model', { ...data });
+        if (obj.kind !== 'object') { selectNode(obj.joints.root); toast('✅ Found: ' + obj.scanLabel + '. It is rigged by itself, so ready-made moves work on it!', 5000); return; }
+        choice = await askUploadKind(f.name);
+        if (!choice) { removeObject(obj); return; }
+        if (choice.kind === 'object') { selectNode(obj.joints.root); obj.data.asObject = true; changed(); toast(obj._pieces && obj._pieces.length ? `📦 Added as an object made of ${obj._pieces.length} pieces. Click a piece to take it out on its own in 🧩 Pieces.` : '📦 Added as an object. You can move, turn and resize it.'); return; }
+      } else {
+        if (choice.kind === 'object') data.asObject = true;
+        obj = await addAndPlace('model', data);
+      }
       if (choice.kind === 'rig') { await startRig(obj, choice.type, { fresh: true }); return; }
       // "let the app find the joints" and no skeleton was found: if it is shaped like a person, rig it in one go
       let bones = false, verts = 0; obj._model && obj._model.traverse((m) => { if (m.isBone || m.isSkinnedMesh) bones = true; if (m.isMesh) verts += m.geometry.attributes.position.count; });
@@ -5915,7 +5933,7 @@ function tourSteps() {
     { at: '#btnStart', title: 'Start here', text: 'The start screen. Begin a <b>new animation</b>: empty, with characters, Minecraft style or Roblox style. You can also <b>sculpt</b> a model or <b>open</b> your saved work.' },
     { at: '#modeSel', title: 'Pick a style', text: '<b>General</b> is for any kind of animation. <b>Minecraft</b> and <b>Roblox</b> give you their characters, blocks and worlds. The Add panel changes with it.' },
     { at: '#left', title: '➕ Add things', text: 'Click a tile and it appears in your scene: people, shapes, animals, lights and more.' },
-    { at: '#addUpload', title: '📦 Upload your own model', text: 'Bring in a 3D model (.glb, .fbx, .obj). The app asks: is it an <b>object</b> (a chair, a car) or something to <b>rig</b> (a person, a bird, a snake…)?<br><br>To rig it, you place each bone point on the model, step by step, then press <b>Done</b>. After that it can walk, run and use all the ready-made moves.' },
+    { at: '#addUpload', title: '📦 Upload your own model', text: 'Bring in a 3D model (.glb, .fbx, .obj). Minecraft and Roblox characters and models with their own skeleton are rigged by themselves. For anything else the app asks: is it an <b>object</b> (a chair, a car) or something to <b>rig</b> (a person, a bird, a snake…)?<br><br>To rig it, you place each bone point on the model, step by step, then press <b>Done</b>. After that it can walk, run and use all the ready-made moves.' },
     { at: '#addSculpt', title: '✋ Sculpt', text: 'Make your own model from soft clay with brushes, then bring it into the scene. You can also sculpt any model that is already in your scene.' },
     { at: '#viewport', title: 'The 3D view', text: '<b>Click</b> a character to pick it. <b>Drag</b> on empty space to look around, <b>right-drag</b> to slide, use the <b>mouse wheel</b> to zoom. On a phone: one finger turns, two fingers zoom.' },
     { at: '#viewHome', title: '⌂ Home view', text: 'Lost? This brings everything back into sight (or press H).' },
