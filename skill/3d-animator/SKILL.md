@@ -296,6 +296,10 @@ Then: screenshots at frames 0, 60, 100 and 170; fix anything wrong; play it; exp
 - `animator_save_project` without `as_new` saves over the open online project. Use `as_new:true` with a new `name`
   for a copy. Never save over a project with a different name than the person meant.
 - The browser also autosaves the current scene by itself, so nothing is lost if the tab stays open.
+- **Let the person watch live:** when you start a new piece of work, call `animator_save_project` with a clear
+  `name` early (right after `animator_new_project`). From then on every change saves online by itself within a few
+  seconds, and the project shows on their Start screen marked "being worked on right now". If they open it there
+  (on this computer or any other), it follows your changes live. Tell them the project's name.
 - **Importing:** `animator_import` with the full file path. Models: glb gltf fbx obj stl ply dae 3mf 3ds, or a zip with
   their textures. People and animals are rigged automatically (`kind:"auto"`). Use `kind:"object"` for things that
   should not bend (a car, a chair). A `.png` Minecraft skin makes a new Minecraft character. After importing, call

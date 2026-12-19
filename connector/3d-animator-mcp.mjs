@@ -247,7 +247,7 @@ const TOOLS = [
   },
   {
     name: 'animator_save_project',
-    description: 'Save what is open now to the online account. Without as_new it saves over the online project that is open (or makes a new one if none is open).',
+    description: 'Save what is open now to the online account (the person must be signed in in the app). Without as_new it saves over the online project that is open (or makes a new one). After the first save, every change saves online by itself, so the person can open the project from their Start screen, on any computer, and watch it change live. Save early when they want to watch.',
     inputSchema: obj({ name: { type: 'string', description: 'The project name.' }, as_new: { type: 'boolean', description: 'Save as a new project instead of over the open one.' } }),
     run: async (a) => [text(await ask('save', a, 180000))],
   },

@@ -55,7 +55,7 @@ try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true }); }
 catch (err) {
   // this computer or browser cannot draw 3D: say so plainly instead of leaving dead buttons
   const box = document.createElement('div'); box.className = 'no3d';
-  box.innerHTML = '<div><b>😕 3D is switched off in this browser</b><p>3D Animator needs 3D graphics (WebGL) to work.</p>' +
+  box.innerHTML = '<div><b>😕 3D is switched off in this browser</b><p>3▶ Animator needs 3D graphics (WebGL) to work.</p>' +
     '<p>Try this:</p><ol><li>Open the app in <b>Chrome</b> or <b>Edge</b>.</li>' +
     '<li>In the browser settings, turn on <b>"Use graphics acceleration when available"</b>, then restart the browser.</li>' +
     '<li>Update your browser and your computer\'s graphics driver.</li></ol></div>';
@@ -5411,15 +5411,45 @@ async function readSaved() {
   try { const v = await idbDo('readonly', (st) => st.get(PKEY)); if (v) return v; } catch (e) { /* ignore */ }
   try { return localStorage.getItem(PKEY); } catch (e) { return null; }
 }
-let saveTimer = null;
+let saveTimer = null, cloudTimer = null, lastLocalChange = 0, ignoreChangesUntil = 0;
 function changed() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveProject, 700);
+  if (Date.now() < ignoreChangesUntil) return; // (a newer version from online is being put in)
+  lastLocalChange = Date.now();
+  // an online project saves itself a few seconds after each change
+  if (cloudId && cloud.user()) { clearTimeout(cloudTimer); cloudTimer = setTimeout(() => saveOnline(false), 3000); }
 }
-$('btnSave').onclick = async () => {
+async function saveToFile() {
   const ok = await saveFile('my-animation.blocky.json', new Blob([JSON.stringify(serialize())], { type: 'application/json' }));
   if (ok) toast('💾 Saved to your downloads');
+}
+// 💾 Save: signed in → online (it shows on the Start screen and on any computer); not signed in → sign in first, or a file
+// 💾 Save: a small window with two choices, online or on this computer
+$('btnSave').onclick = () => {
+  const u = cloud.cloudReady() && cloud.user();
+  $('saveOnlineLabel').textContent = u ? 'Save online' : 'Save online: sign in first';
+  $('saveOnlineIco').textContent = u ? '☁️' : '🔒';
+  $('saveOnlineInfo').textContent = !cloud.cloudReady() ? 'Online saving is not switched on for this site.'
+    : !u ? 'Sign in first to save online. Click here to sign in (Google or email), and your project is saved online right after.'
+    : cloudId ? `Saves "${$('cloudName').value || 'My animation'}" online now. It also saves by itself after each change.`
+    : 'On your Start screen and on any computer. After this it saves by itself.';
+  $('saveOnlineBtn').disabled = !cloud.cloudReady();
+  $('saveModal').hidden = false; setTimeout(() => $('saveOnlineBtn').focus(), 0);
 };
+const closeSave = () => { $('saveModal').hidden = true; };
+$('saveCancel').onclick = closeSave;
+$('saveModal').addEventListener('click', (e) => { if (e.target === $('saveModal')) closeSave(); });
+$('saveModal').addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSave(); });
+$('saveLocalBtn').onclick = () => { closeSave(); saveToFile(); };
+$('saveOnlineBtn').onclick = async () => {
+  closeSave();
+  if (cloud.user()) { await saveOnline(true); return; }
+  wantOnlineSave = true; openCloud();
+  cloudMsg('🔒 Sign in first to save online. Continue with Google is the quickest. Your project is saved online as soon as you are in.');
+};
+let wantOnlineSave = false;
+$('cloudFile').onclick = () => { $('cloudModal').hidden = true; saveToFile(); };
 $('btnOpen').onclick = () => $('fileProject').click();
 $('fileProject').onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
@@ -5566,7 +5596,7 @@ const aiApi = {
     if (ANIMALS[a.what] && (a.real || (state.mode === 'general' && a.real !== false))) {
       const at = a.at || [0, 0]; const o = await addRealAnimal(a.what, new THREE.Vector3(at[0], a.y || 0, at[1]));
       if (!o) throw new Error('Could not load the ' + a.what);
-      if (a.name) o.name = a.name; o.root.rotation.y = deg(a.turn || 0); saveKey(0, [o.joints.root]); return;
+      if (a.name) o.name = o.data.name = a.name; o.root.rotation.y = deg(a.turn || 0); saveKey(0, [o.joints.root]); return;
     }
     const type = { minecraft: 'pixel', roblox: 'blocky', block: 'block', build: 'build' }[a.what] || (MOBS[a.what] ? 'mob' : null);
     if (!type) throw new Error('"what" must be minecraft, roblox, block, build or a mob: ' + Object.keys(MOBS).join(' '));
@@ -5752,10 +5782,11 @@ async function drawStartCloud() {
   box.innerHTML = '<p class="soft">Loading…</p>';
   try {
     const list = await cloud.listProjects(); box.innerHTML = '';
-    if (!list.length) box.innerHTML = '<p class="soft">No online projects yet. Use ☁️ → Save online.</p>';
+    if (!list.length) box.innerHTML = '<p class="soft">No online projects yet. Press 💾 Save while signed in.</p>';
     for (const p of list.slice(0, 6)) {
       const b = document.createElement('button'); b.className = 'start-item recent';
-      b.innerHTML = `<span class="thumb">${p.thumb ? `<img alt="" src="${p.thumb}">` : ''}</span><span><b></b><small>${new Date(p.updated_at).toLocaleString()}</small></span>`;
+      const fresh = Date.now() - new Date(p.updated_at).getTime() < 90000;
+      b.innerHTML = `<span class="thumb">${p.thumb ? `<img alt="" src="${p.thumb}">` : ''}</span><span><b></b><small>${fresh ? '🔴 being worked on right now · open it to watch live' : new Date(p.updated_at).toLocaleString()}</small></span>`;
       b.querySelector('b').textContent = p.name; b.title = 'Open ' + p.name;
       b.onclick = async () => { closeStart(); await openCloudProject(p); };
       box.appendChild(b);
@@ -5764,7 +5795,7 @@ async function drawStartCloud() {
 }
 async function freshProject(make, mode = 'general', quiet = false) {
   if (!quiet && objects.some((o) => o.type !== 'light') && !await ask('Start a new animation? What is open now will be replaced. (Press 💾 Save or ☁️ Save online first to keep it.)', { yes: 'Start new', danger: true, title: 'New animation' })) throw new Error('cancelled');
-  closeStart(); stop(); await load({ objects: [], mode }); cloudId = null;
+  closeStart(); stop(); await load({ objects: [], mode }); cloudId = null; cloudKey = ''; cloudStamp = 0; setCloudState('', '');
   if (make) await make();
   else { editCam.position.set(5, 4, 7); orbit.target.set(0, 1, 0); orbit.update(); shotCam.position.set(0, 1.4, 5.5); shotCam.lookAt(0, 1, 0); }
   forgetHistory(); updateUndoButtons(); changed();
@@ -5880,7 +5911,7 @@ $('wsAnimate').onclick = () => { if (sculpt && sculpt.isOpen()) sculpt.close(); 
 function tourSteps() {
   const firstBody = () => objects.find((o) => o.parts.length > 1 && o.joints && o.joints.root);
   return [
-    { at: null, title: '👋 Welcome to 3D Animator', text: 'This short tour shows you the main parts of the app, one at a time. It takes about a minute.<br><br>Press <b>Next</b> (or the → key). You can close it any time with <b>Skip tour</b>, and see it again from ❓ Help or ⚙️.' },
+    { at: null, title: '👋 Welcome to 3▶ Animator', text: 'This short tour shows you the main parts of the app, one at a time. It takes about a minute.<br><br>Press <b>Next</b> (or the → key). You can close it any time with <b>Skip tour</b>, and see it again from ❓ Help or ⚙️.' },
     { at: '#btnStart', title: 'Start here', text: 'The start screen. Begin a <b>new animation</b>: empty, with characters, Minecraft style or Roblox style. You can also <b>sculpt</b> a model or <b>open</b> your saved work.' },
     { at: '#modeSel', title: 'Pick a style', text: '<b>General</b> is for any kind of animation. <b>Minecraft</b> and <b>Roblox</b> give you their characters, blocks and worlds. The Add panel changes with it.' },
     { at: '#left', title: '➕ Add things', text: 'Click a tile and it appears in your scene: people, shapes, animals, lights and more.' },
@@ -5912,13 +5943,67 @@ $('stTour').onclick = () => runTour();
 // ===========================================================================
 // Online projects (Supabase, js/cloud.js)
 // ===========================================================================
-let cloudId = null;
+let cloudId = null, cloudStamp = 0, cloudKey = '', cloudBusy = null, cloudAgain = false;
+// the project without the view and the frame, to see if anything really changed
+const projectKey = (p) => JSON.stringify({ ...p, editCam: null, frame: 0 });
+function setCloudState(t, title) { $('cloudState').textContent = t; $('cloudState').title = title || ''; }
+async function saveOnline(loud) {
+  if (!cloud.cloudReady() || !cloud.user()) return null;
+  if (rendering && !loud) { cloudAgain = true; return null; }
+  if (cloudBusy) { cloudAgain = true; return cloudBusy; }
+  const run = (async () => {
+    const data = serialize(), key = projectKey(data);
+    if (!loud && cloudId && key === cloudKey) return cloudId; // nothing new
+    const name = $('cloudName').value.trim() || 'My animation ' + new Date().toLocaleDateString(); $('cloudName').value = name;
+    setCloudState('⏳', 'Saving online…');
+    try {
+      const r = await cloud.saveProject({ id: cloudId, name, data, thumb: thumbnail() });
+      cloudId = r.id; cloudStamp = r.stamp; cloudKey = key;
+      setCloudState('✓', 'Saved online as "' + name + '" — it saves by itself after each change');
+      if (loud) toast(`☁️ Saved online as "${name}". It is on your Start screen, and from now on it saves by itself.`, 4200);
+      if (!$('cloudModal').hidden) drawCloud();
+      return cloudId;
+    } catch (e) {
+      setCloudState('⚠️', 'Not saved online: ' + e.message);
+      if (loud) tell('Could not save online: ' + e.message); else toast('⚠️ Could not save online: ' + e.message, 4000);
+      return null;
+    }
+  })();
+  cloudBusy = run;
+  try { return await run; } finally { cloudBusy = null; if (cloudAgain) { cloudAgain = false; clearTimeout(cloudTimer); cloudTimer = setTimeout(() => saveOnline(false), 1500); } }
+}
+// 🔴 Live: an online project open here follows the changes saved somewhere else (the AI working in another tab, another computer)
+let livePulling = false;
+async function followLive() {
+  if (!cloudId || !cloud.user() || document.hidden || rendering || livePulling || cloudBusy) return;
+  if (Date.now() - lastLocalChange < 2000 || (sculpt && sculpt.isOpen()) || rw.obj || dialogOpen()) return; // in the middle of something here
+  livePulling = true;
+  try {
+    const info = await cloud.projectInfo(cloudId); if (!info) return;
+    const stamp = new Date(info.updated_at).getTime();
+    if (!stamp || stamp <= cloudStamp) return;
+    if (projectKey(serialize()) !== cloudKey) return; // you changed something here that is not online yet: yours goes first
+    const data = await cloud.openProject(cloudId);
+    if (projectKey(serialize()) !== cloudKey) return;
+    // put it in, but keep your view, the frame you are on and the playing
+    const view = { p: editCam.position.toArray(), t: orbit.target.toArray() }, frame = state.frame, wasPlaying = state.playing, look = state.view;
+    ignoreChangesUntil = Date.now() + 2500;
+    await load({ ...data, editCam: view, frame: Math.min(frame, Math.round((data.seconds || state.seconds) * (data.fps || 30))) });
+    if (look !== 'free') setView(look);
+    if (wasPlaying) play();
+    $('cloudName').value = info.name || $('cloudName').value;
+    cloudStamp = stamp; cloudKey = projectKey(serialize());
+    setCloudState('🔴', 'Live: this project changed somewhere else and was updated here ' + new Date().toLocaleTimeString());
+    toast('🔴 Live: updated with the newest changes', 1800);
+  } catch (e) { /* offline for a moment: try again next time */ } finally { livePulling = false; }
+}
+setInterval(followLive, 4000);
 function updateCloudButton() {
   const u = cloud.user();
   $('cloudLabel').textContent = u ? u.email.split('@')[0] : 'Sign in';
   $('btnCloud').classList.toggle('on', !!u);
 }
-cloud.onAuthChange(() => { updateCloudButton(); if (!$('cloudModal').hidden) drawCloud(); });
+cloud.onAuthChange(() => { updateCloudButton(); if (!$('cloudModal').hidden) drawCloud(); if (wantOnlineSave && cloud.user()) { wantOnlineSave = false; saveOnline(true); } });
 function cloudMsg(t, id = 'cloudMsg') { $(id).textContent = t; }
 function openCloud() {
   $('cloudModal').hidden = false; drawCloud();
@@ -5951,8 +6036,12 @@ async function openCloudProject(p) {
   try {
     toast('☁️ Opening ' + p.name + '…');
     const data = await cloud.openProject(p.id);
-    await load(data); cloudId = p.id; $('cloudName').value = p.name; $('cloudModal').hidden = true; changed();
-    toast('☁️ ' + p.name + ' is open');
+    ignoreChangesUntil = Date.now() + 2500;
+    await load(data); cloudId = p.id; $('cloudName').value = p.name; $('cloudModal').hidden = true;
+    cloudStamp = new Date(p.updated_at).getTime() || 0; cloudKey = projectKey(serialize());
+    setCloudState('✓', 'Online project "' + p.name + '": it saves by itself, and shows changes made somewhere else (like the AI) live');
+    changed();
+    toast('☁️ ' + p.name + ' is open. Changes save by themselves, and you see the AI\'s changes live.', 3500);
   } catch (e) { tell('Sorry, that project could not be opened: ' + e.message); }
 }
 function thumbnail() {
@@ -5979,6 +6068,7 @@ for (const [id, prov, name] of [['cloudGoogle', 'google', 'Google'], ['cloudAppl
       const on = await cloud.providers();
       if (!on[prov]) { cloudMsg(`Sign-in with ${name} is not switched on for this website yet. The site owner turns it on in Supabase (Authentication → Sign In / Providers → ${name}). Until then, use your email below.`); return; }
       await saveProject(); // your work is kept while you visit the sign-in page
+      try { if (wantOnlineSave) sessionStorage.setItem('save-online-after-sign-in', '1'); } catch (e) { /* ignore */ }
       cloud.signInWith(prov);
     } catch (er) { cloudMsg(er.message); }
   };
@@ -6010,11 +6100,11 @@ $('cloudNewPw').onsubmit = async (e) => {
   try { await cloud.setPassword(pw); $('cloudNewPass').value = ''; $('cloudNewPw').hidden = true; cloudMsg('', 'cloudMsg3'); toast('🔑 New password saved'); }
   catch (er) { cloudMsg(er.message, 'cloudMsg3'); }
 };
-$('cloudSignOut').onclick = async () => { await cloud.signOut().catch(() => {}); cloudId = null; toast('Signed out'); };
+$('cloudSignOut').onclick = async () => { await cloud.signOut().catch(() => {}); cloudId = null; setCloudState('', ''); toast('Signed out'); };
 $('cloudSave').onclick = async () => {
   const name = $('cloudName').value.trim() || 'My animation'; $('cloudName').value = name;
   cloudMsg('Saving…', 'cloudMsg2'); $('cloudSave').disabled = true;
-  try { cloudId = await cloud.saveProject({ id: cloudId, name, data: serialize(), thumb: thumbnail() }); cloudMsg('Saved ✓', 'cloudMsg2'); toast('☁️ Saved online'); drawCloud(); } catch (e) { cloudMsg('Could not save: ' + e.message, 'cloudMsg2'); }
+  try { const ok = await saveOnline(true); if (!ok) throw new Error('see the message'); cloudMsg('Saved ✓ — from now on it saves by itself', 'cloudMsg2'); } catch (e) { cloudMsg('Could not save: ' + e.message, 'cloudMsg2'); }
   $('cloudSave').disabled = false;
 };
 
@@ -6047,6 +6137,8 @@ async function start() {
     if (!u) return;
     if (u.via === 'recovery') { closeStart(); openCloud(); $('cloudNewPw').hidden = false; $('cloudNewPass').focus(); return; }
     toast('☁️ Signed in as ' + u.email);
+    let again = false; try { again = sessionStorage.getItem('save-online-after-sign-in') === '1'; sessionStorage.removeItem('save-online-after-sign-in'); } catch (e) { /* ignore */ }
+    if (again) { closeStart(); saveOnline(true); } // you pressed Save online before signing in
   }).catch((er) => tell('Sign-in did not work: ' + er.message));
   updateCloudButton();
   let toured = true; try { toured = localStorage.getItem('blocky-tour-done') === '1'; } catch (e) { /* ignore */ }
@@ -6120,7 +6212,7 @@ let aiVideo = null; const AI_PART = 4 * 1024 * 1024; // a finished video is sent
 const aiOps = {
   status: () => ({
     app: '3D Animator', website: location.origin + location.pathname, signedIn: (cloud.user() || {}).email || null,
-    onlineProject: cloudId ? { id: cloudId, name: $('cloudName').value || null } : null, style: state.mode,
+    onlineProject: cloudId ? { id: cloudId, name: $('cloudName').value || null, savesByItself: !!cloud.user(), lastState: $('cloudState').title || null } : null, style: state.mode,
     things: objects.map((o) => o.name), frame: state.frame, seconds: state.seconds, fps: state.fps, playing: !!state.playing,
   }),
   help: () => COMMANDS + `
@@ -6158,16 +6250,24 @@ MORE
     if (!p) throw new Error('No online project called ' + (id || name) + '. Use animator_projects to see them.');
     aiBefore(); aiSay(who, 'opening "' + p.name + '"');
     const data = await cloud.openProject(p.id);
-    await load(data); cloudId = p.id; $('cloudName').value = p.name; changed();
+    ignoreChangesUntil = Date.now() + 2500;
+    await load(data); cloudId = p.id; $('cloudName').value = p.name; cloudStamp = new Date(p.updated_at).getTime() || 0; cloudKey = projectKey(serialize()); changed();
     return { opened: p.name, id: p.id, things: objects.map((o) => o.name), seconds: state.seconds };
   },
   save: async ({ name, as_new }, who) => {
+    if (cloud.cloudReady() && !cloud.user()) { // open the sign-in window for the person; it saves by itself once they are in
+      if (name) $('cloudName').value = name; if (as_new) cloudId = null;
+      wantOnlineSave = true; openCloud(); cloudMsg('🔒 Sign in first to save online. ' + (who || 'The AI') + ' wants to save this project online, so you can watch it from your Start screen.');
+      throw new Error('Sign in first to save online. Nobody is signed in to 3D Animator in the browser, so the sign-in window is now open for the person. Ask them to sign in (Continue with Google is quickest); the project then saves online by itself, and every change after that too.');
+    }
     needSignIn();
     const nm = name || $('cloudName').value || 'My animation';
     aiSay(who, 'saving "' + nm + '" online');
-    cloudId = await cloud.saveProject({ id: as_new ? null : cloudId, name: nm, data: serialize(), thumb: thumbnail() });
+    if (as_new) cloudId = null;
     $('cloudName').value = nm;
-    return { saved: nm, id: cloudId };
+    const id = await saveOnline(true);
+    if (!id) throw new Error('Could not save online: ' + $('cloudState').title);
+    return { saved: nm, id, note: 'From now on every change saves online by itself within a few seconds, so the person can open this project from their Start screen (on any computer) and watch it change live.' };
   },
   import: async ({ name, data, kind = 'auto' }, who) => {
     const bin = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));

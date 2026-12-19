@@ -412,8 +412,11 @@ body.big #left, body.big #right { display: none; }
 ::-webkit-scrollbar { width: 10px; height: 10px; } ::-webkit-scrollbar-thumb { background: #3a3a42; border-radius: 5px; border: 2px solid transparent; background-clip: padding-box; } ::-webkit-scrollbar-track { background: transparent; }
 
 body { font-variant-emoji: text; }
-.mark { width: 18px; height: 18px; vertical-align: -4px; color: var(--accent); }
-.mark.big { width: 40px; height: 40px; }
+.logo { display: flex; align-items: center; gap: 5px; }
+.brand-mark { width: 30px; height: 21px; flex: none; color: var(--ink); }
+.brand-mark .tri { fill: var(--accent); stroke: var(--accent); }
+.brand-mark.big { width: 58px; height: 41px; }
+.brand-3 { display: none; }
 
 /* workspace tabs (Animate / Sculpt) */
 .workspaces { display: flex; background: var(--panel2); border: 1px solid var(--line); border-radius: 7px; padding: 2px; gap: 2px; }
@@ -627,3 +630,12 @@ canvas.flying { cursor: crosshair; }
 
 #pieceList { width: 100%; max-width: 100%; margin: 4px 0 6px; }
 #pieceOut, #pieceBack { width: 100%; white-space: normal; }
+
+.cloud-state { margin-left: 4px; font-size: 12px; }
+#cloudFile { display: block; margin: 8px auto 4px; }
+
+.save-box { max-width: 420px; display: flex; flex-direction: column; gap: 10px; }
+.save-choice { display: flex; align-items: center; gap: 12px; text-align: left; padding: 12px 14px; min-height: 0; white-space: normal; width: 100%; }
+.save-choice .ico { font-size: 22px; flex: none; }
+.save-choice b { display: block; font-size: 15px; }
+.save-choice small { display: block; opacity: .85; font-weight: 400; margin-top: 2px; line-height: 1.3; white-space: normal; }

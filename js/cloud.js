@@ -48,6 +48,9 @@ async function call(path, { method = 'GET', body, headers = {}, auth = true, raw
 // Supabase's messages in plain words
 function plainError(msg, status) {
   const m = String(msg).toLowerCase();
+  if (m.includes('bucket not found')) return 'The online storage is not set up yet: in Supabase open SQL Editor, paste the file supabase/schema.sql and press Run.';
+  if (m.includes('row-level security') || m.includes('violates row')) return 'Supabase refused to save (its safety rules). In Supabase open SQL Editor, paste the file supabase/schema.sql and press Run again.';
+  if (m.includes('payload too large') || m.includes('maximum allowed size') || status === 413) return 'This project is too big to save online (over 50 MB). Big imported models make it big. Use 💾 Save a file instead.';
   if (m.includes('rate limit') || status === 429) return 'Too many emails or tries in a short time. Please wait about an hour and try again.';
   if (m.includes('email not confirmed')) return 'Your email is not confirmed yet. Open the email we sent (look in Spam too) and click the link, or press "Send the link again".';
   if (m.includes('invalid login credentials')) return 'Wrong email or password. If you made the account with Google, use "Continue with Google".';
@@ -154,11 +157,18 @@ export async function saveProject({ id, name, data, thumb }) {
   await call(`/storage/v1/object/projects/${u.id}/${id}.json`, {
     method: 'POST', body: new Blob([text], { type: 'application/json' }), headers: { 'x-upsert': 'true', 'Content-Type': 'application/json' },
   });
+  const now = new Date();
   await call('/rest/v1/projects?on_conflict=id', {
-    method: 'POST', body: [{ id, user_id: u.id, name: name || 'Untitled', thumb: thumb || null, size: text.length, updated_at: new Date().toISOString() }],
+    method: 'POST', body: [{ id, user_id: u.id, name: name || 'Untitled', thumb: thumb || null, size: text.length, updated_at: now.toISOString() }],
     headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
   });
-  return id;
+  return { id, stamp: now.getTime() };
+}
+// when a project was last saved (to follow changes made somewhere else)
+export async function projectInfo(id) {
+  if (!user()) return null;
+  const r = await call('/rest/v1/projects?select=name,updated_at&id=eq.' + encodeURIComponent(id));
+  return r && r[0] || null;
 }
 export async function openProject(id) {
   const u = user(); if (!u) throw new Error('Sign in first.');
