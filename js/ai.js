@@ -119,6 +119,7 @@ export async function runActions(actions, api) {
       if (a.onBeat && a.frame !== undefined && api.nearestBeat) a.frame = api.nearestBeat(a.frame);
       const who = a.who ? api.find(a.who) : null;
       if (a.who && !who && a.who !== 'camera') throw new Error(`I can't find "${a.who}"`);
+      if (!who && ['delete', 'place', 'pose', 'move', 'path', 'face', 'talk', 'blink', 'hold', 'wear'].includes(a.do)) throw new Error(`"who" is needed for "${a.do}" (the name of a character or thing)`);
       switch (a.do) {
         case 'add': await api.add(a); break;
         case 'delete': api.remove(who); break;

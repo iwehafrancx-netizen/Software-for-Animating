@@ -88,10 +88,17 @@ function keep(j) {
 async function refreshIfNeeded() {
   if (!session || !session.refresh_token) return;
   if (session.expires_at && session.expires_at - 60 > Date.now() / 1000) return;
-  const res = await fetch(URL_ + '/auth/v1/token?grant_type=refresh_token', {
-    method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: session.refresh_token }),
-  });
-  if (!res.ok) { setSession(null); throw new Error('Please sign in again.'); }
+  let res;
+  for (let i = 0; ; i++) {
+    try {
+      res = await fetch(URL_ + '/auth/v1/token?grant_type=refresh_token', {
+        method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: session.refresh_token }),
+      });
+      break;
+    } catch (e) { if (i >= 2) throw new Error(cannotReach()); await new Promise((r) => setTimeout(r, i ? 3000 : 1000)); }
+  }
+  // only a real "no" signs you out; a passing server hiccup keeps you signed in
+  if (!res.ok) { if (res.status === 400 || res.status === 401 || res.status === 403) setSession(null); throw new Error(res.status >= 500 ? 'The online service is busy. Please try again in a moment.' : 'Please sign in again.'); }
   keep(await res.json());
 }
 
@@ -129,7 +136,10 @@ export async function setPassword(password) {
 // which ways to sign in are switched on in the Supabase project (Authentication → Sign In / Providers)
 let settings = null;
 export async function providers() {
-  if (!settings) { const r = await fetch(URL_ + '/auth/v1/settings', { headers: { apikey: KEY } }); settings = r.ok ? await r.json() : { external: {} }; }
+  if (!settings) {
+    let r = null; try { r = await fetch(URL_ + '/auth/v1/settings', { headers: { apikey: KEY } }); } catch (e) { return {}; } // offline: try again next time
+    settings = r.ok ? await r.json() : { external: {} };
+  }
   return settings.external || {};
 }
 // go to Google's (or Apple's) sign-in page; it comes back here with #access_token=… in the address

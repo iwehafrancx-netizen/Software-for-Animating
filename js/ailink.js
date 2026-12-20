@@ -22,11 +22,13 @@ export function startAiLink(api) {
     const who = [...names.values()];
     api.onStatus({ on, linked: who.length > 0, who, replaced });
   }
+  const connecting = new Set();
   function tryPort(port) {
-    if (socks.has(port)) return;
+    if (socks.has(port) || connecting.has(port)) return; // never open a second line to the same place
     let ws; try { ws = new WebSocket(`ws://127.0.0.1:${port}/link`); } catch (e) { return; }
+    connecting.add(port);
     let opened = false;
-    ws.onopen = () => { opened = true; socks.set(port, ws); tries = 0; ws.send(JSON.stringify({ type: 'hello', app: '3D Animator', version: 1, page: location.href })); };
+    ws.onopen = () => { connecting.delete(port); opened = true; socks.set(port, ws); tries = 0; ws.send(JSON.stringify({ type: 'hello', app: '3D Animator', version: 1, page: location.href })); };
     ws.onmessage = async (ev) => {
       let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
       if (m.type === 'hello') { const first = !names.has(port); names.set(port, m.client || 'AI'); status(); if (first) api.notify(`🤖 ${m.client || 'AI'} is linked. You will see its changes here.`); return; }
@@ -41,7 +43,7 @@ export function startAiLink(api) {
         ws.send(JSON.stringify({ id: m.id, ok: false, error: String(e && e.message || e) }));
       }
     };
-    ws.onclose = () => { socks.delete(port); if (names.delete(port)) { status(); if (on) api.notify('🤖 The AI link was closed.'); } };
+    ws.onclose = () => { connecting.delete(port); socks.delete(port); if (names.delete(port)) { status(); if (on) api.notify('🤖 The AI link was closed.'); } };
     ws.onerror = () => { if (!opened) ws.close(); };
   }
   function loop() {

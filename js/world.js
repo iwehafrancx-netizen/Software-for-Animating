@@ -228,7 +228,7 @@ export function createSky(scene, { sun, hemi, renderer }) {
     // clouds move with the animation's clock, so the video always matches the editor
     drift(seconds) {
       mat.uniforms.clock.value = seconds; mat.uniforms.cloudy.value = clouds.visible ? 1 : 0;
-      for (const c of clouds.children) { let x = c.userData.x0 + seconds * 1.2; x = ((x + 150) % 300 + 300) % 300 - 150; c.position.x = x; }
+      for (const c of blocks.children) { let x = c.userData.x0 + seconds * 1.2; x = ((x + 150) % 300 + 300) % 300 - 150; c.position.x = x; }
     },
     label(hours) {
       const h = ((hours % 24) + 24) % 24, hh = Math.floor(h), mm = Math.floor((h - hh) * 60);

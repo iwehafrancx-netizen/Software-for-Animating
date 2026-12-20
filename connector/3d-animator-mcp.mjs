@@ -36,6 +36,8 @@ const log = (...a) => process.stderr.write('[3d-animator] ' + a.join(' ') + '\n'
 // Which web pages may link to this program: the app itself, local copies, and Claude's preview pages
 // ---------------------------------------------------------------------------
 const extraOrigins = (process.env.ANIMATOR_ORIGINS || '').split(',').map((s) => s.trim().replace(/\/$/, '')).filter(Boolean);
+// stop every request still waiting for the tab (it closed or another tab took over)
+function dropPending(why) { for (const p of pending.values()) { clearTimeout(p.timer); p.reject(new Error(why)); } pending.clear(); }
 function originAllowed(o) {
   if (!o) return false;
   o = o.replace(/\/$/, '');
@@ -43,7 +45,6 @@ function originAllowed(o) {
   try {
     const u = new URL(o);
     if (['localhost', '127.0.0.1', '[::1]', 'app.local'].includes(u.hostname)) return true;
-    if (u.protocol === 'https:' && /(^|\.)claudeusercontent\.com$/.test(u.hostname)) return true;
   } catch (e) { /* not an address */ }
   return false;
 }
@@ -103,14 +104,14 @@ function startServer(i = 0) {
     sock.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
     sock.setNoDelay(true);
     const prev = page; page = sock; pageInfo = null;
-    if (prev && prev !== sock) { try { wsSend(prev, JSON.stringify({ type: 'replaced' })); prev.end(); } catch (e) { /* gone */ } }
+    if (prev && prev !== sock) { dropPending('the app was opened in another tab, so this request was stopped. Try again.'); try { wsSend(prev, JSON.stringify({ type: 'replaced' })); prev.end(); } catch (e) { /* gone */ } }
     wsAttach(sock, (text) => {
       let m; try { m = JSON.parse(text); } catch (e) { return; }
       if (m.type === 'hello') { pageInfo = m; log('linked to', m.app || 'the app', 'in', origin); wsSend(sock, JSON.stringify({ type: 'hello', client: clientName, version: VERSION })); return; }
       const p = pending.get(m.id); if (!p) return;
       pending.delete(m.id); clearTimeout(p.timer);
       if (m.ok) p.resolve(m.result); else p.reject(new Error(m.error || 'the app could not do it'));
-    }, () => { if (page === sock) { page = null; pageInfo = null; log('the app tab was closed or reloaded'); } });
+    }, () => { if (page === sock) { page = null; pageInfo = null; dropPending('the app tab was closed or reloaded, so this request was stopped. Open the app again and retry.'); log('the app tab was closed or reloaded'); } });
   });
   srv.on('error', (e) => { if (e.code === 'EADDRINUSE') startServer(i + 1); else log('server problem:', e.message); });
   srv.listen(PORTS[i], '127.0.0.1', () => { port = PORTS[i]; log('waiting for the 3D Animator tab on 127.0.0.1:' + port); });
@@ -327,9 +328,9 @@ const TOOLS = [
       fs.mkdirSync(dir, { recursive: true });
       const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ').replace(':', '-');
       const base = (a.name || ('animation ' + stamp)).replace(/[\\/:*?"<>|]+/g, '-').slice(0, 80);
-      const file = path.join(dir, base + '.' + r.ext);
+      const file = path.join(dir, base + '.' + (/^(mp4|webm)$/.test(r.ext) ? r.ext : 'mp4'));
       const fd = fs.openSync(file, 'w');
-      try { for (let i = 0; i < r.parts; i++) fs.writeSync(fd, Buffer.from((await ask('videoPart', { i }, 120000)).data, 'base64')); }
+      try { for (let i = 0, n = Math.min(Math.floor(+r.parts) || 0, 5000); i < n; i++) fs.writeSync(fd, Buffer.from((await ask('videoPart', { i }, 120000)).data, 'base64')); }
       finally { fs.closeSync(fd); }
       return [text({ saved: file, size_mb: +(r.size / 1e6).toFixed(1), width: r.width, height: r.height, seconds: r.seconds, with_sound: r.withSound })];
     },

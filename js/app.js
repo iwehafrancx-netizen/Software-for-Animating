@@ -458,11 +458,13 @@ async function useTexturePack(p) {
 // rebuild every block and build so a new pack shows straight away
 async function applyTexturePack(p) {
   await useTexturePack(p);
+  const picked = selected && selected.nodeId; clearBlockPick(); // (the arrows must go on the new block, not the old one)
   for (const o of objects.filter((o) => o.type === 'block' || o.type === 'build')) {
     const pose = pack(o.root); scene.remove(o.root);
     if (o.type === 'block') buildBlock(o); else buildBuild(o);
     unpack(o.root, pose); if (o.data.faces || o.data.glow) applyLook(o); scene.add(o.root);
   }
+  if (picked && nodes.has(picked)) selectNode(picked);
   tracksDirty = true; evaluate(state.frame); changed();
 }
 
@@ -638,7 +640,7 @@ async function takeOutBlock() {
   const at = obj.root.localToWorld(p.c.clone().add(new THREE.Vector3(0, -p.s.y / 2, 0)));
   rebuildBuild(obj);
   const b = await addObject('block', { blockType: p.t, name: bkName(p.t) + ' block' }, null, false);
-  b.root.position.copy(at); b.root.quaternion.copy(obj.root.quaternion).multiply(p.q); b.root.scale.copy(p.s);
+  b.root.position.copy(at); b.root.quaternion.copy(obj.root.quaternion).multiply(p.q); b.root.scale.copy(p.s).multiply(obj.root.scale);
   for (const pp of b.parts) restPose.set(pp.nodeId, pack(nodes.get(pp.nodeId)));
   for (const k of keys.values()) k[b.joints.root] = pack(b.root);
   selectNode(b.joints.root); tracksDirty = true; changed();
@@ -1062,7 +1064,7 @@ async function buildModel(obj) {
   // no bones, and its separate pieces are not body parts (door, roof, wheel…): it is a thing, not a creature
   const looksLikeThing = () => { let bones = false; model.traverse((o) => { if (o.isBone || o.isSkinnedMesh) bones = true; }); if (bones) return false; const pcs = findPieces(model); return pcs.length >= 3 && !pcs.some((q) => /head|arm|leg|torso|body|hand|foot|feet|tail|wing|neck|spine|hip|pelvis|shoulder|chest|fin|paw|thigh|shin|elbow|knee|skull|eye|ear|nose|mouth/i.test(q.name)); };
   // (but boxes standing like a body, as Minecraft and Roblox characters are made, are a character)
-  let early = null;
+  let early = null, thing = false;
   if (!obj.data.asObject && !obj.data.builtin && !rig && !arm && obj.data.piece == null && looksLikeThing()) {
     // tried on a copy first (the check splits boxes apart), and only a whole body counts: head, body, two arms, two legs
     const whole = (sc) => sc.kind !== 'object' && ['head', 'body', 'armL', 'armR', 'legL', 'legR'].every((j) => sc.joints && sc.joints[j]);
@@ -1070,9 +1072,9 @@ async function buildModel(obj) {
     let ok = false; try { ok = whole(scanModel(copy, { texSize, peopleOnly: true })); } catch (e) { /* not a body */ }
     holder.remove(copy);
     if (ok) early = scanModel(model, { texSize, peopleOnly: true });
-    if (!early || !whole(early)) { early = null; obj.data.asObject = true; }
+    if (!early || !whole(early)) { early = null; thing = true; }
   }
-  const asObject = obj.data.asObject || obj.data.builtin === 'city' || obj.data.builtin === 'house' || obj.data.natural || (arm && (!arm.points || arm.editing));
+  const asObject = obj.data.asObject || thing || obj.data.builtin === 'city' || obj.data.builtin === 'house' || obj.data.natural || (arm && (!arm.points || arm.editing));
   const scan = asObject ? { kind: 'object', label: '📦 Object', F: new THREE.Quaternion() } : early || (rig && rig.joints ? applyRig(model, rig) : scanModel(model, { texSize }));
   // the joint tool can also just change the body type or which way is front
   if (rig && !rig.joints && scan.kind !== 'object') {
@@ -1264,7 +1266,7 @@ function evaluate(frame) {
     const f = faceAt(obj, frame), s = JSON.stringify(f);
     if (obj._faceShown !== s) { obj._faceShown = s; applyFace(obj, f); }
   }
-  for (const obj of objects) if (obj.data.holdKeys && obj.data.holdKeys.length) showHeld(obj, frame);
+  for (const obj of objects) if ((obj.data.holdKeys && obj.data.holdKeys.length) || (obj._held && Object.values(obj._held).some(Boolean))) showHeld(obj, frame);
   for (const obj of objects) if (obj.data.skinKeys && obj.data.skinKeys.length) showSkinAt(obj, frame);
   updateWorld(frame);
 }
@@ -1294,7 +1296,7 @@ function ensureLength(endFrame) {
 const HAND_JOINT = { R: ['forearmR', 'armR', 'arms'], L: ['forearmL', 'armL', 'arms'], mouth: ['head', 'body'] };
 function heldAt(obj, hand, frame) {
   let k = null;
-  for (const e of obj.data.holdKeys) if (e[1] === hand && e[0] <= frame && (!k || e[0] >= k[0])) k = e;
+  for (const e of obj.data.holdKeys || []) if (e[1] === hand && e[0] <= frame && (!k || e[0] >= k[0])) k = e;
   return k && k[2] ? k : null;
 }
 function showHeld(obj, frame) {
@@ -1593,6 +1595,11 @@ async function restoreObjects(u) {
       for (const k of ['skinKeys', 'skinBase']) { if (r.data[k] !== undefined) o.data[k] = r.data[k]; else delete o.data[k]; }
       o._skinIdx = undefined;
     }
+    // clothes, things worn and hair colour
+    if (['shirt', 'pants'].some((k) => o.data[k] !== r.data[k])) { for (const k of ['shirt', 'pants']) { if (r.data[k] !== undefined) o.data[k] = r.data[k]; else delete o.data[k]; } if (o.type === 'blocky') await applyClothes(o); }
+    if (['wear', 'hairColor'].some((k) => o.data[k] !== r.data[k])) { for (const k of ['wear', 'hairColor']) { if (r.data[k] !== undefined) o.data[k] = r.data[k]; else delete o.data[k]; } if (hasFace(o)) { dressUp(o); repick(o); } }
+    // held things (sword, torch…)
+    if (o.data.holdKeys !== r.data.holdKeys) { if (r.data.holdKeys) o.data.holdKeys = r.data.holdKeys; else delete o.data.holdKeys; }
     // joints changed with the joint tool
     if (o.type === 'armature' && ['points', 'rigType', 'mirror'].some((k) => o.data[k] !== r.data[k])) {
       for (const k of ['points', 'rigType', 'mirror']) o.data[k] = r.data[k];
@@ -1625,7 +1632,7 @@ function restore(u) {
 // call this BEFORE changing something, so it can be undone
 function pushUndo() {
   undoStack.push(snapshot()); redoStack.length = 0;
-  if (undoStack.length > 80) undoStack.shift();
+  if (undoStack.length > 80) { undoStack.shift(); frameMark.at = Math.max(0, frameMark.at - 1); }
   updateUndoButtons();
 }
 let undoBusy = false;
@@ -2085,6 +2092,7 @@ function putCameraHere() {
 }
 // ✂️ a camera cut: the video jumps to a new view on this frame (no gliding from the old view)
 function cutCameraHere() {
+  if (state.frame === 0) { toast('✂️ A cut needs a later frame: move the red line to where the new shot starts, then press Cut.'); return; }
   pushUndo(); if (tracksDirty) rebuildTracks();
   const f = state.frame, list = tracks.get('camera') || [];
   const before = list.filter((e) => e[0] < f);
@@ -2224,6 +2232,7 @@ axisBall.addEventListener('pointermove', (e) => {
   if (!abDrag) return;
   const dx = e.clientX - abDrag.x, dy = e.clientY - abDrag.y;
   if (!abDrag.moved && Math.hypot(dx, dy) < 3) return;
+  if (!abDrag.moved && state.view === 'shot') pushUndo(); // turning the video camera can be undone on its own
   abDrag.moved = true; abDrag.x = e.clientX; abDrag.y = e.clientY; abAnim = null;
   const cam = activeCam();
   if (fly.on) { // walking and flying: turn the head
@@ -2243,7 +2252,7 @@ axisBall.addEventListener('pointerup', (e) => {
   const r = axisBall.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
   let best = null, bd = 14;
   for (const s of abSpots) { const dd = Math.hypot(s.x - x, s.y - y); if (dd < bd || (best && dd <= bd + 0.01 && s.z > best.z)) { bd = dd; best = s; } }
-  if (best) abLookAlong(best.dir);
+  if (best) { if (state.view === 'shot') pushUndo(); abLookAlong(best.dir); }
 });
 
 // words on the video, shown over the camera view (or the small preview)
@@ -2716,7 +2725,12 @@ $('track').addEventListener('pointermove', (e) => {
   if (markDrag) {
     const r = $('trackIn').getBoundingClientRect();
     const to = Math.max(0, Math.min(totalFrames() - 1, markDrag.f + Math.round((e.clientX - markDrag.x) / r.width * (totalFrames() - 1))));
-    if (to !== markDrag.at) { moveMark(selMark, markDrag.at, to); markDrag.at = to; selMark.f = to; setFrame(to); drawKeyDots(); }
+    if (to !== markDrag.at) {
+      keys.clear(); for (const [f, k] of JSON.parse(markDrag.base.keys)) keys.set(f, k);
+      for (const so of markDrag.base.objs || []) { const o = objectById(so.id); if (o && so.data.skinKeys) { o.data = { ...o.data, skinKeys: so.data.skinKeys }; o._skinIdx = undefined; } }
+      tracksDirty = true;
+      moveMark(selMark, markDrag.f, to); markDrag.at = to; selMark.f = to; setFrame(to); drawKeyDots();
+    }
     return;
   }
   if (keyDrag) {
@@ -2828,8 +2842,9 @@ $('tNext').onclick = () => { stop(); setFrame(state.frame + 1); };
 $('keySave').onclick = () => { pushUndo(); saveKey(); toast('📸 Pose saved on frame ' + state.frame); };
 $('keyDelete').onclick = () => {
   if (deletePickedKeys()) return;
-  pushUndo();
-  if (deleteKey(state.frame, selected || multi.length ? nodesOfSelection() : null)) toast('❌ Pose removed'); else { undoStack.pop(); updateUndoButtons(); toast('No saved pose on this frame'); }
+  if (!keys.get(state.frame)) { toast('No saved pose on this frame'); return; }
+  const redoWas = [...redoStack]; pushUndo();
+  if (deleteKey(state.frame, selected || multi.length ? nodesOfSelection() : null)) toast('❌ Pose removed'); else { undoStack.pop(); redoStack.push(...redoWas); updateUndoButtons(); toast('No saved pose on this frame'); }
 };
 $('autoKey').onchange = (e) => { state.autoKey = e.target.checked; changed(); };
 $('ease').onchange = (e) => { state.ease = e.target.value; evaluate(state.frame); changed(); };
@@ -2838,7 +2853,11 @@ $('fps').onchange = (e) => {
   const moved = [...keys].map(([f, k]) => [Math.round(f * nu / old), k]);
   keys.clear(); for (const [f, k] of moved) keys.set(f, { ...(keys.get(f) || {}), ...k });
   for (const o of objects) if (o.data.faceKeys) o.data.faceKeys = o.data.faceKeys.map(([f, fc]) => [Math.round(f * nu / old), fc]);
-  state.fps = nu; tracksDirty = true;
+  for (const o of objects) {
+    if (o.data.skinKeys) { o.data = { ...o.data, skinKeys: o.data.skinKeys.map(([f, u]) => [Math.round(f * nu / old), u]) }; o._skinIdx = undefined; }
+    if (o.data.holdKeys) o.data.holdKeys = o.data.holdKeys.map((e) => [Math.round(e[0] * nu / old), ...e.slice(1)]);
+  }
+  selKeys.clear(); state.fps = nu; tracksDirty = true;
   drawTicks(); drawKeyDots(); setFrame(Math.round(state.frame * nu / old)); changed();
 };
 // how long the animation is: in ⚙️ and right on the timeline (up to one hour)
@@ -3181,11 +3200,12 @@ async function startRig(obj, type, { fresh = false } = {}) {
   stop(); setView('free'); jtSetMode(null);
   pushUndo();
   const old = obj.data.armature && obj.data.armature.points && obj.data.armature.type === type ? obj.data.armature : null;
+  const prevData = obj.data; // everything as it was, so Cancel puts it back exactly
   obj.data = { ...obj.data, armature: { type, face: (obj.data.armature && obj.data.armature.face) || 0, points: old ? old.points : null, editing: true } };
   delete obj.data.asObject;
   await rebuildModelObj(obj, false);
   selectNode(null); gizmo.detach(); gizmoHelper.visible = false;
-  Object.assign(rw, { obj, isArm: false, autoTurned: false, xrayed: [], type, fresh, mirror: !old || old.mirror !== false, step: 0, pts: new Map(), skipped: new Set(), prevArm: fresh ? null : obj.data.armature, hidden: [],
+  Object.assign(rw, { obj, isArm: false, autoTurned: false, xrayed: [], type, fresh, mirror: !old || old.mirror !== false, step: 0, pts: new Map(), skipped: new Set(), prevArm: fresh ? null : prevData.armature || null, prevData: fresh ? null : prevData, hidden: [],
     cam: { p: editCam.position.clone(), t: orbit.target.clone() } });
   for (const o of objects) if (o !== obj && o.root.visible) { o.root.visible = false; rw.hidden.push(o); }
   rwPrepare(old);
@@ -3352,10 +3372,12 @@ async function cancelRig() {
   const obj = rw.obj; if (!obj) return;
   if (rw.isArm) { endRig(); rw.obj = null; rw.isArm = false; selectNode(obj.joints.root); toast('Bones left as they were'); return; }
   endRig(); rw.obj = null;
-  if (rw.prevArm && rw.prevArm.points) obj.data = { ...obj.data, armature: { ...rw.prevArm, editing: undefined } };
+  const had = rw.prevData;
+  if (had) obj.data = had; // exactly as it was before the rig steps (its rig, or how the app had found its joints)
   else { obj.data = { ...obj.data, asObject: true }; delete obj.data.armature; }
+  rw.prevData = null;
   await rebuildModelObj(obj, true);
-  toast(rw.prevArm ? 'Rig left as it was' : '📦 Kept as an object. You can rig it later in 🦴 Rig.');
+  toast(had ? 'Rig left as it was' : '📦 Kept as an object. You can rig it later in 🦴 Rig.');
 }
 function rigKey(e) {
   if (e.key === 'Escape') cancelRig();
@@ -3546,6 +3568,12 @@ async function finishBoneEdit() {
   endRig(); rw.obj = null; rw.isArm = false;
   obj.data = { ...obj.data, points: pts, mirror: rw.mirror };
   await rebuildModelObj(obj, true);
+  // keyframes made before held the old bone places: move them to the new places (turns are kept)
+  for (const p of obj.parts) {
+    if (p.nodeId === obj.joints.root) continue; const r = restPose.get(p.nodeId); if (!r) continue;
+    for (const k of keys.values()) if (k[p.nodeId]) k[p.nodeId].splice(0, 3, r[0], r[1], r[2]);
+  }
+  tracksDirty = true; evaluate(state.frame);
   toast(fresh ? '✅ Bones ready. To join them to an object: click the bones, Shift+click the object, press Ctrl+G (or 🦴 Bind to bones).' : '✅ Bones moved');
 }
 // join bones and things: one model, tied to the bones with automatic weights
@@ -4423,7 +4451,7 @@ function modelTextures(o) {
   o.root.traverse((m) => {
     if (!m.isMesh) return;
     for (const mat of [].concat(m.userData.realMat || m.material)) { // (while the rig is shown see-through, the real look is kept aside)
-      const t = mat && mat.map; if (!t || !t.image || !t.image.width) continue;
+      const t = mat && mat.map, im = t && t.image; if (!im || !im.width || !(im instanceof HTMLImageElement || im instanceof HTMLCanvasElement || (self.ImageBitmap && im instanceof ImageBitmap) || (self.OffscreenCanvas && im instanceof OffscreenCanvas))) continue;
       if (!seen.has(t)) { seen.set(t, { tex: t, meshes: [] }); list.push(seen.get(t)); }
       seen.get(t).meshes.push(m);
     }
@@ -4795,6 +4823,7 @@ $('upRigType').innerHTML = rigOptions();
 function askUploadKind(name) {
   return new Promise((res) => {
     $('upFile').textContent = name; $('uploadModal').hidden = false;
+    const auto = document.querySelector('input[name=upKind][value=auto]'); if (auto) auto.checked = true;
     const done = (v) => { $('uploadModal').hidden = true; $('upGo').onclick = $('upCancel').onclick = null; res(v); };
     $('upGo').onclick = () => { const k = document.querySelector('input[name=upKind]:checked').value; done({ kind: k, type: $('upRigType').value }); };
     $('upCancel').onclick = () => done(null);
@@ -5007,7 +5036,7 @@ $('recordVoice').onclick = async () => {
 let textStyle = 'title';
 for (const S of TEXT_STYLES) {
   const b = document.createElement('button'); b.dataset.style = S.id; b.textContent = S.emoji + ' ' + S.label; b.title = S.label;
-  b.onclick = () => { textStyle = S.id; updateTextUI(); const t = texts.find((x) => x.id === selText); if (t) { t.style = S.id; drawLanes(); changed(); } };
+  b.onclick = () => { textStyle = S.id; updateTextUI(); const t = texts.find((x) => x.id === selText); if (t) { pushUndo(); t.style = S.id; drawLanes(); changed(); } };
   $('textStyles').appendChild(b);
 }
 function updateTextUI() {
@@ -5029,6 +5058,7 @@ function addText(text, style = 'title', start = state.frame / state.fps, secs = 
 $('textAdd').onclick = () => {
   const text = $('textInput').value.trim(), secs = Math.max(0.5, +$('textSecs').value || 2);
   if (!text && textStyle !== 'subscribe') { toast('📝 Type some words first'); $('textInput').focus(); return; }
+  pushUndo();
   const t = texts.find((x) => x.id === selText);
   if (t) { t.text = text; t.secs = secs; t.style = textStyle; t.size = +$('textSize').value || 1; ensureLength(Math.ceil((t.start + secs) * state.fps)); toast('✅ Words updated'); }
   else { const n = addText(text, textStyle, state.frame / state.fps, secs, +$('textSize').value || 1); selText = n.id; toast('📝 Words added. Look in 🎥 Camera view to see them.'); }
@@ -5175,7 +5205,11 @@ function setSkyTime(h, { save = false } = {}) {
   $('dayAnim').onchange = async (e) => {
     if (!e.target.checked && skyKeyed()) {
       if (!await ask('Use the same sky for the whole video? The sky changes you saved on the timeline will be removed.', { yes: 'Yes, same sky' })) { e.target.checked = true; return; }
-      pushUndo(); setSkyTime(skyNode.position.x, { save: true });
+      pushUndo();
+      for (const [f, k] of [...keys]) if (k.sky) { delete k.sky; if (!Object.keys(k).length) keys.delete(f); }
+      if (selMark && selMark.type === 'sky') selMark = null;
+      tracksDirty = true; shownTime = null; drawKeyDots(); evaluate(state.frame); changed();
+      toast('One sky for the whole video: the ☀️/🌙 marks were removed'); return;
     }
     if (e.target.checked) { pushUndo(); saveKey(state.frame, ['sky']); toast('🎞️ Now move the red line, turn the dial, and the sky will change between those moments'); }
   };
@@ -5439,8 +5473,14 @@ function serialize() {
     editCam: { p: editCam.position.toArray(), t: (orbit.object === editCam ? orbit.target : freeTarget).toArray() },
   };
 }
+// while a project is being put in (models load for a few seconds), nothing may be saved: it is only half there
+let loadingProject = 0;
 async function load(p) {
-  stop(); setView('free'); selectNode(null);
+  clearTimeout(saveTimer); clearTimeout(cloudTimer); loadingProject++;
+  try { return await loadNow(p); } finally { loadingProject--; }
+}
+async function loadNow(p) {
+  stop(); setView('free'); selectNode(null); selMark = null;
   for (const o of [...objects]) { scene.remove(o.root); for (const part of o.parts) { nodes.delete(part.nodeId); restPose.delete(part.nodeId); } }
   objects.length = 0; keys.clear(); forgetHistory(); selKeys.clear(); sound.clear(); texts.length = 0; selClip = null; selText = null;
   setAppMode(p.mode || guessMode(p));
@@ -5494,6 +5534,7 @@ async function idbDo(mode, fn) {
   return new Promise((res, rej) => { const t = db.transaction('kv', mode); const q = fn(t.objectStore('kv')); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); });
 }
 async function saveProject() {
+  if (loadingProject) return;
   const text = JSON.stringify(serialize());
   try { await idbDo('readwrite', (st) => st.put(text, PKEY)); try { localStorage.removeItem(PKEY); } catch (e) { /* ignore */ } return; } catch (e) { /* no IndexedDB: try the small box */ }
   try { localStorage.setItem(PKEY, text); } catch (e) { /* too big: use 💾 Save */ }
@@ -5544,7 +5585,7 @@ $('cloudFile').onclick = () => { $('cloudModal').hidden = true; saveToFile(); };
 $('btnOpen').onclick = () => $('fileProject').click();
 $('fileProject').onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  try { await load(JSON.parse(await f.text())); toast('📂 Project opened'); } catch (err) { console.error(err); tell('Sorry, that file could not be opened.'); }
+  try { const data = JSON.parse(await f.text()); unlinkOnline(); await load(data); changed(); toast('📂 Project opened'); } catch (err) { console.error(err); tell('Sorry, that file could not be opened.'); }
 };
 $('btnNew').onclick = () => openStart();
 $('keyDiscard').onclick = discardHere;
@@ -5614,7 +5655,7 @@ function makeFrameDrawer(W, H) {
       if (texts.length) drawTexts(ctx, texts, f / state.fps, 0, 0, W, H);
       return out;
     },
-    dispose() { r2.dispose(); },
+    dispose() { r2.dispose(); r2.forceContextLoss(); }, // (a browser only allows a few 3D drawing areas at once)
   };
 }
 async function exportVideo(W, H, { fadeOut = 0 } = {}) {
@@ -5747,13 +5788,13 @@ const aiApi = {
     ensureLength(frame); saveKey(frame, ['camera']);
     if (a.cut && frame > 0) { keys.get(frame).camera[10] = 3; tracksDirty = true; drawKeyDots(); evaluate(state.frame); }
   },
-  length(s) { state.seconds = Math.max(1, Math.min(MAX_SECONDS, Math.round(s))); syncLen(); drawTicks(); },
+  length(s) { const n = Math.round(+s); if (!Number.isFinite(n)) throw new Error('"seconds" must be a number, like {"do":"length","seconds":10}'); state.seconds = Math.max(1, Math.min(MAX_SECONDS, n)); syncLen(); drawTicks(); },
   // the time of day: a number of hours (12 = midday, 0 = midnight) or 'sunrise' | 'day' | 'sunset' | 'night'
   sky(t, frame) {
     const want = typeof t === 'number' ? t : { sunrise: 6.4, morning: 9, day: 12, midday: 12, afternoon: 15.5, sunset: 17.6, evening: 19, night: 0, midnight: 0 }[String(t).toLowerCase()] ?? 12;
     const h = want + 24 * Math.round((skyNode.position.x - want) / 24);
     if (frame === undefined) { setSkyTime(h, { save: true }); return; }
-    $('dayAnim').checked = true; skyNode.position.x = h; saveKey(frame, ['sky']); shownTime = null; evaluate(state.frame);
+    $('dayAnim').checked = true; skyNode.position.x = h; ensureLength(frame); saveKey(frame, ['sky']); shownTime = null; evaluate(state.frame);
   },
   world(name) {
     const n = String(name).toLowerCase();
@@ -5801,7 +5842,11 @@ $('aiRun').onclick = async () => {
 window.addEventListener('keydown', (e) => {
   if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
   if (rw.obj) { rigKey(e); return; }
-  if (dialogOpen() || !$('skinModal').hidden || !$('renderModal').hidden || !$('aiModal').hidden) return;
+  if (e.key === 'Escape' && !dialogOpen()) { // Esc closes the window that is open
+    if (!$('startModal').hidden) { closeStart(); return; }
+    for (const id of ['helpModal', 'cloudModal']) if (!$(id).hidden) { $(id).hidden = true; return; }
+  }
+  if (dialogOpen() || ['skinModal', 'renderModal', 'aiModal', 'saveModal', 'startModal', 'helpModal', 'cloudModal', 'uploadModal'].some((id) => document.getElementById(id) && !document.getElementById(id).hidden)) return;
   const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
   if (ctrl && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); redo(); return; }
   if (ctrl && k === 'z') { e.preventDefault(); undo(); return; }
@@ -5888,7 +5933,7 @@ async function drawStartCloud() {
 }
 async function freshProject(make, mode = 'general', quiet = false) {
   if (!quiet && objects.some((o) => o.type !== 'light') && !await ask('Start a new animation? What is open now will be replaced. (Press 💾 Save or ☁️ Save online first to keep it.)', { yes: 'Start new', danger: true, title: 'New animation' })) throw new Error('cancelled');
-  closeStart(); stop(); await load({ objects: [], mode }); cloudId = null; cloudKey = ''; cloudStamp = 0; setCloudState('', '');
+  closeStart(); stop(); unlinkOnline(); await load({ objects: [], mode });
   if (make) await make();
   else { editCam.position.set(5, 4, 7); orbit.target.set(0, 1, 0); orbit.update(); shotCam.position.set(0, 1.4, 5.5); shotCam.lookAt(0, 1, 0); }
   forgetHistory(); updateUndoButtons(); changed();
@@ -6039,9 +6084,11 @@ $('stTour').onclick = () => runTour();
 let cloudId = null, cloudStamp = 0, cloudKey = '', cloudBusy = null, cloudAgain = false;
 // the project without the view and the frame, to see if anything really changed
 const projectKey = (p) => JSON.stringify({ ...p, editCam: null, frame: 0 });
+// the project open now is not the online one any more (a file was opened, a new one started)
+function unlinkOnline() { clearTimeout(cloudTimer); cloudId = null; cloudKey = ''; cloudStamp = 0; setCloudState('', ''); aiBackup = null; const b = document.getElementById('aiUndoAll'); if (b) b.hidden = true; }
 function setCloudState(t, title) { $('cloudState').textContent = t; $('cloudState').title = title || ''; }
 async function saveOnline(loud) {
-  if (!cloud.cloudReady() || !cloud.user()) return null;
+  if (!cloud.cloudReady() || !cloud.user() || loadingProject) return null;
   if (rendering && !loud) { cloudAgain = true; return null; }
   if (cloudBusy) { cloudAgain = true; return cloudBusy; }
   const run = (async () => {
@@ -6050,7 +6097,9 @@ async function saveOnline(loud) {
     const name = $('cloudName').value.trim() || 'My animation ' + new Date().toLocaleDateString(); $('cloudName').value = name;
     setCloudState('⏳', 'Saving online…');
     try {
+      const forId = cloudId;
       const r = await cloud.saveProject({ id: cloudId, name, data, thumb: thumbnail() });
+      if (cloudId !== forId) return null; // another project was opened meanwhile: this one is not linked to it
       cloudId = r.id; cloudStamp = r.stamp; cloudKey = key;
       setCloudState('✓', 'Saved online as "' + name + '" — it saves by itself after each change');
       if (loud) toast(`☁️ Saved online as "${name}". It is on your Start screen, and from now on it saves by itself.`, 4200);
@@ -6130,7 +6179,7 @@ async function openCloudProject(p) {
     toast('☁️ Opening ' + p.name + '…');
     const data = await cloud.openProject(p.id);
     ignoreChangesUntil = Date.now() + 2500;
-    await load(data); cloudId = p.id; $('cloudName').value = p.name; $('cloudModal').hidden = true;
+    unlinkOnline(); await load(data); cloudId = p.id; $('cloudName').value = p.name; $('cloudModal').hidden = true;
     cloudStamp = new Date(p.updated_at).getTime() || 0; cloudKey = projectKey(serialize());
     setCloudState('✓', 'Online project "' + p.name + '": it saves by itself, and shows changes made somewhere else (like the AI) live');
     changed();
@@ -6294,7 +6343,7 @@ window.animator = window.blocky; // the same scripting object, under the app's n
 // Link to an AI on this computer (Claude Code, Codex…): see js/ailink.js and connect.md
 // ===========================================================================
 let aiBackup = null; // the scene as it was before the AI changed it (for "Undo AI changes")
-function aiBefore() { if (!aiBackup) { aiBackup = JSON.stringify(serialize()); $('aiUndoAll').hidden = false; } }
+function aiBefore() { if (!aiBackup) { aiBackup = JSON.stringify({ scene: serialize(), cloudId, name: $('cloudName').value }); $('aiUndoAll').hidden = false; } }
 function aiSay(who, what) { toast(`🤖 ${who}: ${what}`); }
 function needSignIn() { if (!cloud.cloudReady()) throw new Error('Online saving is not set up on this website.'); if (!cloud.user()) throw new Error('Nobody is signed in to 3D Animator in the browser. Ask the person to press ☁️ Sign in at the top of the app, then try again.'); }
 function shrinkShot(src, w) {
@@ -6398,7 +6447,9 @@ MORE
   },
   undoAi: async (a, who) => {
     if (!aiBackup) return 'Nothing to undo: the AI has not changed this scene yet.';
-    await load(JSON.parse(aiBackup)); aiBackup = null; $('aiUndoAll').hidden = true; changed(); aiSay(who, 'put the scene back');
+    const b = JSON.parse(aiBackup); aiBackup = null; $('aiUndoAll').hidden = true;
+    clearTimeout(cloudTimer); cloudId = b.cloudId || null; $('cloudName').value = b.name || ''; // (back to the project it was, online too)
+    await load(b.scene || b); cloudKey = ''; changed(); aiSay(who, 'put the scene back');
     return 'The scene is back to how it was before the AI started.';
   },
   // 🧩 the pieces inside an imported model (door, windows, roof…)
