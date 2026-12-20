@@ -26,7 +26,7 @@ import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '1.3.0';
+const VERSION = '1.3.1';
 const APP_URL = (process.env.ANIMATOR_URL || 'https://3d-animator.iwehafrancx.workers.dev/').replace(/\/?$/, '/');
 const FIRST_PORT = +process.env.ANIMATOR_PORT || 47833;
 const PORTS = [FIRST_PORT, FIRST_PORT + 1, FIRST_PORT + 2];
@@ -133,8 +133,7 @@ async function waitForPage(ms) {
   return !!(page && pageInfo);
 }
 const NOT_LINKED = () => `The 3D Animator is not open and linked yet.
-Ask the person to open ${APP_URL}?ai=1 in Chrome or Edge on this computer (if the browser asks to "access devices on your local network", they should press Allow).
-They can also press 🤖 AI helper → "Link Claude Code / Codex" in the app. Then try again.`;
+Ask the person to open their normal 3D Animator page (${APP_URL}) in Chrome or Edge on this computer and press 🤖 AI helper → "🔗 Link Claude Code / Codex" once (the page remembers it after that). If the browser asks to "access devices on your local network", they should press Allow. Then try again.`;
 async function ask(op, args = {}, timeoutMs = 120000) {
   if (!(page && pageInfo)) {
     openApp();

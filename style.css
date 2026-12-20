@@ -166,6 +166,7 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--yellow); }
 .mark { position: absolute; top: 19px; width: 20px; height: 18px; margin-left: -10px; display: flex; align-items: center; justify-content: center; font-size: 11px; line-height: 1;
   background: #2b2b33; border: 1.5px solid #f0a030; border-radius: 5px; pointer-events: auto; cursor: ew-resize; z-index: 4; user-select: none; }
 .mark.skin { border-color: #c77dff; }
+.mark.sky { border-color: #4fb3ff; top: 1px; } /* day / night marks sit high, on the ruler, so they never cover a cut */
 .mark.on { background: #ff4757; border-color: #fff; box-shadow: 0 0 0 2px rgba(255,71,87,.45); }
 .mark:hover { filter: brightness(1.3); }
 .keydot.move { background: var(--key); width: 6px; height: 6px; margin-left: -3px; top: 26px; opacity: .8; }
@@ -413,6 +414,7 @@ body.big #left, body.big #right { display: none; }
 
 body { font-variant-emoji: text; }
 .logo { display: flex; align-items: center; gap: 5px; }
+#keyDots .mark { width: 18px; height: 18px; color: var(--accent); } /* the timeline marks keep the look they always had */
 .brand-mark { width: 30px; height: 21px; flex: none; color: var(--ink); }
 .brand-mark .tri { fill: var(--accent); stroke: var(--accent); }
 .brand-mark.big { width: 58px; height: 41px; }
@@ -639,3 +641,21 @@ canvas.flying { cursor: crosshair; }
 .save-choice .ico { font-size: 22px; flex: none; }
 .save-choice b { display: block; font-size: 15px; }
 .save-choice small { display: block; opacity: .85; font-weight: 400; margin-top: 2px; line-height: 1.3; white-space: normal; }
+
+/* the setup sentence for Claude Code / Codex, with a copy button */
+.ai-setup { display: flex; gap: 6px; align-items: stretch; margin: 4px 0 8px; }
+.ai-setup code { flex: 1; font-size: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; user-select: all; word-break: break-word; line-height: 1.35; }
+.ai-setup button { flex: none; }
+
+/* top bar: always one row on computers; words hide step by step (icons stay) until everything fits */
+@media (min-width: 861px) {
+  #topbar { flex-wrap: nowrap; }
+  #topbar > * { flex-shrink: 0; }
+  #topbar.fit1 #btnUndo span, #topbar.fit1 #btnRedo span { display: none; }
+  #topbar.fit2 .top-buttons button span { display: none; }
+  #topbar.fit3 #btnCloud .lbl, #topbar.fit3 #btnAI .lbl { display: none; }
+  #topbar.fit4 .workspaces button { padding: 5px 8px; }
+  #topbar.fit4 .logo span { display: none; }
+}
+#viewBar.fit1 #snapBtn .lbl, #viewBar.fit1 #camCut .lbl, #viewBar.fit1 #camHere .lbl { display: none; }
+#viewBar.fit2 .lbl { display: none; }

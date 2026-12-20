@@ -1134,11 +1134,45 @@ function removeObject(obj) {
 }
 
 function spawnSpot() {
-  const p = orbit.target.clone(); p.y = 0; p.x = Math.round(p.x); p.z = Math.round(p.z);
+  const p = orbit.target.clone(); p.x = Math.round(p.x); p.z = Math.round(p.z);
+  const from = Math.max(0, p.y) + 2; p.y = 0;
   const gap = (o) => (o.type === 'mob' && o.data.mob === 'golem') ? 2 : o.type === 'build' ? 0 : 1.2;
   for (let i = 0; i < 40 && objects.some((o) => o.root.position.distanceTo(p) < gap(o)); i++) p.x += 1;
+  p.y = surfaceAt(p.x, p.z, from); // stands on the floor, the table, the hill… under it
   return p;
 }
+
+// ===========================================================================
+// 🧲 Surfaces: every solid thing (an imported model, a building, blocks, shapes, the ground) has a surface
+// that characters and things stand on, like Blender's "snap to face". Used when adding, dragging,
+// walking a path, ready-made moves that go forward and the AI's "place".
+// ===========================================================================
+let snapOn = true; try { snapOn = localStorage.getItem('animator-snap') !== '0'; } catch (e) { /* private mode */ }
+const downRay = new THREE.Raycaster(); downRay.far = 1000;
+const DOWN = new THREE.Vector3(0, -1, 0);
+// what can be stood on: not characters, lights or the camera (and not the things in "except")
+function surfaceMeshes(except = null) {
+  const out = []; if (ground.visible) out.push(ground);
+  for (const o of objects) {
+    if (except && (except === o || (except.has && except.has(o)))) continue;
+    const solid = ['block', 'build', 'shape'].includes(o.type) || (o.type === 'model' && o.kind === 'object');
+    if (!solid || !o.root.visible) continue;
+    o.root.traverse((m) => { if ((m.isMesh || m.isInstancedMesh) && m.visible && !m.userData.noSurface) out.push(m); });
+  }
+  return out;
+}
+// the height of the highest surface under (x, z) that is not above "fromY" (so a roof over a room is not used)
+function surfaceAt(x, z, fromY = 1000, except = null) {
+  downRay.set(new THREE.Vector3(x, fromY, z), DOWN);
+  for (const h of downRay.intersectObjects(surfaceMeshes(except), false)) {
+    if (h.object !== ground && h.face) { const n = h.face.normal.clone().transformDirection(h.object.matrixWorld); if (n.y < 0.35) continue; } // a wall, not a floor
+    return h.object === ground ? Math.max(0, h.point.y) : h.point.y;
+  }
+  return 0;
+}
+// how high a character or thing can step up onto (a stair, a pavement), from its own size
+function stepUp(o) { return Math.max(0.35, 0.45 * (o.k || 1) * (o.root.scale.y || 1)); }
+function setSnap(v) { snapOn = v; try { localStorage.setItem('animator-snap', v ? '1' : '0'); } catch (e) { /* ignore */ } $('snapBtn').classList.toggle('on', v); }
 
 // ===========================================================================
 // Animation: saved poses on frames, frames in between filled in
@@ -1409,6 +1443,7 @@ function applyPreset(obj, P, opts = {}) {
   const bp = rootNode.position.clone(), bq = rootNode.quaternion.clone(), bs = rootNode.scale.clone();
   clearKeysOf(obj.parts.map((p) => p.nodeId), start, end);
   const forward = opts.forward ?? $('moveForward').checked;
+  let lastFloor = null;
   const frames = []; for (let f = 0; f < total; f += 2) frames.push(f); frames.push(total);
   for (const f of frames) {
     const t = P.loop ? (f % nf) / nf : Math.min(1, f / nf);
@@ -1418,7 +1453,13 @@ function applyPreset(obj, P, opts = {}) {
     const dist = forward && P.move ? P.move * (f / nf) * obj.k : 0;
     const off = new THREE.Vector3((r.x || 0) * obj.k, (r.y || 0) * obj.k, (r.z || 0) * obj.k + dist).applyQuaternion(obj.F).applyQuaternion(bq);
     const q = bq.clone().multiply(obj.F.clone().multiply(qFromDeg([r.rx, r.ry, r.rz])).multiply(obj.F.clone().invert()));
-    putKey(start + f, obj.joints.root, [...bp.clone().add(off).toArray(), ...q.toArray(), ...bs.toArray(), 1]);
+    const at = bp.clone().add(off);
+    if (snapOn && dist && rootNode.parent === scene) { // walking forward: up and down with the surface under the feet
+      const flat = bp.clone().add(new THREE.Vector3(0, 0, dist).applyQuaternion(obj.F).applyQuaternion(bq));
+      at.y += surfaceAt(flat.x, flat.z, (lastFloor ?? bp.y) + stepUp(obj), obj) - bp.y;
+      lastFloor = at.y - (r.y || 0) * obj.k;
+    }
+    putKey(start + f, obj.joints.root, [...at.toArray(), ...q.toArray(), ...bs.toArray(), 1]);
   }
   tracksDirty = true;
   return [start, end];
@@ -1453,7 +1494,7 @@ function followPath(obj, moveId = 'walk', speedName = 'normal', start = state.fr
   clearKeysOf(obj.parts.map((p) => p.nodeId), start - 1, end);
   const Finv = obj.F.clone().invert();
   const frames = []; for (let f = 0; f < total; f += 2) frames.push(f); frames.push(total);
-  let lastQ = null, lastP = null;
+  let lastQ = null, lastP = null, floorY = null;
   for (const f of frames) {
     const u = Math.min(1, f / total);
     const p = curve.getPointAt(u), tg = curve.getTangentAt(u);
@@ -1461,6 +1502,7 @@ function followPath(obj, moveId = 'walk', speedName = 'normal', start = state.fr
     const pose = P ? P.fn((f % nf) / nf) : { j: {}, r: {} };
     if (P) for (const [name, id] of Object.entries(obj.joints)) if (name !== 'root') putKey(start + f, id, jointKey(obj, name, qFromDeg(pose.j[name] || [0, 0, 0])));
     const r = pose.r || {};
+    if (snapOn) { p.y = surfaceAt(p.x, p.z, Math.max(p.y, floorY ?? p.y) + stepUp(obj), obj); floorY = p.y; } // up the stairs, over the hill
     const pos = p.clone().add(new THREE.Vector3((r.x || 0) * obj.k, (r.y || 0) * obj.k, 0).applyQuaternion(yaw));
     const q = yaw.clone().multiply(qFromDeg([r.rx, r.ry, r.rz])).multiply(Finv);
     putKey(start + f, obj.joints.root, [...pos.toArray(), ...q.toArray(), ...bs.toArray(), 1]);
@@ -1919,8 +1961,12 @@ canvas.addEventListener('pointerup', (e) => {
 
 // moving several things together
 let groupStart = null;
+let snapStartY = null, snapReach = 0.5, lastPtr = null;
+canvas.addEventListener('pointermove', (e) => { lastPtr = { clientX: e.clientX, clientY: e.clientY }; });
 gizmo.addEventListener('mouseDown', () => {
   startMoveJob();
+  { const o = selObj(); snapStartY = o ? o.root.position.y : null; // it can be dragged up onto things lower than about 60% of its height (a table, a step), not onto a roof above it
+    if (o) { const h = new THREE.Box3().setFromObject(o.root).getSize(new THREE.Vector3()).y; snapReach = Math.max(stepUp(o), 0.6 * h); } }
   if (!multi.length) return;
   groupPivot.updateMatrixWorld(true);
   groupStart = { inv: groupPivot.matrixWorld.clone().invert(), mats: selObjs().map((o) => [o, o.root.matrix.clone()]) };
@@ -1928,6 +1974,25 @@ gizmo.addEventListener('mouseDown', () => {
 gizmo.addEventListener('objectChange', () => {
   if (gizmo.mode === 'scale') updateSizeUI();
   if (runMoveJob()) return;
+  if (snapOn && gizmo.mode === 'translate' && !multi.length && selected && gizmo.axis && !/Y/.test(gizmo.axis)) {
+    const o = selObj();
+    if (o && o.type !== 'light' && selected.nodeId === o.joints.root && o.root.parent === scene && !o.data.natural) {
+      const p = o.root.position;
+      // like Blender's snap to face: the surface the mouse points at (a high platform, a table top)…
+      let y = null;
+      if (lastPtr) {
+        rayFrom(lastPtr);
+        const size = Math.max(0.6, snapReach / 0.6 * 0.5);
+        for (const h of raycaster.intersectObjects(surfaceMeshes(o), false)) {
+          const up = h.object === ground || (h.face && h.face.normal.clone().transformDirection(h.object.matrixWorld).y > 0.35);
+          if (up && Math.hypot(h.point.x - p.x, h.point.z - p.z) < size) { y = h.object === ground ? Math.max(0, h.point.y) : h.point.y; }
+          break;
+        }
+      }
+      // …or else the surface straight under it that it can step onto
+      p.y = y ?? surfaceAt(p.x, p.z, (snapStartY ?? p.y) + snapReach, o);
+    }
+  }
   if (!multi.length || !groupStart) return;
   groupPivot.updateMatrixWorld(true);
   const delta = groupPivot.matrixWorld.clone().multiply(groupStart.inv);
@@ -1964,8 +2029,7 @@ function stopPathDrawing() {
 }
 function addPathPoint() {
   const o = objectById(drawingPath); if (!o) return;
-  const targets = [ground, ...objects.filter((b) => b.type === 'block' || b.type === 'build').flatMap((b) => b.root.children.filter((m) => m.isMesh))];
-  const hit = raycaster.intersectObjects(targets, false)[0];
+  const hit = raycaster.intersectObjects(surfaceMeshes(o), false)[0];
   if (!hit) return;
   o.data.path.push([+hit.point.x.toFixed(3), +Math.max(0, hit.point.y).toFixed(3), +hit.point.z.toFixed(3)]);
   drawPath(); updatePathInfo();
@@ -2025,12 +2089,13 @@ function cutCameraHere() {
   const f = state.frame, list = tracks.get('camera') || [];
   const before = list.filter((e) => e[0] < f);
   // the old shot must stay as it was up to the cut: keep a pose for it at the start if there is none
-  if (!before.length) { evaluate(f); putKey(0, 'camera', pack(shotCam)); }
-  if (state.view !== 'shot') { shotCam.position.copy(editCam.position); shotCam.quaternion.copy(editCam.quaternion); }
-  if (f === 0) { saveKey(0, ['camera']); toast('📍 Camera placed. Cuts need a later frame: move the red line, then cut.'); return; }
+  // the cut is made where the red line is, with the camera where it is on that frame (not where you are looking from)
+  if (f === 0) { toast('✂️ A cut needs a later frame: move the red line to where the new shot starts, then press Cut.'); return; }
+  evaluate(f);
+  if (!before.length) { const at0 = (evaluate(0), pack(shotCam)); putKey(0, 'camera', at0); evaluate(f); }
   const k = pack(shotCam); k[10] = 3; putKey(f, 'camera', k);
   tracksDirty = true; drawKeyDots(); changed(); evaluate(f);
-  toast('✂️ Cut! The video jumps to this new view on frame ' + f + '.');
+  toast('✂️ Cut on frame ' + f + ' (at the red line). Now set the new shot: aim in 🎥 Camera view, or look around and press 📍 Put camera here. Only the shot after the cut changes.', 6500);
 }
 function updatePip() { $('pip').hidden = !($('pipToggle').checked && state.view === 'free' && !drawingPath); }
 // posing one part of a character with its boxes showing: the move/turn/size arrows stay hidden (the boxes do the work)
@@ -2466,6 +2531,7 @@ function drawKeyDots() {
   const shift = keyDrag ? keyDrag.delta : 0, moving = keyDrag ? new Set(keyDrag.frames.map((f) => f + shift)) : selKeys;
   for (const [f, k] of keys) {
     if (f >= totalFrames()) continue;
+    if (Object.keys(k).every((id) => id === 'sky')) continue; // (shown as a ☀️/🌙 mark below)
     const d = document.createElement('div');
     const my = Object.keys(k).filter((id) => mine.has(id));
     d.className = 'keydot' + (!my.length ? '' : my.every((id) => k[id][10] === 1) ? ' move' : ' mine') + (k.camera && k.camera[10] === 3 ? ' cut' : '') + (moving.has(f) ? ' sel' : '');
@@ -2479,14 +2545,14 @@ function drawKeyDots() {
   for (const m of allMarks()) {
     const d = document.createElement('div');
     const on = selMark && selMark.type === m.type && selMark.f === m.f && selMark.obj === m.obj;
-    d.className = 'mark ' + m.type + (on ? ' on' : ''); d.textContent = m.type === 'cut' ? '✂️' : '🎨';
+    d.className = 'mark ' + m.type + (on ? ' on' : ''); d.textContent = m.type === 'cut' ? '✂️' : m.type === 'sky' ? skyIcon(m.f) : '🎨';
     d.style.left = pct(m.f) + '%'; d.dataset.f = m.f; d.dataset.type = m.type; if (m.obj) d.dataset.obj = m.obj;
-    d.title = (m.type === 'cut' ? 'Camera cut on frame ' + m.f : '🎨 ' + (objectById(m.obj) || {}).name + "'s skin changes on frame " + m.f) + ' — drag to move it · click it, then Delete to remove it';
+    d.title = (m.type === 'cut' ? 'Camera cut on frame ' + m.f : m.type === 'sky' ? skyIcon(m.f) + ' Sky: ' + world.label(keys.get(m.f).sky[0]) + ' on frame ' + m.f : '🎨 ' + (objectById(m.obj) || {}).name + "'s skin changes on frame " + m.f) + ' — drag to move it · click it, then Delete to remove it';
     el.appendChild(d);
   }
   const n = selKeys.size;
   $('keySelBar').hidden = !n && !selMark;
-  if (selMark) $('keySelInfo').textContent = selMark.type === 'cut' ? `✂️ Cut on frame ${selMark.f}` : `🎨 Skin change on frame ${selMark.f}`;
+  if (selMark) $('keySelInfo').textContent = selMark.type === 'cut' ? `✂️ Cut on frame ${selMark.f}` : selMark.type === 'sky' ? `${skyIcon(selMark.f)} Sky on frame ${selMark.f}` : `🎨 Skin change on frame ${selMark.f}`;
   else if (n) $('keySelInfo').textContent = `🟡 ${n} keyframe${n > 1 ? 's' : ''} picked`;
   $('keySelCopy').hidden = !!selMark;
   updateTimelineUI();
@@ -2496,16 +2562,18 @@ let selMark = null, markDrag = null;
 function allMarks() {
   const out = [];
   for (const [f, k] of keys) if (isCut(k) && f < totalFrames()) out.push({ type: 'cut', f });
+  for (const [f, k] of keys) if (k.sky && f < totalFrames()) out.push({ type: 'sky', f });
   for (const o of objects) for (const [f] of o.data.skinKeys || []) if (f < totalFrames()) out.push({ type: 'skin', f, obj: o.id });
   return out;
 }
 // move one cut or skin change from frame "from" to frame "to"
 function moveMark(m, from, to) {
   if (from === to) return;
-  if (m.type === 'cut') {
-    const k = keys.get(from); if (!k || !k.camera) return;
-    const t = k.camera; delete k.camera; if (!Object.keys(k).length) keys.delete(from);
-    putKey(to, 'camera', t); tracksDirty = true;
+  if (m.type === 'cut' || m.type === 'sky') {
+    const id = m.type === 'cut' ? 'camera' : 'sky';
+    const k = keys.get(from); if (!k || !k[id]) return;
+    const t = k[id]; delete k[id]; if (!Object.keys(k).length) keys.delete(from);
+    putKey(to, id, t); tracksDirty = true;
   } else {
     const o = objectById(m.obj); if (!o || !o.data.skinKeys) return;
     const it = o.data.skinKeys.find(([f]) => f === from); if (!it) return;
@@ -2516,10 +2584,10 @@ function moveMark(m, from, to) {
 function deleteMark() {
   const m = selMark; if (!m) return false;
   pushUndo();
-  if (m.type === 'cut') { const k = keys.get(m.f); if (k) { delete k.camera; if (!Object.keys(k).length) keys.delete(m.f); } tracksDirty = true; }
+  if (m.type === 'cut' || m.type === 'sky') { const id = m.type === 'cut' ? 'camera' : 'sky'; const k = keys.get(m.f); if (k) { delete k[id]; if (!Object.keys(k).length) keys.delete(m.f); } tracksDirty = true; if (m.type === 'sky') shownTime = null; }
   else { const o = objectById(m.obj); if (o && o.data.skinKeys) { o.data = { ...o.data, skinKeys: o.data.skinKeys.filter(([f]) => f !== m.f) }; skinKeysChanged(o); } }
   selMark = null; drawKeyDots(); evaluate(state.frame); changed();
-  toast(m.type === 'cut' ? '🗑️ Camera cut removed' : '🗑️ Skin change removed');
+  toast(m.type === 'cut' ? '🗑️ Camera cut removed' : m.type === 'sky' ? '🗑️ Sky mark removed' : '🗑️ Skin change removed');
   return true;
 }
 function trackFrame(e) {
@@ -2681,7 +2749,7 @@ $('track').addEventListener('pointerup', (e) => {
   if (markDrag) {
     if (markDrag.at !== markDrag.f) {
       undoStack.push(markDrag.base); redoStack.length = 0; updateUndoButtons(); changed();
-      toast((selMark.type === 'cut' ? '✂️ Cut' : '🎨 Skin change') + ' moved to frame ' + markDrag.at);
+      toast((selMark.type === 'cut' ? '✂️ Cut' : selMark.type === 'sky' ? skyIcon(markDrag.at) + ' Sky mark' : '🎨 Skin change') + ' moved to frame ' + markDrag.at);
     }
     markDrag = null; evaluate(state.frame); drawKeyDots(); return;
   }
@@ -5072,11 +5140,16 @@ function updateDial() {
   $('dayDial').setAttribute('aria-valuetext', world.label(h));
 }
 const skyKeyed = () => [...keys.values()].some((k) => k.sky);
+// the picture of a sky mark: ☀️ day, 🌅 sunrise / sunset, 🌙 night
+function skyIcon(f) { const k = keys.get(f); const h = k && k.sky ? ((k.sky[0] % 24) + 24) % 24 : 12; return world.isNight(h) ? '🌙' : (h < 8 || h > 16.5) ? '🌅' : '☀️'; }
 function setSkyTime(h, { save = false } = {}) {
   skyNode.position.x = h; shownTime = null; updateWorld(state.frame);
   if (!save) return;
-  if ($('dayAnim').checked) { saveKey(state.frame, ['sky']); toast('🎞️ Sky saved at the red line — set another time somewhere else on the timeline to make it change'); }
-  else { for (const [f, k] of [...keys]) { if (k.sky) { delete k.sky; if (!Object.keys(k).length) keys.delete(f); } } tracksDirty = true; drawKeyDots(); changed(); }
+  // the dial always marks the timeline at the red line (☀️ or 🌙): drag the mark to change when, or delete it
+  $('dayAnim').checked = true;
+  const first = !skyKeyed();
+  saveKey(state.frame, ['sky']);
+  toast(first ? `${skyIcon(state.frame)} ${world.label(h)} is marked on the timeline at the red line. Move the red line and turn the dial again to change the sky during the video. Drag a mark to move it, or click it and press Delete.` : `${skyIcon(state.frame)} ${world.label(h)} marked on the timeline at frame ${state.frame}`, first ? 7000 : 2500);
 }
 {
   const dial = $('dayDial'); let dragging = false;
@@ -5629,6 +5702,7 @@ const aiApi = {
     o.root.rotation.y = deg(a.turn || 0);
     saveKey(0, [o.joints.root]);
   },
+  surfaces(on) { setSnap(!!on); },
   hold(o, frame, hand, item, grip) { if (!isCharacter(o)) throw new Error(o.name + ' has no hands'); ensureLength(frame); setHold(o, frame, hand || 'R', item === 'none' ? null : item, grip); },
   wear(o, items) { if (!hasFace(o)) throw new Error(o.name + ' cannot wear things'); setWear(o, items || []); },
   remove(o) { removeObject(o); },
@@ -5636,7 +5710,7 @@ const aiApi = {
   place(o, frame, at, turn, size) {
     evaluate(frame);
     if (size != null && o.type !== 'light' && +size > 0) o.root.scale.setScalar(Math.max(0.01, Math.min(100, +size)));
-    if (at) o.root.position.set(at[0], at.length > 2 ? at[1] : o.root.position.y, at.length > 2 ? at[2] : at[1]);
+    if (at) o.root.position.set(at[0], at.length > 2 ? at[1] : (o.type === 'light' || !snapOn ? o.root.position.y : surfaceAt(at[0], at[1], 1000, o)), at.length > 2 ? at[2] : at[1]);
     if (turn !== undefined) o.root.quaternion.setFromAxisAngle(UP, deg(turn)).multiply(o.F.clone().invert());
     ensureLength(frame); saveKey(frame, [o.joints.root]);
   },
@@ -5741,6 +5815,7 @@ window.addEventListener('keydown', (e) => {
   if (ctrl && k === 'a') { e.preventDefault(); if (lastArea === 'timeline') pickAllKeys(); else selectMany(objects.map((o) => o.id)); return; }
   if (ctrl && k === 'g') { e.preventDefault(); if (e.shiftKey) ungroupPicked(); else groupPicked(); return; }
   if (ctrl && k === 'p' && selObjs().some((o) => o.type === 'armature')) { e.preventDefault(); bindToBones(); return; } // Blender's Ctrl+P
+  if (e.key === 'Tab' && e.shiftKey && !ctrl) { e.preventDefault(); $('snapBtn').click(); return; }
   if (e.key === 'Tab' && !ctrl) { const o = selObj(); if (o && (o.type === 'armature' || (o.type === 'model' && o.armature))) { e.preventDefault(); editBonesOf(o); return; } }
   if (ctrl && k === 's') { e.preventDefault(); $('btnSave').click(); return; }
   if (ctrl && k === 'o') { e.preventDefault(); $('btnOpen').click(); return; }
@@ -6019,7 +6094,7 @@ setInterval(followLive, 4000);
 function updateCloudButton() {
   const u = cloud.user();
   $('cloudLabel').textContent = u ? u.email.split('@')[0] : 'Sign in';
-  $('btnCloud').classList.toggle('on', !!u);
+  $('btnCloud').classList.toggle('on', !!u); if (typeof fitTopbar === 'function') fitTopbar();
 }
 cloud.onAuthChange(() => { updateCloudButton(); if (!$('cloudModal').hidden) drawCloud(); if (wantOnlineSave && cloud.user()) { wantOnlineSave = false; saveOnline(true); } });
 function cloudMsg(t, id = 'cloudMsg') { $(id).textContent = t; }
@@ -6173,7 +6248,7 @@ window.blocky = {
   // which rig control is under a point of the page: blocky.ctlAt(x, y) → {joint, kind} or null
   ctlAt: (x, y) => { const g = ctlHit({ clientX: x, clientY: y, button: 0, shiftKey: false }); return g ? { joint: g.userData.ctl.joint, kind: g.userData.ctl.kind } : null; },
   help: () => COMMANDS, run: runCommands, axisSpots: () => { drawAxisBall(); return abSpots.map(({ name, sgn, x, y, z }) => ({ name, sgn, x, y, z })); }, describe: describeScene,
-  state, keys, objects, nodes, setFrame, saveKey, selectNode, selectMany, setView, serialize, load,
+  state, keys, objects, nodes, setFrame, saveKey, selectNode, selectMany, setView, serialize, load, gizmo, surfaceAt: (x, z, fromY) => surfaceAt(x, z, fromY),
   applyPreset, PRESETS, tour: () => runTour(), handleFile: (f, how = { kind: 'auto' }) => handleFile(f, how), handleFiles: (fs, how = { kind: 'auto' }) => handleFiles(fs, how), startRig, rig: rw, setFace, followPath, cameraMove, autoTalk, autoBlink, play, stop,
   sound, texts, addText, exportVideo, nextBeat, SFX,
   // for long videos made in pieces: draws any frame at any size (see AI_GUIDE.md)
@@ -6388,6 +6463,25 @@ const aiLink = startAiLink({
     $('aiLinkState').textContent = linked ? `Linked to ${who.join(' and ')}. Ask it in your terminal to make or change an animation.` : on ? 'Waiting… start Claude Code (or Codex) with the 3D Animator connector installed.' : '';
   },
 });
+// the top bar stays one row: hide words, step by step, while it does not fit
+function fitTopbar() {
+  const bar = $('topbar'); if (!bar) return;
+  for (let i = 1; i <= 4; i++) bar.classList.remove('fit' + i);
+  if (innerWidth <= 860) return;
+  for (let i = 1; i <= 4 && bar.scrollWidth > bar.clientWidth + 1; i++) bar.classList.add('fit' + i);
+}
+// the bar over the 3D view too: words go (icons stay) while its buttons do not all fit
+function fitViewbar() {
+  const bar = $('viewBar'); if (!bar) return;
+  bar.classList.remove('fit1', 'fit2');
+  for (let i = 1; i <= 2 && bar.scrollWidth > bar.clientWidth + 1; i++) bar.classList.add('fit' + i);
+}
+addEventListener('resize', () => { fitTopbar(); fitViewbar(); }); fitTopbar(); fitViewbar(); setTimeout(() => { fitTopbar(); fitViewbar(); }, 600); // (again once the fonts are in)
+if (window.ResizeObserver) new ResizeObserver(() => fitViewbar()).observe($('center'));
+$('snapBtn').onclick = () => { setSnap(!snapOn); toast(snapOn ? '🧲 Surfaces on: things stand on floors, tables, hills and imported models when you drag them, add them or walk them' : '🧲 Surfaces off: things move freely (they can float or sink)'); };
+setSnap(snapOn);
+$('aiSetupLine').textContent = 'Set up the 3D Animator connector for me by following ' + (/^https?:$/.test(location.protocol) && !/claude|anthropic|usercontent/.test(location.hostname) ? location.origin + location.pathname.replace(/[^/]*$/, '') : 'https://3d-animator.iwehafrancx.workers.dev/') + 'connect.md';
+$('aiSetupCopy').onclick = async () => { const t = $('aiSetupLine').textContent; try { await navigator.clipboard.writeText(t); } catch (e) { const r = document.createRange(); r.selectNodeContents($('aiSetupLine')); getSelection().removeAllRanges(); getSelection().addRange(r); document.execCommand('copy'); } toast('📋 Copied. Paste it into Claude Code (or Codex).'); };
 $('aiLinkBtn').onclick = () => { if (aiLink.isOn()) aiLink.off(); else aiLink.start(); };
 $('aiLinkBadge').onclick = () => { if (aiLink.linked() ? confirm('Unlink the AI from this tab?') : true) aiLink.off(); };
 $('aiUndoAll').onclick = async () => { await aiOps.undoAi({}, 'You'); };

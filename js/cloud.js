@@ -33,7 +33,16 @@ async function call(path, { method = 'GET', body, headers = {}, auth = true, raw
   const bearer = auth && session ? session.access_token : KEY.startsWith('eyJ') ? KEY : null;
   const h = { apikey: KEY, ...(bearer ? { Authorization: 'Bearer ' + bearer } : {}), ...headers };
   if (body !== undefined && !(body instanceof Blob) && !h['Content-Type']) h['Content-Type'] = 'application/json';
-  const res = await fetch(URL_ + path, { method, headers: h, body: body === undefined ? undefined : (body instanceof Blob || typeof body === 'string' ? body : JSON.stringify(body)) });
+  const payload = body === undefined ? undefined : (body instanceof Blob || typeof body === 'string' ? body : JSON.stringify(body));
+  // the internet can drop for a moment: try again twice before giving up
+  let res = null;
+  for (let tryNo = 0; ; tryNo++) {
+    try { res = await fetch(URL_ + path, { method, headers: h, body: payload }); break; }
+    catch (e) {
+      if (tryNo >= 2) throw new Error(cannotReach());
+      await new Promise((r) => setTimeout(r, tryNo ? 3000 : 1000));
+    }
+  }
   if (!res.ok) {
     let msg = res.status + ' ' + res.statusText;
     try { const j = await res.json(); msg = j.msg || j.message || j.error_description || j.error || msg; } catch (e) { /* not json */ }
@@ -43,6 +52,15 @@ async function call(path, { method = 'GET', body, headers = {}, auth = true, raw
   if (raw) return res;
   const t = await res.text();
   return t ? JSON.parse(t) : null;
+}
+
+// "Failed to fetch": the browser could not reach the online storage at all
+function cannotReach() {
+  const here = location.hostname;
+  if (!/workers\.dev$|localhost|127\.0\.0\.1/.test(here) && /claude|anthropic|usercontent/.test(here))
+    return 'Online saving does not work inside the Claude test link (it is not allowed to reach the internet). Open your website https://3d-animator.iwehafrancx.workers.dev to save online.';
+  if (navigator.onLine === false) return 'You are offline. Check your internet, then press Save again.';
+  return 'Could not reach the online storage (the connection failed). Check your internet. If you use an ad blocker, Brave shields or a VPN, allow "supabase.co" on this site, then press Save again.';
 }
 
 // Supabase's messages in plain words
@@ -154,12 +172,15 @@ export async function saveProject({ id, name, data, thumb }) {
   const u = user(); if (!u) throw new Error('Sign in first.');
   id = id || newId();
   const text = JSON.stringify(data);
+  // packed small (gzip) before it goes online: imported models make projects big, and the limit is 50 MB
+  const packed = await gzip(text);
+  if (packed.size > 50 * 1024 * 1024) throw new Error(`This project is too big to save online (${Math.round(packed.size / 1048576)} MB, the most is 50 MB). Big imported models make it big. Use "Save locally" instead, or remove a big model.`);
   await call(`/storage/v1/object/projects/${u.id}/${id}.json`, {
-    method: 'POST', body: new Blob([text], { type: 'application/json' }), headers: { 'x-upsert': 'true', 'Content-Type': 'application/json' },
+    method: 'POST', body: packed, headers: { 'x-upsert': 'true', 'Content-Type': packed.type },
   });
   const now = new Date();
   await call('/rest/v1/projects?on_conflict=id', {
-    method: 'POST', body: [{ id, user_id: u.id, name: name || 'Untitled', thumb: thumb || null, size: text.length, updated_at: now.toISOString() }],
+    method: 'POST', body: [{ id, user_id: u.id, name: name || 'Untitled', thumb: thumb || null, size: packed.size, updated_at: now.toISOString() }],
     headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
   });
   return { id, stamp: now.getTime() };
@@ -173,7 +194,18 @@ export async function projectInfo(id) {
 export async function openProject(id) {
   const u = user(); if (!u) throw new Error('Sign in first.');
   const res = await call(`/storage/v1/object/authenticated/projects/${u.id}/${id}.json`, { raw: true });
-  return res.json();
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b) return JSON.parse(await gunzip(bytes)); // packed (newer saves)
+  return JSON.parse(new TextDecoder().decode(bytes)); // older saves are plain text
+}
+async function gzip(text) {
+  if (typeof CompressionStream === 'undefined') return new Blob([text], { type: 'application/json' });
+  const stream = new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'));
+  return new Blob([await new Response(stream).arrayBuffer()], { type: 'application/gzip' });
+}
+async function gunzip(bytes) {
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Response(stream).text();
 }
 export async function deleteProject(id) {
   const u = user(); if (!u) throw new Error('Sign in first.');

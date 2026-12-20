@@ -16,7 +16,7 @@ Not made by or connected to Mojang, Microsoft or Roblox.
 - **📂 More file types:** .glb, .gltf, .vrm, .fbx, .obj (+ .mtl), .dae, .stl, .ply, .3mf, .3ds, and squeezed .glb files (Draco, Meshopt, KTX2). Pick the model and its picture files together, or upload one .zip with everything in it. A .blend file can't be opened in a web page: in Blender use File → Export → glTF 2.0 (.glb).
 - **🦴 Armature and 🎯 Controls ticks:** clicking a character does not show its bones. Tick 🦴 Armature to see and edit them. Tick 🎯 Controls for rings and arrows around the body (like Blender's Rigify): grab a box at a hand or foot and drag it straight away, and the arm or leg bends to follow it; the orange/blue diamonds in front of the knees and elbows point them where you want; grab a ring and drag to turn that part; the big circle at the feet moves the whole body.
 - **🐾 Real animals (General mode):** Cat, Horse, Bird (a raven), Chicken, Fish, Snake (a cobra), Spider and Bee are real 3D models, rigged by the app when you add them, with their own ready-made moves. In Minecraft and Roblox modes these buttons still give blocky animals.
-- **✂️ Camera cuts:** move the red line, look at the new view and press ✂️ Cut to here. The video jumps to that view on that frame instead of gliding there.
+- **✂️ Camera cuts:** move the red line to where the new shot starts and press ✂️ Cut at red line. Then aim the new shot (🎥 Camera view, or look around and press 📍 Put camera here). The video jumps to it on that frame instead of gliding there.
 - **🦴 Bones you can see and edit:** the ➕ Bones tile adds a skeleton you can see. Pick its bones to move them, add new ones, then pick the bones, hold **Shift**, click a model and press **Ctrl+G** to join them (automatic weights). "Copy bones out" shows the bones inside a model that is already rigged.
 - **⏱ Longer, smoother timeline:** type the length in seconds in the ⏱ box on the timeline (or press **+10s**), up to one hour. ⚙️ has "Extra smooth (curves)" for softer in-betweens.
 - **⛏️ Real Minecraft look:** switch on "Real Minecraft textures" and the blocks and skins come from Mojang's official sample pack, loaded in your browser when you use the app (nothing of theirs is stored in this app). About 260 blocks: wool, concrete, terracotta, glass, every wood, stone, ores, nature, Nether, End and village blocks. Without internet the app's own drawn look is used.
@@ -66,7 +66,7 @@ Not made by or connected to Mojang, Microsoft or Roblox.
 - **Textures on every face:** pick one face of a block or all of them, then a texture (40+ built in), a color or your own picture.
 - **Ready-made worlds:** a blocky village and a bright obby town, built in one click, every piece movable.
 - **Phone, iPad and desktop layouts**, a timeline you can shrink or hide, and a Big view for more room.
-- **Camera cuts** (✂️ Cut to here) can be dragged along the timeline or deleted like any keyframe, whatever is picked.
+- **Camera cuts** (✂️ Cut at red line) can be dragged along the timeline or deleted like any keyframe, whatever is picked.
 - **Sign in** with ☁️: Continue with Google, Continue with Apple (once switched on in Supabase, see DEPLOY.md), or email.
 - **Zoom the timeline** (🔍+ / 🔍−, Ctrl + mouse wheel; the wheel alone slides left and right) and **drag a box** around many keyframes to pick them all at once.
 - **Groups:** pick several things and press **Ctrl+G**; one click then picks the whole group.

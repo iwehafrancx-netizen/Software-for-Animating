@@ -228,7 +228,8 @@
       <button id="viewFly" title="Walk &amp; fly like Minecraft creative: W A S D or arrow keys move, Space goes up, Shift goes down, drag with the mouse to look around, mouse wheel = speed, Esc to stop">🕹️ <span class="lbl">Walk &amp; fly</span></button>
       <button id="camHere" class="green" title="Move the video camera to where you are looking now">📍 <span class="lbl">Put camera here</span></button>
       <select id="placeGo" hidden title="Jump the view to a place in this world (inside a building, the park…)"><option value="">📍 Go to…</option></select>
-      <button id="camCut" title="Camera cut: on this frame the video jumps straight to the view you see now (no gliding). Move the red line first.">✂️ <span class="lbl">Cut to here</span></button>
+      <button id="snapBtn" class="on" title="🧲 Surfaces (Shift+Tab): when on, characters and things stand on whatever is under them (floors, tables, stairs, hills, imported models) when you drag them, add them, or make them walk. Drag the green (up) arrow to lift something on purpose.">🧲 <span class="lbl">Surfaces</span></button>
+      <button id="camCut" title="Camera cut at the red line: the camera shot is cut in two there (no gliding between them). Then aim the new shot.">✂️ <span class="lbl">Cut at red line</span></button>
       <details class="show-menu" id="showMenu"><summary title="What to show in the 3D view">👁️ <span class="lbl">Show</span> ▾</summary>
         <div class="show-list">
           <label title="Show a small window with what the camera films"><input type="checkbox" id="pipToggle" checked> 🎥 Camera preview</label>
@@ -684,6 +685,8 @@
     <div class="ai-link-box">
       <b>🔗 Let Claude Code or Codex work here by itself</b>
       <p class="tip">With the free 3▶ Animator connector on your computer, Claude Code (or Codex) can build, animate, import, open and save your projects right in this tab, and you watch it happen. <a href="connect.md" target="_blank" rel="noopener">How to set it up</a></p>
+      <p class="tip"><b>Setting up (once):</b> paste this sentence into Claude Code or Codex. It does everything, even installing Node.js if your computer needs it:</p>
+      <div class="ai-setup"><code id="aiSetupLine">Set up the 3D Animator connector for me by following https://3d-animator.iwehafrancx.workers.dev/connect.md</code><button id="aiSetupCopy" title="Copy the sentence">📋 Copy</button></div>
       <div class="row-buttons"><button id="aiLinkBtn" class="green">🔗 Link Claude Code / Codex</button><button id="aiUndoAll" hidden title="Put the scene back the way it was before the AI changed it">↩️ Undo AI changes</button></div>
       <p id="aiLinkState" class="soft" role="status"></p>
     </div>

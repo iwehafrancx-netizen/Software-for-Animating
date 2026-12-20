@@ -60,7 +60,8 @@ Each button also has a tooltip (`title`) in plain words, and the ids below are s
 | `textInput`, `textStyles`, `textSecs`, `textAdd` | Words on the video, from the red line. The styles are Big title, Caption, Meme and Subscribe button. When words are picked, `textAdd` updates them, `textRemove` deletes them and `textNew` starts new words |
 | `pickCamera` | Pick the video camera (for camera moves) |
 | `dayDial` / `dayKnob` / `dayLabel` | The day-and-night circle: drag the sun around (top = midday, bottom = midnight). Arrow keys work when it is focused. Quick buttons in `.day-quick` (sunrise, midday, sunset, night) |
-| `dayAnim` | On: each dial change is saved at the red line as a `sky` keyframe, so the sky changes during the video. Off: one sky for the whole video |
+| `dayAnim` | Each dial change is saved at the red line as a `sky` keyframe (turning the dial switches this on), shown as a ☀️ / 🌅 / 🌙 chip (`.mark.sky`) on the timeline that can be dragged or picked and deleted like a camera cut. Switching it off removes the sky marks: one sky for the whole video |
+| `snapBtn` | 🧲 Surfaces (Shift+Tab, on by default, remembered). Things stand on whatever solid surface is under them: when added (`spawnSpot`), dragged with the X/Z arrows (onto the surface the mouse points at, else the one under it it can step onto; the Y arrow lifts freely), walking a path (`followPath`) and ready-made moves going forward (`applyPreset`). `surfaceAt(x, z, fromY, except)` finds the highest upward-facing surface below `fromY`; solid = blocks, builds, shapes and models that are objects |
 | `fogAmt`, `showClouds`, `showShadows`, `showGround` | Fog amount (0–1), clouds, shadows, the grass floor |
 | `worldVillage`, `worldTown` | Build a ready-made world (asks first; characters stay, placed blocks are swapped; Ctrl+Z undoes it) |
 | `addLamp`, `addSpot` | Add a lamp light or a spotlight (invisible in the video, only the light shows) |
@@ -72,7 +73,7 @@ Each button also has a tooltip (`title`) in plain words, and the ids below are s
 | `viewFree` | 👀 Look around. Free view for setting up the scene |
 | `viewShot` | 🎥 Camera view. Exactly what the video shows. A dashed box marks the Shorts/TikTok area |
 | `camHere` | 📍 Put camera here. Moves the video camera to the current view |
-| `camCut` | ✂️ Cut to here. A camera cut on the current frame: the video keeps the old view until this frame, then jumps to the current view (no gliding). Cut keys have `pose[10] = 3` and show a ✂ on the timeline |
+| `camCut` | ✂️ Cut at red line. Cuts the camera shot in two on the current frame (the red line), keeping the camera where it is on that frame; the person then aims the new shot (Camera view or 📍 Put camera here), which changes only the part after the cut (no gliding across the cut). Cut keys have `pose[10] = 3` and show a ✂ on the timeline |
 | `bonesToggle` | 🦴 Armature: show the bones inside rigged characters (hidden by default, also when a character is clicked) |
 | `ctlToggle` | 🎯 Controls: Rigify-like rings, root arrows and IK boxes around rigged characters. Drag a box at a hand or foot and the limb bends to reach it; pole diamonds aim knees/elbows; rings turn by dragging (no click first) |
 | `pipToggle` | Show or hide the small camera-preview window (`pip`). Clicking `pip` switches to Camera view |
@@ -205,7 +206,7 @@ Some limits apply:
 
 `connector/3d-animator-mcp.mjs` is a small MCP server (Node 18+, no packages). The AI app starts it; it listens on
 127.0.0.1:47833 (or the next two ports) and the 3D Animator tab links to it after the person presses
-🤖 AI helper → 🔗 Link Claude Code / Codex (or opens the page with `?ai=1`). Tools: animator_status, animator_help,
+🤖 AI helper → 🔗 Link Claude Code / Codex once on the normal page; the page remembers it (opening the page with `?ai=1` does the same). Tools: animator_status, animator_help,
 animator_guide (the handbook, `skill/3d-animator/SKILL.md`), animator_scene, animator_run (the commands of section 3), animator_screenshot, animator_timeline, animator_projects,
 animator_open_project, animator_save_project, animator_new_project, animator_export_video (saves the MP4 on the computer), animator_import, animator_undo_ai, animator_js.
 The page side is `js/ailink.js` plus `aiOps` at the end of `js/app.js`. Setup steps for people: `connect.md`.

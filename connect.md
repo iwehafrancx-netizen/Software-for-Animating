@@ -16,8 +16,8 @@ reads it first. You can read it too: https://3d-animator.iwehafrancx.workers.dev
 
 ## What you need
 
-1. **Node.js** (version 18 or newer). Check by typing `node -v` in a terminal. If it says "not found",
-   install the LTS version from https://nodejs.org
+1. **Node.js** (version 18 or newer). With the quick way below, Claude Code installs it for you if it is missing.
+   Doing it yourself: type `node -v` in a terminal; if it says "not found", install the LTS version from https://nodejs.org
 2. **Claude Code** or **Codex** on the same computer.
 3. **Chrome or Edge** (Firefox works too). Safari may block the link.
 
@@ -27,8 +27,9 @@ Start Claude Code and say:
 
 > Set up the 3D Animator connector for me by following https://3d-animator.iwehafrancx.workers.dev/connect.md
 
-It downloads the connector and the handbook, adds them to Claude Code, and tells you what to do next.
-The same sentence works in Codex.
+It does everything: if your computer does not have Node.js yet (the small program the connector runs on), it installs
+it for you first (it may ask you to say yes, or to type your computer password once). Then it downloads the connector
+and the handbook, adds them to Claude Code, and tells you what to do next. The same sentence works in Codex.
 
 ## Doing it yourself
 
@@ -98,7 +99,8 @@ To update both later, run step 1 (and 1b) again and restart.
 
 1. Open https://3d-animator.iwehafrancx.workers.dev in Chrome or Edge, and sign in (☁️ Sign in) if you want
    the AI to reach your online projects.
-2. Press **🤖 AI helper → 🔗 Link Claude Code / Codex**. (If the AI asks first, it opens the page for you.)
+2. Press **🤖 AI helper → 🔗 Link Claude Code / Codex**. You do this **only once**: the page remembers it, so next
+   time your normal link links by itself. (If the AI asks first, it opens the page for you.)
 3. The first time, the browser asks if the page may **"access other apps and services on this device"** or **"look for
    devices on your local network"**. Press **Allow**. This is the page talking to the connector on your own computer.
 4. A green **🤖 Claude Code linked** badge appears at the top. Now ask in your terminal, for example:
@@ -114,7 +116,16 @@ To stop the link, click the green badge.
 
 ## For AI assistants setting this up
 
-- Check `node -v` is 18 or newer first.
+- Check `node -v` is 18 or newer first. **If Node.js is missing or older, install it yourself for the person; do not
+  send them to do it.** Pick what works on their computer:
+  - Windows: `winget install --id OpenJS.NodeJS.LTS -e --accept-source-agreements --accept-package-agreements`,
+    then open a new terminal (or use the full path `"C:\Program Files\nodejs\node.exe"`) so `node` is found.
+  - macOS: `brew install node` if Homebrew is there; otherwise download the LTS `.pkg` from https://nodejs.org/en/download
+    and run `sudo installer -pkg <file> -target /` (the person types their password once).
+  - Linux: the system package manager (for example `sudo apt-get install -y nodejs npm`), or nvm if that gives a version
+    older than 18.
+  Tell the person in one plain sentence what you are installing and why ("the connector runs on Node.js").
+  Check `node -v` again, then go on.
 - Download `https://3d-animator.iwehafrancx.workers.dev/connector/3d-animator-mcp.mjs` to `~/.3d-animator/3d-animator-mcp.mjs`
   (Windows: `%USERPROFILE%\.3d-animator\3d-animator-mcp.mjs`).
 - Download the handbook `https://3d-animator.iwehafrancx.workers.dev/skill/3d-animator/SKILL.md` to `~/.3d-animator/SKILL.md`, and copy it to
@@ -122,8 +133,9 @@ To stop the link, click the green badge.
 - **Read the handbook yourself now** so you can explain to the person what they can ask for.
 - Register it as a stdio MCP server named `3d-animator` with the command `node <that file>`
   (Claude Code: `claude mcp add --scope user 3d-animator -- node <file>`; Codex: `codex mcp add 3d-animator -- node <file>`).
-- Tell the person, in plain words, to restart Claude Code or Codex, open the 3D Animator page, press
-  🤖 AI helper → 🔗 Link Claude Code / Codex, and press Allow when the browser asks about local network access.
+- Tell the person, in plain words, to restart Claude Code or Codex, open their normal 3D Animator page, press
+  🤖 AI helper → 🔗 Link Claude Code / Codex once (the page remembers it), and press Allow when the browser asks about
+  local network access.
 - Tools: animator_guide (the handbook; read it first), animator_status, animator_help, animator_scene, animator_run, animator_screenshot, animator_timeline,
   animator_projects, animator_open_project, animator_save_project, animator_new_project, animator_export_video, animator_import, animator_undo_ai, animator_js.
 - The connector listens only on 127.0.0.1 (port 47833, or the next two if taken) and only accepts the 3D Animator page.

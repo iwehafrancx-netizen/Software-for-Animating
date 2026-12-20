@@ -98,6 +98,10 @@ this section explains how to use it well.
 ### Places, turning and size
 
 - `"at": [x, z]` is a spot on the ground, measured in blocks (1 block = 1 unit, about a metre).
+- **Surfaces (🧲, on by default):** the app knows the surfaces of everything solid (imported models, buildings,
+  blocks, shapes). `"at": [x, z]` stands the thing on whatever is there: a floor, a table top, a step, a hill.
+  Paths and ready-made moves with `"forward": true` go up stairs and slopes and down off edges by themselves.
+  Give `[x, y, z]` to set the height yourself (a bird in the air). `{"do":"surfaces","on":false}` turns it off.
 - +x is to the right in the default view, +z is toward the default camera. The ground is at height 0.
 - A character is about 2 blocks tall. Two people talking stand about 1.5 to 2 blocks apart.
 - `"turn"` is degrees around the up axis: 0 faces the default camera, 90 faces +x (right), -90 faces left, 180 faces away.
@@ -242,7 +246,8 @@ look alive. `talk` moves the mouth for that many seconds.
 - Worlds: `village`, `big` (a big village with houses you can walk into), `huge` (a very big Minecraft village),
   `town` (bright Roblox obby town), `city` (big Roblox city with enterable buildings). Big worlds take a few seconds
   and make the app slower, so add one only when the person wants a setting. Characters stand near the middle, around `[0,0]`.
-- A sky change during the video needs a `sky` at frame 0 too.
+- A sky change during the video needs a `sky` at frame 0 too. Each sky change shows as a ☀️/🌙 mark on the timeline
+  that the person can drag to another time or delete.
 
 ## 5. Making it look good
 
