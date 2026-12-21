@@ -5786,7 +5786,7 @@ const aiApi = {
   blink(o) { autoBlink(o ? [o] : objects); },
   camera(a) {
     const frame = a.frame ?? 0;
-    if (a.move) { cameraMove(a.move, a.seconds ?? 2, frame, a.who ? findObj(a.who) : null); return; }
+    if (a.move) { if (tracksDirty) rebuildTracks(); evaluate(frame); cameraMove(a.move, a.seconds ?? 2, frame, a.who ? findObj(a.who) : null); return; } // (starts from where the camera is on that frame)
     evaluate(frame);
     if (a.at) shotCam.position.fromArray(a.at);
     if (a.lookAt) shotCam.quaternion.copy(lookQuat(shotCam.position, new THREE.Vector3(...a.lookAt)));
