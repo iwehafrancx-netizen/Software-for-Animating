@@ -642,7 +642,6 @@ async function takeOutBlock() {
   const b = await addObject('block', { blockType: p.t, name: bkName(p.t) + ' block' }, null, false);
   b.root.position.copy(at); b.root.quaternion.copy(obj.root.quaternion).multiply(p.q); b.root.scale.copy(p.s).multiply(obj.root.scale);
   for (const pp of b.parts) restPose.set(pp.nodeId, pack(nodes.get(pp.nodeId)));
-  for (const k of poseKeys()) k[b.joints.root] = pack(b.root);
   selectNode(b.joints.root); tracksDirty = true; changed();
   toast('✋ The block is on its own now: move it and save poses to animate it');
 }
@@ -660,7 +659,6 @@ async function splitBuild() {
     b.root.quaternion.copy(obj.root.quaternion).multiply(new THREE.Quaternion().setFromAxisAngle(UP, turn * Math.PI / 180));
     b.root.scale.set(sx, sy, sz).multiply(obj.root.scale);
     restPose.set(b.joints.root, pack(b.root));
-    for (const k of poseKeys()) k[b.joints.root] = pack(b.root);
     made.push(b);
   }
   const plants = list.filter((e) => e[3][0] === '+');
@@ -913,7 +911,6 @@ async function addRealPerson(id = null, pos = null, name = null, select = true) 
     obj.data = { ...obj.data, armature: { ...armature, ...rig } };
     await rebuildModelObj(obj);
     for (const p of obj.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
-    for (const k of poseKeys()) for (const p of obj.parts) k[p.nodeId] = pack(nodes.get(p.nodeId));
     tracksDirty = true;
   }
   return obj;
@@ -1699,11 +1696,37 @@ function afterSelect() {
   updateSelUI(); drawKeyDots(); drawPath(); updateSelBoxes();
   if (selected || multi.length) showTab('edit'); // on phones, show what you picked
 }
+// the box around a picked thing hugs what you can see, like Blender: only its visible surfaces (not hidden
+// parts, bones, rig handles or helpers), and for a bending (skinned) model the shape as it is posed right now
+const _fv = new THREE.Vector3(), _fb = new THREE.Box3();
+function seenBox(root, box = new THREE.Box3()) {
+  box.makeEmpty(); root.updateMatrixWorld(true);
+  root.traverseVisible((m) => {
+    if (!m.isMesh) return;
+    for (let a = m; a && a !== root.parent; a = a.parent) if (a.userData.boneShape || a.userData.helper || a.userData.ctl) return; // bones, rig handles, helpers
+    const g = m.geometry, pos = g && g.attributes.position; if (!pos) return;
+    if (m.isInstancedMesh) { _fb.setFromObject(m); box.union(_fb); return; }
+    if (m.isSkinnedMesh || (m.morphTargetInfluences && m.morphTargetInfluences.length)) {
+      const step = Math.max(1, Math.floor(pos.count / 3000)); // enough points to be exact to the eye, fast enough for every frame
+      for (let i = 0; i < pos.count; i += step) { m.getVertexPosition(i, _fv); box.expandByPoint(_fv.applyMatrix4(m.matrixWorld)); }
+      return;
+    }
+    if (!g.boundingBox) g.computeBoundingBox();
+    box.union(_fb.copy(g.boundingBox).applyMatrix4(m.matrixWorld));
+  });
+  if (box.isEmpty()) box.setFromObject(root); // (a light or an empty thing: its own small shape)
+  return box;
+}
+function selBox(target, color) {
+  const b = new THREE.Box3Helper(new THREE.Box3(), color); b.userData.target = target;
+  b.update = () => seenBox(target, b.box); b.update();
+  return b;
+}
 function updateSelBoxes() {
   for (const c of [...selBoxes.children]) { selBoxes.remove(c); c.geometry.dispose(); }
-  for (const o of selObjs()) { const b = new THREE.BoxHelper(o.root, multi.length ? 0xffd23f : 0xffffff); b.userData.target = o.root; b.material.transparent = true; b.material.opacity = multi.length ? 0.9 : 0.35; selBoxes.add(b); }
+  for (const o of selObjs()) { const b = selBox(o.root, multi.length ? 0xffd23f : 0xffffff); b.material.transparent = true; b.material.opacity = multi.length ? 0.9 : 0.35; selBoxes.add(b); }
   const pc = currentPiece();
-  if (pc) { const b = new THREE.BoxHelper(pc.node, 0xffd23f); b.userData.target = pc.node; b.material.depthTest = false; selBoxes.add(b); }
+  if (pc) { const b = selBox(pc.node, 0xffd23f); b.material.depthTest = false; selBoxes.add(b); }
 }
 // ---- 🧩 the Pieces section ----
 let pickedPiece = null; // { objId, path } of the piece last clicked inside a model
@@ -3507,7 +3530,6 @@ async function addArmature(type) {
   const obj = await addObject('armature', data, null, false);
   if (frame) frame.decompose(obj.root.position, obj.root.quaternion, obj.root.scale); else obj.root.position.copy(spawnSpot());
   for (const p of obj.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
-  for (const k of poseKeys()) for (const p of obj.parts) k[p.nodeId] = pack(nodes.get(p.nodeId));
   tracksDirty = true; changed();
   startBoneEdit(obj, true);
   toast(target ? '🦴 Bones put inside ' + target.name + '. Fix any point, press Done, then join them (Ctrl+G).' : '🦴 Bones added. Move them into your object, fix the points, press Done.');
@@ -4657,7 +4679,6 @@ async function duplicate() {
     o.parts.forEach((p, i) => { const src = nodes.get(p.nodeId), dst = c.parts[i] && nodes.get(c.parts[i].nodeId); if (dst) unpack(dst, pack(src)); });
     c.root.position.x += 1.2;
     for (const p of c.parts) restPose.set(p.nodeId, restPose.get(o.parts.find((q) => q.label === p.label)?.nodeId) || pack(nodes.get(p.nodeId)));
-    for (const k of poseKeys()) for (const p of c.parts) k[p.nodeId] = pack(nodes.get(p.nodeId));
     made.push(c.id);
   }
   tracksDirty = true; selectMany(made); changed(); toast('➕ Copied');
@@ -4673,7 +4694,6 @@ async function addAndPlace(type, data, pos = null) {
   const obj = await addObject(type, data);
   obj.root.position.copy(spot);
   for (const p of obj.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
-  for (const k of poseKeys()) for (const p of obj.parts) k[p.nodeId] = pack(nodes.get(p.nodeId));
   tracksDirty = true; changed();
   return obj;
 }
@@ -4751,7 +4771,6 @@ async function addRealAnimal(m, pos = null) {
     obj.data = { ...obj.data, armature: { ...armature, points } };
     await rebuildModelObj(obj);
     for (const p of obj.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
-    for (const k of poseKeys()) for (const p of obj.parts) k[p.nodeId] = pack(nodes.get(p.nodeId));
     tracksDirty = true;
   }
   toast('🐾 ' + A.name + ' added with real bones. Use the moves on the right, or the 🎯 controls.');
@@ -5173,8 +5192,6 @@ function updateDial() {
   $('dayDial').setAttribute('aria-valuetext', world.label(h));
 }
 const skyKeyed = () => [...keys.values()].some((k) => k.sky);
-// the keyframes that hold poses (not the frames that only mark the sky)
-function poseKeys() { return [...keys.values()].filter((k) => Object.keys(k).some((id) => id !== 'sky')); }
 // the picture of a sky mark: ☀️ day, 🌅 sunrise / sunset, 🌙 night
 function skyIcon(f) { const k = keys.get(f); const h = k && k.sky ? ((k.sky[0] % 24) + 24) % 24 : 12; return world.isNight(h) ? '🌙' : (h < 8 || h > 16.5) ? '🌅' : '☀️'; }
 function setSkyTime(h, { save = false } = {}) {
@@ -5345,7 +5362,6 @@ async function fillWorld(w) {
     const o = await addObject(t.type, t.data ? { name: t.name, ...t.data } : { name: t.name, blocks: t.blocks, lights: t.lights }, null, false);
     o.root.position.fromArray(t.at); if (t.rot) o.root.rotation.y = t.rot;
     for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
-    for (const k of poseKeys()) k[o.joints.root] = pack(o.root);
   }
   // move the characters onto the middle of the world, side by side
   objects.filter(isCharacter).forEach((o, i, all) => {
@@ -5367,7 +5383,6 @@ async function fillWorld(w) {
       const o = await addObject('mob', d, null, false);
       o.root.position.fromArray(at); o.root.rotation.y = ((turn || 0) * Math.PI) / 180;
       for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
-      for (const k of poseKeys()) k[o.joints.root] = pack(o.root);
     }
   }
   // the people that come with the world (Roblox guys in their outfits)
@@ -5377,7 +5392,6 @@ async function fillWorld(w) {
       const o = await addObject('blocky', { name, ...(outfitPictures(outfit) || {}) }, null, false);
       o.root.position.fromArray(at); o.root.rotation.y = turn || 0;
       for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
-      for (const k of poseKeys()) k[o.joints.root] = pack(o.root);
     }
   }
   // real low-poly people (rigged, with hair and clothes)
@@ -5387,7 +5401,6 @@ async function fillWorld(w) {
       const o = await addRealPerson(id, null, null, false).catch(() => null); if (!o) continue;
       o.root.position.fromArray(at); o.root.rotation.y = turn || 0;
       for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
-      for (const k of poseKeys()) k[o.joints.root] = pack(o.root);
     }
   }
 }
@@ -5506,6 +5519,7 @@ async function loadNow(p) {
   } finally { worldBusy = false; }
   for (const [id, t] of Object.entries(p.pose || {})) { const n = nodes.get(id); if (n) unpack(n, t); }
   for (const [f, k] of p.keys || []) keys.set(f, k);
+  dropStillKeys();
   if (p.sound) p.sounds = [{ data: p.sound.data, name: p.sound.name, start: p.sound.start }]; // version 2 projects
   for (const c of p.sounds || []) { try { await sound.add(c.data, c); } catch (e) { console.error('Could not load sound', e); } }
   for (const t of p.texts || []) texts.push({ ...t });
@@ -5519,6 +5533,22 @@ async function loadNow(p) {
   if (p.editCam) { editCam.position.fromArray(p.editCam.p); orbit.target.fromArray(p.editCam.t); orbit.update(); }
   $('fps').value = state.fps; syncLen(); $('ease').value = state.ease; $('autoKey').checked = state.autoKey;
   tracksDirty = true; drawTicks(); drawKeyDots(); updateSoundUI(); refreshFollowList(); setFrame(p.frame || 0);
+}
+// Older versions copied every new thing into all the keyframes already there, so a model added later had
+// dozens of keyframes that never change. A part whose keyframes are all the same pose (3 or more) is still:
+// those keyframes are taken away and the part stays where it is. The animation looks exactly the same.
+function dropStillKeys() {
+  const byId = new Map();
+  for (const k of keys.values()) for (const [id, t] of Object.entries(k)) { if (id === 'camera' || id === 'sky' || !nodes.has(id)) continue; if (!byId.has(id)) byId.set(id, []); byId.get(id).push(t); }
+  let gone = 0;
+  for (const [id, list] of byId) {
+    if (list.length < 3) continue;
+    const s0 = JSON.stringify(list[0]); if (!list.every((t) => JSON.stringify(t) === s0)) continue;
+    unpack(nodes.get(id), list[0]);
+    for (const [f, k] of [...keys]) if (k[id]) { delete k[id]; gone++; if (!Object.keys(k).length) keys.delete(f); }
+  }
+  if (gone) tracksDirty = true;
+  return gone;
 }
 // The automatic save lives in IndexedDB (room for hundreds of MB); the old
 // 5 MB localStorage spot is only a fallback, so big models survive a refresh.
@@ -5806,7 +5836,7 @@ const aiApi = {
     const [make, label] = n.startsWith('s') ? [lowCity, 'Sunny City'] : n.startsWith('c') || n.startsWith('br') ? [robloxCity, 'Brick City'] : n.startsWith('t') ? [town, 'Obby town'] : n.startsWith('h') ? [hugeVillage, 'Huge village'] : n.startsWith('b') ? [bigVillage, 'Big village'] : [village, 'Block village'];
     return buildWorld(make, label, true);
   },
-  light(kind, at, brightness, color) { return addLight(kind === 'spot' ? 'spot' : 'lamp').then((o) => { if (at) o.root.position.set(at[0], at[1] ?? 2.5, at[2] ?? 0); if (brightness != null) o.root.scale.setScalar(Math.max(0.005, brightness / 3)); if (color) { o.data.color = color; updateLightLook(o); } for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId))); for (const k of poseKeys()) k[o.joints.root] = pack(o.root); tracksDirty = true; return o; }); },
+  light(kind, at, brightness, color) { return addLight(kind === 'spot' ? 'spot' : 'lamp').then((o) => { if (at) o.root.position.set(at[0], at[1] ?? 2.5, at[2] ?? 0); if (brightness != null) o.root.scale.setScalar(Math.max(0.005, brightness / 3)); if (color) { o.data.color = color; updateLightLook(o); } for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId))); tracksDirty = true; return o; }); },
   glow(o, on = true, color, power) { o.data.glow = { on, color: color || '#ffd27a', power: power ?? 1.5, light: true }; applyGlow(o); changed(); },
   texture(o, t, faces) { const f = (o.data.faces || [null, null, null, null, null, null]).slice(); for (const i of faces || [0, 1, 2, 3, 4, 5]) f[i] = t ? { t } : null; o.data.faces = f; applyLook(o); changed(); },
   async sfx(id, frame, volume) {
