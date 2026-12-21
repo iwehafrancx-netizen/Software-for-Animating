@@ -154,6 +154,57 @@ Object.assign(DRAW, {
 // these blocks give off their own light
 export const SELF_LIT = new Set(['lava', 'neon', 'neonRed', 'lantern', 'torch', 'glowstone']);
 
+// ---- Roblox-style materials: smooth (not pixel) pictures drawn in code, in the spirit of the game's
+// part materials (wood, brick, concrete, diamond plate…). Our own drawings, not the game's files. ----
+const RB_DRAW = {};
+function speckle(g, s, base, n, spread, seed, size = 1) { const r = rng(seed); g.fillStyle = base; g.fillRect(0, 0, s, s); for (let i = 0; i < n; i++) { g.fillStyle = shade(base, (r() - 0.5) * spread); g.globalAlpha = 0.5 + r() * 0.5; g.fillRect(r() * s, r() * s, size + r() * size, size + r() * size); } g.globalAlpha = 1; }
+Object.assign(RB_DRAW, {
+  rbWood: (g, s) => { g.fillStyle = '#a0703f'; g.fillRect(0, 0, s, s); const r = rng(201); for (let i = 0; i < 26; i++) { const x = r() * s; g.strokeStyle = shade('#a0703f', -0.05 - r() * 0.08); g.lineWidth = 1 + r() * 2; g.beginPath(); g.moveTo(x, 0); g.bezierCurveTo(x + (r() - 0.5) * 12, s / 3, x + (r() - 0.5) * 12, s * 2 / 3, x + (r() - 0.5) * 6, s); g.stroke(); } },
+  rbPlanks: (g, s) => { RB_DRAW.rbWood(g, s); g.fillStyle = 'rgba(60,35,15,0.55)'; for (let y = 0; y < s; y += s / 4) g.fillRect(0, y, s, 2); const r = rng(203); for (let y = 0; y < s; y += s / 4) g.fillRect(Math.floor(r() * s), y, 2, s / 4); },
+  rbBrick: (g, s) => { g.fillStyle = '#c9c3b8'; g.fillRect(0, 0, s, s); const r = rng(205), h = s / 8, w = s / 4; for (let row = 0; row < 8; row++) for (let c = -1; c < 5; c++) { const x = c * w + (row % 2) * w / 2; g.fillStyle = shade('#a8473a', (r() - 0.5) * 0.08); g.fillRect(x + 2, row * h + 2, w - 3, h - 3); } },
+  rbConcrete: (g, s) => speckle(g, s, '#a3a3a0', 900, 0.12, 207),
+  rbCobble: (g, s) => { g.fillStyle = '#6b6b66'; g.fillRect(0, 0, s, s); const r = rng(209); for (let i = 0; i < 28; i++) { const x = r() * s, y = r() * s, rr = 8 + r() * 10; g.fillStyle = shade('#8f8f88', (r() - 0.5) * 0.15); g.beginPath(); g.ellipse(x, y, rr, rr * (0.7 + r() * 0.3), r() * 3, 0, 7); g.fill(); } },
+  rbGrass: (g, s) => { g.fillStyle = '#4f9a3a'; g.fillRect(0, 0, s, s); const r = rng(211); for (let i = 0; i < 500; i++) { g.strokeStyle = shade('#4f9a3a', (r() - 0.4) * 0.16); g.lineWidth = 1; const x = r() * s, y = r() * s; g.beginPath(); g.moveTo(x, y); g.lineTo(x + (r() - 0.5) * 3, y - 3 - r() * 4); g.stroke(); } },
+  rbSand: (g, s) => speckle(g, s, '#e0cf9a', 1400, 0.14, 213),
+  rbSlate: (g, s) => { g.fillStyle = '#5d6168'; g.fillRect(0, 0, s, s); const r = rng(215); for (let i = 0; i < 40; i++) { g.fillStyle = shade('#5d6168', (r() - 0.5) * 0.1); const y = r() * s; g.fillRect(0, y, s, 2 + r() * 8); } },
+  rbMarble: (g, s) => { g.fillStyle = '#eceae6'; g.fillRect(0, 0, s, s); const r = rng(217); for (let i = 0; i < 9; i++) { g.strokeStyle = `rgba(110,110,120,${0.15 + r() * 0.3})`; g.lineWidth = 0.6 + r() * 1.6; g.beginPath(); let x = r() * s, y = 0; g.moveTo(x, y); while (y < s) { x += (r() - 0.5) * 18; y += 6 + r() * 10; g.lineTo(x, y); } g.stroke(); } },
+  rbGranite: (g, s) => speckle(g, s, '#b9a69c', 1600, 0.35, 219),
+  rbDiamondPlate: (g, s) => { g.fillStyle = '#a9b0b6'; g.fillRect(0, 0, s, s); const n = 8, d = s / n; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { g.save(); g.translate(x * d + d / 2, y * d + d / 2); g.rotate((x + y) % 2 ? 0.6 : -0.6); g.fillStyle = '#d6dbe0'; g.fillRect(-d * 0.32, -1.5, d * 0.64, 3); g.fillStyle = '#7d858c'; g.fillRect(-d * 0.32, 1.5, d * 0.64, 1); g.restore(); } },
+  rbRust: (g, s) => { speckle(g, s, '#7a5a48', 900, 0.25, 221, 2); const r = rng(223); for (let i = 0; i < 60; i++) { g.fillStyle = `rgba(${150 + r() * 60},${70 + r() * 30},30,0.35)`; g.beginPath(); g.arc(r() * s, r() * s, 2 + r() * 7, 0, 7); g.fill(); } },
+  rbFabric: (g, s) => { g.fillStyle = '#7d8fb3'; g.fillRect(0, 0, s, s); for (let i = 0; i < s; i += 2) { g.fillStyle = i % 4 ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)'; g.fillRect(i, 0, 1, s); g.fillRect(0, i, s, 1); } },
+  rbIce: (g, s) => { g.fillStyle = '#bfe3f5'; g.fillRect(0, 0, s, s); const r = rng(225); g.strokeStyle = 'rgba(255,255,255,0.75)'; for (let i = 0; i < 12; i++) { g.lineWidth = 0.5 + r(); g.beginPath(); let x = r() * s, y = r() * s; g.moveTo(x, y); for (let k = 0; k < 4; k++) { x += (r() - 0.5) * 30; y += (r() - 0.5) * 30; g.lineTo(x, y); } g.stroke(); } },
+  rbPebble: (g, s) => { g.fillStyle = '#8b8378'; g.fillRect(0, 0, s, s); const r = rng(227); for (let i = 0; i < 140; i++) { g.fillStyle = shade('#a59c8f', (r() - 0.5) * 0.3); g.beginPath(); g.ellipse(r() * s, r() * s, 2 + r() * 4, 2 + r() * 3, r() * 3, 0, 7); g.fill(); } },
+  rbFoil: (g, s) => { const gr = g.createLinearGradient(0, 0, s, s); gr.addColorStop(0, '#d9dde2'); gr.addColorStop(0.5, '#9fa6ae'); gr.addColorStop(1, '#e6e9ec'); g.fillStyle = gr; g.fillRect(0, 0, s, s); const r = rng(229); for (let i = 0; i < 30; i++) { g.strokeStyle = 'rgba(255,255,255,0.25)'; g.beginPath(); g.moveTo(r() * s, r() * s); g.lineTo(r() * s, r() * s); g.stroke(); } },
+});
+function smoothTex(draw, size = 128) {
+  const c = document.createElement('canvas'); c.width = c.height = size; draw(c.getContext('2d'), size);
+  const t = new THREE.CanvasTexture(c);
+  t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 8;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+// ---- realistic textures (General mode): photos from Poly Haven, CC0 (assets/textures/real, see CREDITS.md) ----
+const REAL = [
+  ['leafy_grass', 'Grass'], ['sparse_grass', 'Dry grass'], ['forrest_ground_01', 'Forest floor'], ['brown_mud_leaves_01', 'Mud & leaves'], ['dirt_floor', 'Dirt'],
+  ['sand_01', 'Sand'], ['gravel_floor', 'Gravel'], ['rock_face_03', 'Rock'], ['snow_02', 'Snow'], ['red_brick', 'Red brick'], ['stone_wall', 'Stone wall'],
+  ['cobblestone_floor_04', 'Cobblestone'], ['asphalt_02', 'Asphalt road'], ['concrete_floor_worn_001', 'Concrete'], ['grey_plaster', 'Plaster wall'],
+  ['beige_wall_001', 'Painted wall'], ['weathered_brown_planks', 'Old planks'], ['laminate_floor_02', 'Wood floor'], ['oak_veneer_01', 'Oak wood'],
+  ['bark_brown_02', 'Tree bark'], ['interior_tiles', 'Tiles'], ['marble_01', 'Marble'], ['roof_slates_03', 'Roof slates'], ['ceramic_roof_01', 'Roof tiles'],
+  ['metal_plate', 'Metal plate'], ['rusty_metal_02', 'Rusty metal'], ['corrugated_iron', 'Iron sheet'], ['denmin_fabric_02', 'Denim'], ['brown_leather', 'Leather'],
+];
+const realUrl = (name) => new URL('../assets/textures/real/' + name.slice(5) + '.jpg', import.meta.url).href;
+export const isReal = (name) => typeof name === 'string' && name.startsWith('real:') && REAL.some(([id]) => 'real:' + id === name);
+function realTex(name) {
+  const t = new THREE.Texture(); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 8;
+  const img = new Image(); img.crossOrigin = 'anonymous'; img.onload = () => { t.image = img; t.needsUpdate = true; }; img.src = realUrl(name);
+  return t;
+}
+// which mode shows which textures: General = realistic photos, Minecraft = pixel blocks, Roblox = plastic and Roblox-style materials
+const ROBLOX_TEX = new Set(['studs', 'smooth', 'neon', 'neonRed', 'glass', 'concrete', 'metal', 'plasticRed', 'plasticBlue', 'plasticGreen', 'plasticYellow', 'plasticOrange', 'plasticPurple', 'plasticPink', 'plasticWhite', 'plasticBlack', 'plasticBrown']);
+const MC_TOO = new Set(['glass']); // glass is in both
+export const textureMode = (id) => (id.startsWith('real:') ? 'general' : RB_DRAW[id] ? 'roblox' : ROBLOX_TEX.has(id) ? (MC_TOO.has(id) ? 'minecraft roblox' : 'roblox') : 'minecraft');
+
 // the textures you can put on the faces of things (in the order the picker shows them)
 export const TEXTURES = [
   ['grassTop', 'Grass'], ['grassSide', 'Grass side'], ['dirt', 'Dirt'], ['stone', 'Stone'], ['cobble', 'Cobblestone'],
@@ -170,9 +221,13 @@ export const TEXTURES = [
   ['gravel', 'Gravel'], ['stoneBricks', 'Stone bricks'], ['terracotta', 'Terracotta'], ['hay', 'Hay'], ['craftingTop', 'Crafting table'],
   ['furnaceFront', 'Furnace'], ['chest', 'Chest'], ['barrel', 'Barrel'], ['doorBottom', 'Door'], ['bedTop', 'Bed'], ['tntSide', 'TNT'],
   ['torch', 'Torch'], ['glowstone', 'Glowstone'], ['tallGrass', 'Tall grass'], ['poppy', 'Poppy'], ['dandelion', 'Dandelion'], ['cornflower', 'Cornflower'], ['bell', 'Bell'],
+  ['rbWood', 'Wood'], ['rbPlanks', 'Wood planks'], ['rbBrick', 'Brick'], ['rbConcrete', 'Concrete'], ['rbCobble', 'Cobblestone'], ['rbGrass', 'Grass'],
+  ['rbSand', 'Sand'], ['rbSlate', 'Slate'], ['rbMarble', 'Marble'], ['rbGranite', 'Granite'], ['rbDiamondPlate', 'Diamond plate'], ['rbRust', 'Corroded metal'],
+  ['rbFabric', 'Fabric'], ['rbIce', 'Ice'], ['rbPebble', 'Pebble'], ['rbFoil', 'Foil'],
+  ...REAL.map(([id, label]) => ['real:' + id, label]),
 ].map(([id, label]) => ({ id, label }));
 export const SEE_THROUGH = new Set(['glass', 'water', 'ice', 'crops', 'torch', 'tallGrass', 'poppy', 'dandelion', 'cornflower', 'doorTop']);
-export function textureThumb(id) { return tex(id).image.toDataURL(); }
+export function textureThumb(id) { return id.startsWith('real:') ? realUrl(id) : tex(id).image.toDataURL(); }
 
 const cache = {};
 // A texture pack: pictures (16×16 or bigger, as canvases) that replace or add block textures by name.
@@ -183,7 +238,7 @@ export function setTexturePack(p) {
   for (const k of Object.keys(cache)) delete cache[k];
 }
 export const packPicture = (name) => pack[name] || null; // a picture the texture pack gives (a canvas)
-export const hasTexture = (name) => !!(pack[name] || DRAW[name] || ALIAS[name]);
+export const hasTexture = (name) => !!(pack[name] || DRAW[name] || ALIAS[name] || RB_DRAW[name] || isReal(name));
 // names a texture pack may use that the app draws with a look-alike of its own
 const ALIAS = {
   sprucePlanks: 'planks', spruceLog: 'logSide', strippedLog: 'logSide', smoothStone: 'stone', stoneSlab: 'stone', composter: 'planks',
@@ -216,6 +271,8 @@ export const mcBlockLabel = (id) => MC_LABEL[id];
 export function tex(name) {
   if (cache[name]) return cache[name];
   if (pack[name]) return (cache[name] = canvasTexture(pack[name]));
+  if (isReal(name)) return (cache[name] = realTex(name));
+  if (RB_DRAW[name]) return (cache[name] = smoothTex(RB_DRAW[name]));
   if (!DRAW[name] && ALIAS[name]) return (cache[name] = tex(ALIAS[name]));
   return (cache[name] = pixelTex(DRAW[name] || DRAW.stone));
 }

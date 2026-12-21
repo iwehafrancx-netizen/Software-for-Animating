@@ -13,3 +13,7 @@
 # the free 3D models (people, animals, city) never change: let browsers keep them for a week
 /models/*
   Cache-Control: public, max-age=604800
+
+# the realistic texture photos never change either
+/assets/*
+  Cache-Control: public, max-age=604800

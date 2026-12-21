@@ -210,7 +210,7 @@ export function createSky(scene, { sun, hemi, renderer }) {
       cloudMat.color.set('#ffffff').lerp(C('#ffc0a0'), warm * day).multiplyScalar(0.25 + 0.75 * day);
       cloudMat.emissive.copy(cloudMat.color); cloudMat.emissiveIntensity = 0.15 + 0.2 * day;
       renderer.toneMappingExposure = 1;
-      if (world.real) realLight(sunDir);
+      if (world.real) realLight(sunDir); else setNightGlow(1 - smooth(-0.1, 0.12, s)); // lit windows follow the time of day in every sky
       sun.userData.dir = sun.position.clone().normalize();
       if (scene.fog) scene.fog.color.copy(world.real ? realFogColor : horizon);
       world.applyFog();

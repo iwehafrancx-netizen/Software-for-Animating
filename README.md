@@ -124,6 +124,7 @@ Then open http://localhost:8000 (double-clicking `index.html` won't work, becaus
 | `js/scanner.js` | Reads uploaded models and finds their joints by itself |
 | `js/armature.js` | The rig types (people with 0, 2 or 5 fingers, animals), placing bone points by reading the model's shape, automatic weights, the smooth Person |
 | `models/animals/` | The real animals for General mode (all CC0, see `models/animals/CREDITS.txt`) |
+| `assets/textures/real/` | Realistic texture photos for General mode, from Poly Haven (all CC0, see `assets/textures/real/CREDITS.md`) |
 | `js/sculpt.js` | The sculpt workspace (also used to sculpt models from the scene) |
 | `js/tour.js` | The guided tour |
 | `js/cloud.js` | Online saving (Supabase) |

@@ -7,7 +7,7 @@ import { TransformControls } from '../lib/addons/controls/TransformControls.js';
 import { GLTFLoader } from '../lib/addons/loaders/GLTFLoader.js';
 import { TGALoader } from '../lib/addons/loaders/TGALoader.js';
 import { MeshoptDecoder } from '../lib/addons/libs/meshopt_decoder.module.js';
-import { tex, blockMaterials, TEXTURES, textureThumb, setTexturePack } from './textures.js';
+import { tex, blockMaterials, TEXTURES, textureThumb, setTexturePack, textureMode } from './textures.js';
 import { canvasTexture } from './textures.js';
 import { MC_BLOCKS } from './mcblocks.js';
 import { officialPicture, loadOfficialBlocks, officialSkin, playerSkin, villagerSkin, MOB_SKINS, PLAYER_SKINS, PROFESSIONS, BIOMES } from './mcpack.js';
@@ -659,6 +659,14 @@ async function splitBuild() {
     b.root.quaternion.copy(obj.root.quaternion).multiply(new THREE.Quaternion().setFromAxisAngle(UP, turn * Math.PI / 180));
     b.root.scale.set(sx, sy, sz).multiply(obj.root.scale);
     restPose.set(b.joints.root, pack(b.root));
+    // the build's moves go to each block, so an animated build keeps moving after it is split
+    const local = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(UP, turn * Math.PI / 180), new THREE.Vector3(sx, sy, sz));
+    for (const k of keys.values()) {
+      const a = k[obj.joints.root]; if (!a) continue;
+      const t = new THREE.Object3D(); unpack(t, a); t.updateMatrix();
+      t.matrix.clone().multiply(local).decompose(t.position, t.quaternion, t.scale);
+      const out = pack(t); if (a.length > 10) out.push(...a.slice(10)); k[b.joints.root] = out;
+    }
     made.push(b);
   }
   const plants = list.filter((e) => e[3][0] === '+');
@@ -1101,6 +1109,7 @@ async function buildModel(obj) {
 }
 
 async function addObject(type, data = {}, id = null, select = true) {
+  if (id) { const n = +String(id).replace(/^o/, ''); if (n >= nextId) nextId = n + 1; }
   const obj = { id: id || ('o' + nextId++), type, data: { ...data }, name: '' };
   const n = objects.filter((o) => o.type === type).length + 1;
   if (type === 'pixel') { obj.name = data.name || 'Minecraft guy ' + n; await buildCharacter(obj); }
@@ -1192,9 +1201,10 @@ function nodesOfSelection() {
 }
 function saveKey(frame = state.frame, ids = nodesOfSelection()) {
   const k = keys.get(frame) || {};
-  for (const id of ids) { const o = nodes.get(id); if (!o) continue; const cut = k[id] && k[id][10] === 3; k[id] = pack(o); if (cut) k[id][10] = 3; }
+  for (const id of ids) { const o = nodes.get(id); if (!o) continue; const flag = k[id] && k[id][10]; k[id] = pack(o); if (flag === 1 || flag === 3) k[id][10] = flag; }
   keys.set(frame, k); tracksDirty = true; drawKeyDots(); changed();
 }
+const saveKeyNow = (frame, ids) => saveKey(frame, ids);
 function deleteKey(frame = state.frame, ids = null) {
   const k = keys.get(frame); if (!k) return false;
   let did = false;
@@ -1257,6 +1267,10 @@ function evaluate(frame) {
     o.position.set(A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t, A[2] + (B[2] - A[2]) * t);
     _qa.fromArray(A, 3); _qb.fromArray(B, 3); o.quaternion.slerpQuaternions(_qa, _qb, t);
     o.scale.set(A[7] + (B[7] - A[7]) * t, A[8] + (B[8] - A[8]) * t, A[9] + (B[9] - A[9]) * t);
+  }
+  // things brought in partway through appear at their first keyframe (and are not there before it)
+  for (const obj of objects) if (obj.data.enters && obj.type !== 'armature' && !(rw.obj && rw.hidden && rw.hidden.includes(obj))) {
+    const list = tracks.get(obj.joints.root); obj.root.visible = !list || frame >= list[0][0];
   }
   for (const obj of objects) {
     if (!hasFace(obj)) continue;
@@ -1563,7 +1577,7 @@ const undoStack = [], redoStack = [];
 function snapshot() {
   return { keys: JSON.stringify([...keys]), pose: Object.fromEntries([...nodes].map(([id, o]) => [id, pack(o)])),
     faces: objects.map((o) => [o.id, JSON.stringify(o.data.faceKeys || [])]), paths: objects.map((o) => [o.id, JSON.stringify(o.data.path || null)]),
-    seconds: state.seconds, texts: JSON.stringify(texts), clips: sound.clips.map((c) => ({ ...c })), picked: [...selKeys], groups: objects.map((o) => [o.id, o.data.group || null, o.data.groupName || null]),
+    seconds: state.seconds, fps: state.fps, texts: JSON.stringify(texts), clips: sound.clips.map((c) => ({ ...c })), picked: [...selKeys], groups: objects.map((o) => [o.id, o.data.group || null, o.data.groupName || null]),
     // the things themselves, so adding, copying and deleting can be undone too.
     // (big pictures and models inside data are shared, not copied, so this stays small)
     objs: objects.map((o) => ({ id: o.id, type: o.type, data: { ...o.data, faceKeys: o.data.faceKeys && JSON.parse(JSON.stringify(o.data.faceKeys)), path: o.data.path && JSON.parse(JSON.stringify(o.data.path)) } })),
@@ -1621,6 +1635,7 @@ function restore(u) {
   if (u.texts) { texts.length = 0; texts.push(...JSON.parse(u.texts)); }
   if (u.groups) for (const [id, g, gn] of u.groups) { const o = objectById(id); if (!o) continue; if (g) { o.data.group = g; o.data.groupName = gn; } else { delete o.data.group; delete o.data.groupName; } }
   if (u.clips) { sound.stop(); sound.clips = u.clips.map((c) => ({ ...c })); if (selClip && !sound.byId(selClip)) selClip = null; drawLanes(); }
+  if (u.fps && u.fps !== state.fps) { state.fps = u.fps; $('fps').value = u.fps; }
   state.seconds = u.seconds; syncLen(); drawTicks();
   tracksDirty = true;
   selKeys.clear(); const still = keyFramesShown(); for (const f of u.picked || []) if (still.has(f)) selKeys.add(f); // picks come back too
@@ -1691,7 +1706,11 @@ function placePivot() {
   const c = new THREE.Vector3(); for (const o of selObjs()) c.add(o.root.position); c.divideScalar(Math.max(1, multi.length));
   groupPivot.position.copy(c); groupPivot.quaternion.identity(); groupPivot.scale.set(1, 1, 1); groupPivot.updateMatrixWorld(true);
 }
+let lastPickedWho = '';
 function afterSelect() {
+  // picked keyframes belong to what was picked before: let go of them when something else is picked
+  const who = JSON.stringify([selected && selected.objId, multi]);
+  if (who !== lastPickedWho) { lastPickedWho = who; if (selKeys.size || (selMark && selMark.type === 'skin')) { selKeys.clear(); selMark = null; } }
   if (drawingPath && (!selected || selected.objId !== drawingPath)) stopPathDrawing();
   updateSelUI(); drawKeyDots(); drawPath(); updateSelBoxes();
   if (selected || multi.length) showTab('edit'); // on phones, show what you picked
@@ -1719,7 +1738,7 @@ function seenBox(root, box = new THREE.Box3()) {
 }
 function selBox(target, color) {
   const b = new THREE.Box3Helper(new THREE.Box3(), color); b.userData.target = target;
-  b.update = () => seenBox(target, b.box); b.update();
+  b.update = () => { let on = true; for (let a = target; a; a = a.parent) if (!a.visible && a !== selBoxes) on = false; b.visible = on; if (on) seenBox(target, b.box); }; b.update();
   return b;
 }
 function updateSelBoxes() {
@@ -2028,18 +2047,29 @@ gizmo.addEventListener('objectChange', () => {
   const delta = groupPivot.matrixWorld.clone().multiply(groupStart.inv);
   for (const [o, m] of groupStart.mats) delta.clone().multiply(m).decompose(o.root.position, o.root.quaternion, o.root.scale);
 });
+let gizmoBefore = null;
+const gizmoPoses = () => JSON.stringify(nodesOfSelection().map((id) => { const o = nodes.get(id); return o ? pack(o) : null; }));
 gizmo.addEventListener('dragging-changed', (e) => {
   orbit.enabled = !e.value;
-  if (e.value) pushUndo();
+  if (e.value) { gizmoBefore = { snap: snapshot(), poses: gizmoPoses() }; }
   else {
     groupStart = null;
+    const was = gizmoBefore; gizmoBefore = null;
+    if (was && was.poses === gizmoPoses()) return; // just a click, nothing moved: no keyframe (like Blender)
+    if (was) { undoStack.push(was.snap); redoStack.length = 0; if (undoStack.length > 80) { undoStack.shift(); frameMark.at = Math.max(0, frameMark.at - 1); } updateUndoButtons(); }
     if (state.autoKey) { saveKey(); firstKeyHint(); } else changed();
     if (multi.length) placePivot();
     if (moveJob) placeHandle(); // the arrows go to where the joint is now
   }
 });
-orbit.addEventListener('start', () => { if (state.view === 'shot') pushUndo(); });
-orbit.addEventListener('end', () => { if (state.view === 'shot') { if (state.autoKey) saveKey(state.frame, ['camera']); else changed(); } });
+let orbitBefore = null;
+orbit.addEventListener('start', () => { orbitBefore = state.view === 'shot' ? { snap: snapshot(), pose: JSON.stringify(pack(shotCam)) } : null; });
+orbit.addEventListener('end', () => {
+  const was = orbitBefore; orbitBefore = null;
+  if (state.view !== 'shot' || !was || gizmo.dragging || was.pose === JSON.stringify(pack(shotCam))) return; // a click: the camera did not move
+  undoStack.push(was.snap); redoStack.length = 0; if (undoStack.length > 80) { undoStack.shift(); frameMark.at = Math.max(0, frameMark.at - 1); } updateUndoButtons();
+  if (state.autoKey) saveKey(state.frame, ['camera']); else changed();
+});
 
 // ===========================================================================
 // Path drawing
@@ -2566,6 +2596,7 @@ function drawKeyDots() {
     if (Object.keys(k).every((id) => id === 'sky')) continue; // (shown as a ☀️/🌙 mark below)
     const d = document.createElement('div');
     const my = Object.keys(k).filter((id) => mine.has(id));
+    if (mine.size && !my.length) continue; // something is picked: show only its keyframes (like Blender's "only selected")
     d.className = 'keydot' + (!my.length ? '' : my.every((id) => k[id][10] === 1) ? ' move' : ' mine') + (k.camera && k.camera[10] === 3 ? ' cut' : '') + (moving.has(f) ? ' sel' : '');
     d.style.left = pct(f) + '%'; d.title = 'Keyframe on frame ' + f + ' — click to pick, Shift+click to pick more, drag to move';
     el.appendChild(d);
@@ -2859,7 +2890,7 @@ function play() {
   state.playing = true; playAcc = 0; gizmo.enabled = false; $('tPlay').textContent = '⏸️ Stop';
   sound.play(state.frame / state.fps);
 }
-function stop() { if (!state.playing) return; state.playing = false; gizmo.enabled = true; $('tPlay').textContent = '▶️ Play'; sound.stop(); updateFaceUI(); }
+function stop() { if (!state.playing) return; state.playing = false; evaluate(state.frame); gizmo.enabled = true; $('tPlay').textContent = '▶️ Play'; sound.stop(); updateFaceUI(); }
 $('tPlay').onclick = () => (state.playing ? stop() : play());
 $('tFirst').onclick = () => { stop(); setFrame(0); };
 $('tLast').onclick = () => { stop(); setFrame(totalFrames() - 1); };
@@ -3133,7 +3164,8 @@ async function rebuildModelObj(obj, pick = true) {
   if (obj.data.faces || obj.data.glow) applyLook(obj);
   scene.add(obj.root);
   // keys of joints that are gone are dropped
-  for (const n of oldNames) if (!obj.joints[n]) for (const [f, k] of [...keys]) { delete k[obj.id + '/' + n]; if (!Object.keys(k).length) keys.delete(f); }
+  // (not while the bones are being edited: they come back when that is done, with their keyframes)
+  if (!(obj.data.armature && obj.data.armature.editing)) for (const n of oldNames) if (!obj.joints[n]) for (const [f, k] of [...keys]) { delete k[obj.id + '/' + n]; if (!Object.keys(k).length) keys.delete(f); }
   tracksDirty = true; evaluate(state.frame);
   if (pick) { selectNode(obj.joints.root); changed(); }
 }
@@ -4144,7 +4176,10 @@ $('jtRole').onchange = async (e) => {
   rig.joints[to] = rig.joints[jt.sel]; delete rig.joints[jt.sel];
   for (const j of Object.values(rig.joints)) if (j.parent === jt.sel) j.parent = to;
   const was = jt.sel; jt.sel = to;
-  await setRig(obj, rig, '✏️ ' + jointLabel(was) + ' is now the ' + jointLabel(to).toLowerCase());
+  pushUndo();
+  // its keyframes go with it, like Blender renames a bone's animation along with the bone
+  for (const k of keys.values()) { const a = obj.id + '/' + was, b = obj.id + '/' + to; if (k[a]) { k[b] = k[a]; delete k[a]; } }
+  obj.data.rig = rig; await rebuildModelObj(obj); toast('✏️ ' + jointLabel(was) + ' is now the ' + jointLabel(to).toLowerCase());
   updateJointTool();
 };
 $('jtParent').onchange = async (e) => {
@@ -4688,12 +4723,16 @@ $('btnDuplicate').onclick = duplicate;
 // ===========================================================================
 // Adding things / uploads / sound
 // ===========================================================================
+let addAppear = null; // (the AI says when a new thing appears; people use the red line)
 async function addAndPlace(type, data, pos = null) {
   const spot = pos || spawnSpot();
   pushUndo();
   const obj = await addObject(type, data);
   obj.root.position.copy(spot);
   for (const p of obj.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
+  // brought in partway through the video: its first keyframe is here, and it only appears from this moment
+  const at = addAppear ?? state.frame;
+  if (at > 0 && type !== 'armature') { obj.data.enters = true; putKey(at, obj.joints.root, pack(obj.root)); }
   tracksDirty = true; changed();
   return obj;
 }
@@ -4878,6 +4917,14 @@ async function handleFiles(list, preset = null) {
   }
   const models = parts.filter((p) => MODEL_EXTS.includes(extOf(p.name)));
   if (!models.length) { for (const p of parts) if (p.file) await handleFile(p.file, preset); else if (!/\.(mtl|bin|jpe?g|png|tga|webp|bmp|ktx2|txt|md)$/i.test(p.name) || extOf(p.name) === 'png' && parts.length === 1) await handleFile(new File([p.bytes], p.name), preset); return; }
+  // several different models picked at once (not out of one .zip): bring in each one, one after another
+  const base = (n) => n.replace(/\.[^.]+$/, '').toLowerCase();
+  const own = models.filter((p) => p.file && extOf(p.name) !== 'bin');
+  if (own.length > 1 && own.length === models.filter((p) => extOf(p.name) !== 'bin').length && new Set(own.map((p) => base(p.name))).size === own.length) {
+    const extra = parts.filter((p) => p.file && !own.includes(p)).map((p) => p.file);
+    for (const m of own) await handleFiles([m.file, ...extra], preset);
+    return;
+  }
   // the main model: the most useful kind if there are a few (a .glb over a .fbx over an .obj …)
   models.sort((x, y) => MODEL_EXTS.indexOf(extOf(x.name)) - MODEL_EXTS.indexOf(extOf(y.name)));
   const main = models[0];
@@ -5280,7 +5327,8 @@ function setTexture(spec) {
   const grid = $('texGrid');
   for (const t of TEXTURES) {
     const b = document.createElement('button'); b.title = t.label; b.setAttribute('aria-label', t.label);
-    b.dataset.tex = t.id; b.style.backgroundImage = `url(${textureThumb(t.id)})`; b.onclick = () => setTexture({ t: t.id });
+    b.dataset.tex = t.id; b.dataset.for = textureMode(t.id); // each mode shows its own textures
+    b.style.backgroundImage = `url(${textureThumb(t.id)})`; b.onclick = () => setTexture({ t: t.id });
     grid.appendChild(b);
   }
 }
@@ -5349,7 +5397,9 @@ async function buildWorld(make, label, noQuestion = false) {
   if ($('dayAnim').checked) setSkyTime(w.time, { save: true }); else setSkyTime(w.time);
   editCam.position.fromArray(w.camera.edit); orbit.target.fromArray(w.camera.target); orbit.update();
   shotCam.position.fromArray(w.camera.shot); shotCam.lookAt(new THREE.Vector3(...w.camera.look));
-  for (const k of keys.values()) if (k.camera) k.camera = pack(shotCam);
+  // a camera that is already animated keeps its moves and cuts; one with a single keyframe goes to the world's view
+  const camKeys = [...keys.values()].filter((k) => k.camera);
+  if (camKeys.length <= 1) for (const k of camKeys) { const fl = k.camera[10]; k.camera = pack(shotCam); if (fl) k.camera[10] = fl; }
   tracksDirty = true; evaluate(state.frame); drawKeyDots(); refreshFollowList(); changed();
   toast(`🏗️ ${label} built! Click any house, tree or lamp to move it. Ctrl+Z takes it away.`);
 }
@@ -5365,8 +5415,11 @@ async function fillWorld(w) {
   }
   // move the characters onto the middle of the world, side by side
   objects.filter(isCharacter).forEach((o, i, all) => {
+    const was = o.root.position.clone();
     o.root.position.set((i - (all.length - 1) / 2) * 1.6, 0, 0);
-    for (const k of keys.values()) if (k[o.joints.root]) k[o.joints.root] = pack(o.root);
+    // their keyframes move along by the same step, so walks and turns they already have keep playing
+    const dx = o.root.position.x - was.x, dy = o.root.position.y - was.y, dz = o.root.position.z - was.z;
+    for (const k of keys.values()) { const t = k[o.joints.root]; if (t) { t[0] += dx; t[1] += dy; t[2] += dz; } }
   });
   // the village people and animals that come with the world (real skins when the internet allows)
   if (w.mobs && w.mobs.length) {
@@ -5446,6 +5499,9 @@ function setAppMode(m) {
   ground.material = m === 'general' ? floorGrey : floorGrass;
   grid.material.opacity = m === 'general' ? 0.22 : 0.12;
   if (world.real !== (m !== 'minecraft')) world.setRealistic(m !== 'minecraft'); // a real-looking sky, except in Minecraft
+  // the block list only offers this mode's blocks
+  const bt = $('blockType'), fits = (o) => { const f = (o.dataset.for || (o.parentElement && o.parentElement.dataset.for) || '').split(' '); return !f[0] || f.includes(m); };
+  if (bt.selectedOptions[0] && !fits(bt.selectedOptions[0])) { const first = [...bt.options].find(fits); if (first) bt.value = first.value; }
 }
 // projects saved before there were modes: guess from what is in them
 const guessMode = (p) => { const t = (p.objects || []).map((o) => o.type); return t.includes('pixel') || t.includes('block') || t.includes('build') ? 'minecraft' : t.includes('blocky') ? 'roblox' : 'general'; };
@@ -5545,7 +5601,9 @@ function dropStillKeys() {
     if (list.length < 3) continue;
     const s0 = JSON.stringify(list[0]); if (!list.every((t) => JSON.stringify(t) === s0)) continue;
     unpack(nodes.get(id), list[0]);
-    for (const [f, k] of [...keys]) if (k[id]) { delete k[id]; gone++; if (!Object.keys(k).length) keys.delete(f); }
+    const enters = objects.some((o) => o.data.enters && o.joints.root === id); // (its first keyframe is when it appears: that one stays)
+    let first = true;
+    for (const f of [...keys.keys()].sort((a, b) => a - b)) { const k = keys.get(f); if (!k[id]) continue; if (enters && first) { first = false; continue; } delete k[id]; gone++; if (!Object.keys(k).length) keys.delete(f); }
   }
   if (gone) tracksDirty = true;
   return gone;
@@ -5620,7 +5678,7 @@ $('cloudFile').onclick = () => { $('cloudModal').hidden = true; saveToFile(); };
 $('btnOpen').onclick = () => $('fileProject').click();
 $('fileProject').onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  try { const data = JSON.parse(await f.text()); unlinkOnline(); await load(data); changed(); toast('📂 Project opened'); } catch (err) { console.error(err); tell('Sorry, that file could not be opened.'); }
+  try { const data = JSON.parse(await f.text()); if (!data || !Array.isArray(data.objects)) { tell('That file is not a 3D Animator project, so nothing was changed.'); return; } unlinkOnline(); await load(data); changed(); toast('📂 Project opened'); } catch (err) { console.error(err); tell('Sorry, that file could not be opened.'); }
 };
 $('btnNew').onclick = () => openStart();
 $('keyDiscard').onclick = discardHere;
@@ -5698,8 +5756,9 @@ async function exportVideo(W, H, { fadeOut = 0 } = {}) {
   const saved = state.frame, frames = totalFrames();
   editorStuff(false);
   $('renderText').textContent = sound.loaded ? '🎵 Mixing the sound…' : 'Getting ready…';
-  const audio = sound.loaded ? await sound.mix(frames / state.fps, { fadeOut }) : null;
-  const drawer = makeFrameDrawer(W, H);
+  let audio = null, drawer = null;
+  try { audio = sound.loaded ? await sound.mix(frames / state.fps, { fadeOut }) : null; drawer = makeFrameDrawer(W, H); }
+  catch (e) { if (drawer) drawer.dispose(); rendering = false; editorStuff(true); setFrame(saved); if (cloudAgain) { cloudAgain = false; saveOnline(false); } throw e; }
   const t0 = performance.now();
   const job = {
     W, H, fps: state.fps, frames, audio, pause: breathe,
@@ -5717,7 +5776,7 @@ async function exportVideo(W, H, { fadeOut = 0 } = {}) {
       try { result = await exportMP4(job); }
       catch (e) { console.warn('Fast export failed, using the slower way', e); if (!cancelRender) result = await exportRecorder(job); }
     } else result = await exportRecorder(job);
-  } finally { drawer.dispose(); rendering = false; editorStuff(true); setFrame(saved); }
+  } finally { drawer.dispose(); rendering = false; editorStuff(true); setFrame(saved); if (cloudAgain) { cloudAgain = false; saveOnline(false); } }
   if (!result) return;
   const url = URL.createObjectURL(result.blob);
   $('renderVideo').src = url; $('renderLink').href = url; lastVideo = result.blob;
@@ -5758,6 +5817,13 @@ function describeScene() {
 const aiApi = {
   find: findObj,
   async add(a) {
+    // "appear": the frame it comes into the video (hidden before, like a model brought in halfway); 0 = there from the start
+    const appear = Math.max(0, Math.round(+a.appear || 0)); addAppear = appear;
+    try { await aiApi.addNow(a, appear); } finally { addAppear = null; }
+  },
+  async addNow(a, appear) {
+    if (appear) ensureLength(appear + 1);
+    const saveKey = (f, ids) => { if (!appear) saveKeyNow(f, ids); else { for (const id of ids) { const n = nodes.get(id); if (n) putKey(appear, id, pack(n)); } tracksDirty = true; drawKeyDots(); changed(); } };
     if (a.what === 'person') { const at = a.at || [0, 0]; const o = await addPerson(new THREE.Vector3(at[0], a.y || 0, at[1]), a.name); o.root.rotation.y = deg(a.turn || 0); saveKey(0, [o.joints.root]); return; }
     // a real animal (cat, horse, bird, chicken, fish, snake, spider, bee): in General mode, or with real: true
     if (ANIMALS[a.what] && (a.real || (state.mode === 'general' && a.real !== false))) {
@@ -5782,7 +5848,7 @@ const aiApi = {
   hold(o, frame, hand, item, grip) { if (!isCharacter(o)) throw new Error(o.name + ' has no hands'); ensureLength(frame); setHold(o, frame, hand || 'R', item === 'none' ? null : item, grip); },
   wear(o, items) { if (!hasFace(o)) throw new Error(o.name + ' cannot wear things'); setWear(o, items || []); },
   remove(o) { removeObject(o); },
-  async clear() { await load({ objects: [], texturePack, mode: state.mode, realTextures: realTexOn || undefined }); }, // the project's texture pack stays
+  async clear() { const u = undoStack.slice(); await load({ objects: [], texturePack, mode: state.mode, realTextures: realTexOn || undefined }); undoStack.push(...u); updateUndoButtons(); }, // (Ctrl+Z still brings it back) // the project's texture pack stays
   place(o, frame, at, turn, size) {
     evaluate(frame);
     if (size != null && o.type !== 'light' && +size > 0) o.root.scale.setScalar(Math.max(0.01, Math.min(100, +size)));
@@ -5827,8 +5893,10 @@ const aiApi = {
   // the time of day: a number of hours (12 = midday, 0 = midnight) or 'sunrise' | 'day' | 'sunset' | 'night'
   sky(t, frame) {
     const want = typeof t === 'number' ? t : { sunrise: 6.4, morning: 9, day: 12, midday: 12, afternoon: 15.5, sunset: 17.6, evening: 19, night: 0, midnight: 0 }[String(t).toLowerCase()] ?? 12;
-    const h = want + 24 * Math.round((skyNode.position.x - want) / 24);
-    if (frame === undefined) { setSkyTime(h, { save: true }); return; }
+    if (frame !== undefined) { if (tracksDirty) rebuildTracks(); evaluate(frame); } // the sky just before that frame: time runs forward from it
+    const ref = skyNode.position.x;
+    const h = frame !== undefined && [...keys].some(([f, k]) => k.sky && f < frame) ? want + 24 * Math.ceil((ref - want - 1e-6) / 24) : want + 24 * Math.round((ref - want) / 24);
+    if (frame === undefined) { evaluate(state.frame); setSkyTime(h, { save: true }); return; }
     $('dayAnim').checked = true; skyNode.position.x = h; ensureLength(frame); saveKey(frame, ['sky']); shownTime = null; evaluate(state.frame);
   },
   world(name) {
@@ -5836,7 +5904,7 @@ const aiApi = {
     const [make, label] = n.startsWith('s') ? [lowCity, 'Sunny City'] : n.startsWith('c') || n.startsWith('br') ? [robloxCity, 'Brick City'] : n.startsWith('t') ? [town, 'Obby town'] : n.startsWith('h') ? [hugeVillage, 'Huge village'] : n.startsWith('b') ? [bigVillage, 'Big village'] : [village, 'Block village'];
     return buildWorld(make, label, true);
   },
-  light(kind, at, brightness, color) { return addLight(kind === 'spot' ? 'spot' : 'lamp').then((o) => { if (at) o.root.position.set(at[0], at[1] ?? 2.5, at[2] ?? 0); if (brightness != null) o.root.scale.setScalar(Math.max(0.005, brightness / 3)); if (color) { o.data.color = color; updateLightLook(o); } for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId))); tracksDirty = true; return o; }); },
+  light(kind, at, brightness, color) { addAppear = 0; const p = addLight(kind === 'spot' ? 'spot' : 'lamp'); p.finally(() => { addAppear = null; }).catch(() => {}); return p.then((o) => { if (at) o.root.position.set(at[0], at[1] ?? 2.5, at[2] ?? 0); if (brightness != null) o.root.scale.setScalar(Math.max(0.005, brightness / 3)); if (color) { o.data.color = color; updateLightLook(o); } for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId))); tracksDirty = true; return o; }); },
   glow(o, on = true, color, power) { o.data.glow = { on, color: color || '#ffd27a', power: power ?? 1.5, light: true }; applyGlow(o); changed(); },
   texture(o, t, faces) { const f = (o.data.faces || [null, null, null, null, null, null]).slice(); for (const i of faces || [0, 1, 2, 3, 4, 5]) f[i] = t ? { t } : null; o.data.faces = f; applyLook(o); changed(); },
   async sfx(id, frame, volume) {
@@ -6446,11 +6514,12 @@ MORE
     if (!id) throw new Error('Could not save online: ' + $('cloudState').title);
     return { saved: nm, id, note: 'From now on every change saves online by itself within a few seconds, so the person can open this project from their Start screen (on any computer) and watch it change live.' };
   },
-  import: async ({ name, data, kind = 'auto' }, who) => {
+  import: async ({ name, data, kind = 'auto', appear = 0 }, who) => {
     const bin = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
     aiBefore(); aiSay(who, 'bringing in ' + name);
     const before = new Set(objects.map((o) => o.id));
-    await handleFiles([new File([bin], name)], { kind: ['auto', 'object', 'rig'].includes(kind) ? kind : 'auto' });
+    addAppear = Math.max(0, Math.round(+appear || 0)); if (addAppear) ensureLength(addAppear + 1);
+    try { await handleFiles([new File([bin], name)], { kind: ['auto', 'object', 'rig'].includes(kind) ? kind : 'auto' }); } finally { addAppear = null; }
     const added = objects.filter((o) => !before.has(o.id)).map((o) => ({ name: o.name, joints: isCharacter(o) ? Object.keys(o.joints).filter((j) => j !== 'root') : undefined }));
     return { added, note: kind === 'rig' ? 'The person can now check the bones and press Done.' : undefined };
   },
@@ -6458,7 +6527,7 @@ MORE
     const mode = ['general', 'minecraft', 'roblox'].includes(style) ? style : 'general';
     aiBefore(); aiSay(who, 'starting a new ' + mode + ' animation');
     const make = !starter ? null : mode === 'minecraft' ? minecraftStarter : mode === 'roblox' ? robloxStarter : generalStarter;
-    await freshProject(make, mode, true);
+    const bk = aiBackup; await freshProject(make, mode, true); aiBackup = bk; $('aiUndoAll').hidden = !bk; // "Undo AI changes" still brings the old scene back
     $('cloudName').value = name || '';
     return { style: mode, things: objects.map((o) => o.name), seconds: state.seconds, note: 'New project, not saved online yet (use animator_save_project).' };
   },
@@ -6532,6 +6601,7 @@ MORE
     aiBefore();
     const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
     const r = await new AsyncFn('blocky', 'THREE', code)(window.blocky, THREE);
+    tracksDirty = true; // keyframes the script added or changed play from now on
     drawKeyDots(); updateSelUI(); changed();
     try { return JSON.parse(JSON.stringify(r === undefined ? null : r)); } catch (e) { return String(r); }
   },

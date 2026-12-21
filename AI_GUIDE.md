@@ -304,7 +304,7 @@ The API key must stay on the server, never in the page.
 
 ## Textures, glow, lights and builds (things' `data`)
 
-- `data.faces`: 6 entries for a block's faces in the order right, left, top, bottom, front, back. Each is `null` (normal look), `{ "t": "gold" }` (a built-in texture), `{ "c": "#ff0000" }` (a color) or `{ "img": "data:image/png;base64,…" }` (your picture). Uploaded models use entry 0 for the whole model.
+- `data.faces`: 6 entries for a block's faces in the order right, left, top, bottom, front, back. Each is `null` (normal look), `{ "t": "gold" }` (a built-in texture), `{ "c": "#ff0000" }` (a color) or `{ "img": "data:image/png;base64,…" }` (your picture). Uploaded models use entry 0 for the whole model. Built-in textures are per mode: General uses realistic photo textures from Poly Haven (`real:<name>`, files in `assets/textures/real/`, CC0); Minecraft uses the pixel block textures; Roblox uses `studs`, `plastic*`, `smooth`, `neon` and the Roblox-style materials `rb*` drawn in `js/textures.js`. The texture panel only shows the open mode's textures.
 - `data.glow`: `{ on, color, power (0–5), light (true = a real light inside lights up things nearby) }`. Works on any thing.
 - Lights are things with `type: "light"`, `data.kind` `lamp` or `spot`, `data.color`, `data.range`. Their **brightness is their size** (scale × 3 = brightness 0–10), so it is saved on keyframes and can flicker or fade. Spotlights shine along their local −Y (aim with Turn).
 - Builds are things with `type: "build"`: many blocks that move as one (houses, trees…). `data.blocks` entries: `[x, y, z, texture]`, `[x, y, z, texture, sx, sy, sz]` or `["fill", x0, y0, z0, x1, y1, z1, texture, height]`; `data.lights`: `[[x, y, z, color, brightness, reach]]`. See `js/worlds.js`.
@@ -387,6 +387,8 @@ Shows by itself on the first visit (then `localStorage['blocky-tour-done'] = '1'
 ## Rigs, controls and helpers for scripts
 
 - `{"do":"add","what":"person"}` adds the smooth Person (a 5-finger-ready human rig). In General mode `what` cat/horse/bird/chicken/fish/snake/spider/bee adds the real animal (`"real": false` gives the blocky one).
+
+- **Bringing something in partway** (like a model added halfway through): add `"appear": FRAME` to `add` (or to `animator_import`). It stays hidden before that frame and appears where it was placed, at its first keyframe. Without it, the thing is there from the start. Dragging its first keyframe on the timeline moves the moment it appears.
 - `blocky.reach(obj, 'handL' | 'handR' | 'footL' | 'footR' | ..., [x, y, z])` bends the arm or leg so the hand or foot reaches that point (two-bone IK) and saves a key.
 - `blocky.controls(obj)` lists the controls of a rigged character (root arrows, IK boxes, rings).
 - `blocky.lookFrom([x, y, z], [x, y, z])` moves the working view (not the video camera).

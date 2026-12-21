@@ -122,6 +122,8 @@ this section explains how to use it well.
 {"do":"clear"}
 ```
 
+- **Bringing something in partway** (like a model added halfway through): add `"appear": FRAME` to `add` (or to `animator_import`). It stays hidden before that frame and appears where it was placed, at its first keyframe. Without it, the thing is there from the start. Dragging its first keyframe on the timeline moves the moment it appears.
+
 - Give every character a short, clear name. Later commands find it by `"who"`.
 - `clear` removes everything. **Never use it on a scene the person made** unless they asked for a fresh start.
 - `wear` puts hair and accessories on Roblox people; `hold` puts an item in a hand (see `animator_help`).
@@ -242,6 +244,7 @@ look alive. `talk` moves the mouth for that many seconds.
 {"do":"texture","who":"My block","texture":"gold"}
 ```
 
+- Textures belong to a mode. General: realistic photos (`real:red_brick`, `real:leafy_grass`, `real:oak_veneer_01`, `real:marble_01`…). Minecraft: pixel blocks (`gold`, `planks`, `stone`…). Roblox: plastic and Roblox-style materials (`studs`, `plasticRed`, `rbBrick`, `rbDiamondPlate`…). `animator_help` lists them all.
 - `length` first, always. Make it a little longer than the last action.
 - Worlds: `village`, `big` (a big village with houses you can walk into), `huge` (a very big Minecraft village),
   `town` (bright Roblox obby town), `city` (big Roblox city with enterable buildings). Big worlds take a few seconds

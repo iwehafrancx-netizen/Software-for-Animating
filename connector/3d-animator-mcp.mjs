@@ -26,7 +26,7 @@ import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '1.3.1';
+const VERSION = '1.3.2';
 const APP_URL = (process.env.ANIMATOR_URL || 'https://3d-animator.iwehafrancx.workers.dev/').replace(/\/?$/, '/');
 const FIRST_PORT = +process.env.ANIMATOR_PORT || 47833;
 const PORTS = [FIRST_PORT, FIRST_PORT + 1, FIRST_PORT + 2];
@@ -257,12 +257,13 @@ const TOOLS = [
     inputSchema: obj({
       path: { type: 'string', description: 'Full path of the file on this computer.' },
       kind: { type: 'string', enum: ['auto', 'object', 'rig'], description: 'auto = rig people and animals by itself (default), object = does not bend, rig = rig and let the person check the bones.' },
+      appear: { type: 'integer', description: 'Frame it comes into the video: hidden before this frame, then it appears where it was placed (its first keyframe). Leave out or 0 = there from the start.' },
     }, ['path']),
     run: async (a) => {
       const p = path.resolve(a.path.replace(/^~(?=$|[\\/])/, os.homedir()));
       const st = fs.statSync(p); if (st.size > 80 * 1024 * 1024) throw new Error('That file is bigger than 80 MB.');
       const data = fs.readFileSync(p).toString('base64');
-      return [text(await ask('import', { name: path.basename(p), data, kind: a.kind || 'auto' }, 300000))];
+      return [text(await ask('import', { name: path.basename(p), data, kind: a.kind || 'auto', appear: a.appear || 0 }, 300000))];
     },
   },
   {

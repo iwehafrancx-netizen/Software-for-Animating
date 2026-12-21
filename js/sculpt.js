@@ -275,7 +275,7 @@ export function createSculpt({ toast = () => {}, ask = async () => true, onUse =
 
   // ---- undo: whole copies of the shapes and their colours ----
   const undoStack = [], redoStack = [];
-  const snapshot = () => pieces.map((p) => ({ geo: p.geometry, adj: p.userData.adj, src: p.userData.src, base: p.userData.base, painted: p.userData.painted, pos: p.geometry.attributes.position.array.slice(), col: p.geometry.attributes.color.array.slice(), m: p.matrix.clone(), p }));
+  const snapshot = () => pieces.map((p) => { p.updateMatrix(); return { geo: p.geometry, adj: p.userData.adj, src: p.userData.src, base: p.userData.base, painted: p.userData.painted, pos: p.geometry.attributes.position.array.slice(), col: p.geometry.attributes.color.array.slice(), m: p.matrix.clone(), p }; });
   function pushUndo() { undoStack.push(snapshot()); if (undoStack.length > 30) undoStack.shift(); redoStack.length = 0; }
   function restore(snap) {
     for (const p of [...pieces]) if (!snap.some((s) => s.p === p)) { scene.remove(p); }
@@ -734,6 +734,7 @@ export function createSculpt({ toast = () => {}, ask = async () => true, onUse =
   function save() {
     if (edit) return; // sculpting a model from the scene: nothing is kept until Done
     clearTimeout(saveTimer);
+    for (const p of pieces) p.updateMatrix(); // (the window may be closed, so the drawing loop has not done it)
     saveTimer = setTimeout(() => idbPut({
       v: 2, pieces: pieces.map((p) => ({ kind: p.userData.kind, name: p.userData.name, color: p.userData.color, m: p.matrix.toArray(), pos: b64(p.geometry.attributes.position.array), col: b64(p.geometry.attributes.color.array), base: b64(p.userData.base), idx: b64(p.geometry.index.array), big: p.geometry.index.array instanceof Uint32Array })),
     }), 600);

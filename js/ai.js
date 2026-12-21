@@ -16,6 +16,7 @@ ADD THINGS
    (in General mode cat horse bird chicken fish snake spider bee are real-looking animals; add "real":true or false to choose)
 {"do":"add","what":"build","name":"Arrow","blocks":[[0,0,0,"planks",0.06,0.06,0.6]],"at":[0,0]}   many blocks as one thing ([x,y,z,texture,sx,sy,sz])
 {"do":"add","what":"block","block":"stone","at":[3,-2]}      block: grass dirt stone planks log sand brick leaves
+{"do":"add","what":"person","name":"Mia","at":[2,0],"appear":90}   appear: comes into the video at frame 90 (hidden before)
 {"do":"wear","who":"Noob","items":["baconHair","shades"]}   items (the full list it wears): baconHair hair longHair ponytail spiky afro pigtails bun mohawk curly sideFringe guestCap hood hardHat crown beanie topHat cowboyHat witchHat partyHat pirateHat shades roundGlasses eyePatch headphones catEars bunnyEars horns halo cape goldChain toolBelt wings batWings backpack swordOnBack scarf bowTie
 {"do":"hold","who":"Steve","frame":30,"item":"diamond_sword","hand":"R","grip":"forward"}   "item":"none" = empty hand
    items: diamond_sword iron_sword wooden_sword diamond_pickaxe bow arrow stick bread cookie carrot potato emerald apple diamond iron_ingot banHammer laserSword plug wrapper
@@ -82,6 +83,12 @@ LIGHTS AND LOOKS
    textures: grassTop grassSide dirt stone cobble planks logSide logTop leaves sand brick glass water lava snow ice obsidian gold iron diamond bookshelf
              woolWhite woolRed woolBlue woolGreen woolYellow woolPink woolBlack studs plasticRed plasticBlue plasticGreen plasticYellow plasticOrange
              plasticPurple plasticPink plasticWhite plasticBlack plasticBrown smooth concrete metal neon neonRed lantern path farmland crops
+   Pick textures that fit the mode: Minecraft = the pixel ones above (not plastic); Roblox = studs, plastic*, smooth, neon, glass and the
+   Roblox-style materials rbWood rbPlanks rbBrick rbConcrete rbCobble rbGrass rbSand rbSlate rbMarble rbGranite rbDiamondPlate rbRust rbFabric rbIce rbPebble rbFoil;
+   General = realistic photo textures: real:leafy_grass real:sparse_grass real:forrest_ground_01 real:brown_mud_leaves_01 real:dirt_floor real:sand_01
+   real:gravel_floor real:rock_face_03 real:snow_02 real:red_brick real:stone_wall real:cobblestone_floor_04 real:asphalt_02 real:concrete_floor_worn_001
+   real:grey_plaster real:beige_wall_001 real:weathered_brown_planks real:laminate_floor_02 real:oak_veneer_01 real:bark_brown_02 real:interior_tiles
+   real:marble_01 real:roof_slates_03 real:ceramic_roof_01 real:metal_plate real:rusty_metal_02 real:corrugated_iron real:denmin_fabric_02 real:brown_leather
 `;
 
 export function buildPrompt(request, scene) {

@@ -8,7 +8,7 @@
 //   Uploaded models use entry 0 for the whole model.
 // data.glow: { on, color, power (0–5), light (true = lights up things nearby) }
 import * as THREE from 'three';
-import { tex, blockMaterials, canvasTexture, SEE_THROUGH, SELF_LIT } from './textures.js';
+import { tex, blockMaterials, canvasTexture, SEE_THROUGH, SELF_LIT, textureThumb } from './textures.js';
 
 export const FACE_NAMES = ['Right', 'Left', 'Top', 'Bottom', 'Front', 'Back'];
 
@@ -98,10 +98,10 @@ export function applyGlow(obj) {
 
 // a small picture of a face's look (for the face buttons)
 export function faceThumb(spec, fallbackTex) {
-  if (!spec) return fallbackTex ? tex(fallbackTex).image.toDataURL() : '';
+  if (!spec) return fallbackTex ? textureThumb(fallbackTex) : '';
   if (spec.img) return spec.img;
   if (spec.c) { const c = document.createElement('canvas'); c.width = c.height = 4; const g = c.getContext('2d'); g.fillStyle = spec.c; g.fillRect(0, 0, 4, 4); return c.toDataURL(); }
-  return tex(spec.t).image.toDataURL();
+  return textureThumb(spec.t);
 }
 
 // shrink a big uploaded picture so the project file stays small

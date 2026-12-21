@@ -42,7 +42,7 @@ function matchNames(list) {
   return { J, roblox: isRobloxNames(names) };
 }
 
-const isCharacter = (J) => J.head && ((J.legL && J.legR) || (J.armL && J.armR));
+const isCharacter = (J) => J.head && ((J.armL && J.armR) || (J.legL && J.legR && J.body));
 const MAIN = ['body', 'head', 'armL', 'forearmL', 'armR', 'forearmR', 'legL', 'shinL', 'legR', 'shinR'];
 
 // Bounding box of a piece, not counting other joints inside it
@@ -227,7 +227,7 @@ function alignLimbs(J, F) {
 export function scanModel(model, info = {}) {
   model.updateWorldMatrix(true, true); // (with its parents, so every size below is measured the same way)
   const bones = []; const named = [];
-  model.traverse((o) => { if (o.isBone) bones.push(o); else if (o !== model && o.name) named.push(o); });
+  model.traverse((o) => { if (o.isBone) { if (!/(^|[^a-z])(ik|pole|target)([^a-z]|$)/i.test(o.name)) bones.push(o); } else if (o !== model && o.name) named.push(o); });
 
   let res = null;
   const animalish = looksLikeAnimal(model);
@@ -235,7 +235,8 @@ export function scanModel(model, info = {}) {
   const animalWords = /\b(tail|wing|wings|fin|paw|hoof|hind|flipper|beak|antenna)\b/.test(allNames) || /tail|wing|paw|hoof/.test(allNames);
   // long, low models with animal words: try the animal scan first
   // (a person with arms stretched out is wide too: when the bone or piece names say "person", trust them)
-  const personNames = (bones.length >= 4 && isCharacter(matchNames(bones).J)) || (named.length >= 4 && isCharacter(matchNames(named.filter((o) => !o.isBone)).J));
+  const shapeJ = bones.length >= 8 && !isCharacter(matchNames(bones).J) ? humanByShape(bones, new THREE.Box3().setFromObject(model)) : null;
+  const personNames = !!shapeJ || (bones.length >= 4 && isCharacter(matchNames(bones).J)) || (named.length >= 4 && isCharacter(matchNames(named.filter((o) => !o.isBone)).J));
   if (!info.peopleOnly && (animalWords || (animalish && !personNames))) {
     const a = scanAnimal(model, bones, named);
     if (a) return a;
@@ -244,6 +245,7 @@ export function scanModel(model, info = {}) {
   if (bones.length >= 4) {
     const { J, roblox } = matchNames(bones);
     if (isCharacter(J)) res = { mode: 'bones', J, roblox };
+    else if (shapeJ) res = { mode: 'bones', J: shapeJ, roblox: false };
   }
   // b) named pieces
   if (!res && named.length >= 4) {
@@ -603,6 +605,34 @@ function sliceLong(islands, all) {
 export const ANIMAL_LABEL = { quad: '🐾 Four-legged animal', bird: '🐦 Bird', fish: '🐟 Fish', snake: '🐍 Snake', spider: '🕷️ Spider', insect: '🐝 Insect' };
 const qFacing = (fwd) => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(fwd.x, fwd.z));
 
+const isAncestor = (a, b) => { for (let p = b.parent; p; p = p.parent) if (p === a) return true; return false; };
+// FIX 3: a person whose bone names we don't know: 2 chains go down to the floor from the hips,
+// one chain goes up to a chest where 2 chains go sideways (arms) and 1 goes up (head)
+export function humanByShape(bones, all) {
+  const kids = (b) => b.children.filter((c) => c.isBone);
+  const H = all.max.y - all.min.y || 1, ground = all.min.y;
+  const hubs = bones.filter((b) => kids(b).length >= 3).sort(byDepth);
+  if (hubs.length < 2) return null;
+  const hip = hubs[0], hp = wpos(hip);
+  const chest = hubs.find((b) => b !== hip && isAncestor(hip, b) && wpos(b).y > hp.y);
+  if (!chest) return null;
+  const chainFrom = (b) => { const c = [b]; while (kids(b).length === 1) { b = kids(b)[0]; c.push(b); } return c; };
+  const legs = kids(hip).filter((k) => !isAncestor(k, chest) && k !== chest).map(chainFrom)
+    .filter((c) => wpos(c[c.length - 1]).y < hp.y - (hp.y - ground) * 0.5);
+  if (legs.length !== 2) return null;
+  const cp = wpos(chest);
+  const up = kids(chest).map(chainFrom);
+  const head = up.reduce((a, b) => (wpos(a[a.length - 1]).y >= wpos(b[b.length - 1]).y ? a : b));
+  const arms = up.filter((c) => c !== head && Math.abs(wpos(c[c.length - 1]).x - cp.x) > H * 0.08);
+  if (arms.length !== 2 || wpos(head[head.length - 1]).y <= cp.y) return null;
+  const spine = []; for (let b = chest; b && b !== hip; b = b.parent) spine.unshift(b);
+  const J = { body: spine[0] || chest, head: head[head.length - 1] };
+  const sideOf = (c) => (wpos(c[c.length - 1]).x >= hp.x ? 'L' : 'R'); // glTF faces +z: its left is +x
+  if (sideOf(legs[0]) === sideOf(legs[1]) || sideOf(arms[0]) === sideOf(arms[1])) return null;
+  for (const c of legs) { const S = sideOf(c); J['leg' + S] = c[0]; if (c[1]) J['shin' + S] = c[1]; if (c[2]) J['foot' + S] = c[2]; }
+  for (let c of arms) { const S = sideOf(c); if (c.length >= 4) c = c.slice(c.length - 3); J['arm' + S] = c[0]; if (c[1]) J['forearm' + S] = c[1]; if (c[2]) J['hand' + S] = c[2]; }
+  return J;
+}
 // bones with names we don't know: read the skeleton's shape (legs reach the ground, the head is at the front…)
 function bonesByShape(bones, all) {
   const kids = (b) => b.children.filter((c) => c.isBone);
@@ -615,8 +645,11 @@ function bonesByShape(bones, all) {
   const follow = (start, from) => { const chain = [start]; let b = start; while (kids(b).length === 1) { b = kids(b)[0]; chain.push(b); } branches.push({ chain, from, end: b }); for (const k of kids(b)) if (kids(b).length > 1) follow(k, b); };
   for (const k of kids(hub)) follow(k, hub);
   const hp = wpos(hub);
+  // FIX 1: other root bones (back legs / tail parented to the Armature, not to a bone) also hang off the hips
+  for (const r of bones) if (r !== hub && !(r.parent && r.parent.isBone) && !isAncestor(r, hub)) follow(r, hub);
   const info = branches.map((br) => { const a = wpos(br.chain[0]), e = wpos(br.end); return { ...br, a, e, d: e.clone().sub(a) }; });
-  const legs = info.filter((b) => b.e.y < ground + H * 0.2 && b.d.y < 0);
+  // FIX 2: a glTF bone has no tail, so the last bone's head is above the floor: compare with the hip height instead
+  const legs = info.filter((b) => b.e.y < hp.y - (hp.y - ground) * 0.5 && b.d.y < 0);
   const others = info.filter((b) => !legs.includes(b) && b.chain.length);
   if (!others.length && !legs.length) return null;
   // long horizontal direction: from the hips to the end of the longest non-leg branch that is highest = head
@@ -631,7 +664,7 @@ function bonesByShape(bones, all) {
   const tailB = ends.filter((x) => x !== headB && x.dir.dot(fwd) < 0).sort((a, b) => b.b.chain.length - a.b.chain.length)[0];
   if (tailB) { J.tail = tailB.b.chain[0]; if (tailB.b.chain.length > 2) J.tail2 = tailB.b.chain[Math.floor(tailB.b.chain.length / 2)]; }
   const sides = ends.filter((x) => x !== headB && x !== tailB && Math.abs(x.dir.dot(leftV)) > x.dir.length() * 0.6);
-  const legList = legs.map((b) => ({ side: b.a.clone().sub(hp).dot(leftV) >= 0 ? 'L' : 'R', end: null, num: null, top: b.chain[0], lower: b.chain[1] || null }));
+  const legList = legs.map((b) => ({ side: b.e.clone().sub(hp).dot(leftV) >= 0 ? 'L' : 'R', end: null, num: null, top: b.chain[0], lower: b.chain[1] || null }));
   const per = Math.max(legList.filter((l) => l.side === 'L').length, legList.filter((l) => l.side === 'R').length);
   for (const x of sides) { const S = x.dir.dot(leftV) > 0 ? 'L' : 'R'; const k = per ? 'wing' : 'fin'; if (!J[k + S]) J[k + S] = x.b.chain[0]; }
   return { J, legs: legList, fwd };
