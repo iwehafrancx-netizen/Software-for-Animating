@@ -642,7 +642,7 @@ async function takeOutBlock() {
   const b = await addObject('block', { blockType: p.t, name: bkName(p.t) + ' block' }, null, false);
   b.root.position.copy(at); b.root.quaternion.copy(obj.root.quaternion).multiply(p.q); b.root.scale.copy(p.s).multiply(obj.root.scale);
   for (const pp of b.parts) restPose.set(pp.nodeId, pack(nodes.get(pp.nodeId)));
-  for (const k of keys.values()) k[b.joints.root] = pack(b.root);
+  for (const k of poseKeys()) k[b.joints.root] = pack(b.root);
   selectNode(b.joints.root); tracksDirty = true; changed();
   toast('✋ The block is on its own now: move it and save poses to animate it');
 }
@@ -660,7 +660,7 @@ async function splitBuild() {
     b.root.quaternion.copy(obj.root.quaternion).multiply(new THREE.Quaternion().setFromAxisAngle(UP, turn * Math.PI / 180));
     b.root.scale.set(sx, sy, sz).multiply(obj.root.scale);
     restPose.set(b.joints.root, pack(b.root));
-    for (const k of keys.values()) k[b.joints.root] = pack(b.root);
+    for (const k of poseKeys()) k[b.joints.root] = pack(b.root);
     made.push(b);
   }
   const plants = list.filter((e) => e[3][0] === '+');
@@ -913,7 +913,7 @@ async function addRealPerson(id = null, pos = null, name = null, select = true) 
     obj.data = { ...obj.data, armature: { ...armature, ...rig } };
     await rebuildModelObj(obj);
     for (const p of obj.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
-    for (const k of keys.values()) for (const p of obj.parts) k[p.nodeId] = pack(nodes.get(p.nodeId));
+    for (const k of poseKeys()) for (const p of obj.parts) k[p.nodeId] = pack(nodes.get(p.nodeId));
     tracksDirty = true;
   }
   return obj;
@@ -1140,7 +1140,7 @@ function spawnSpot() {
   const from = Math.max(0, p.y) + 2; p.y = 0;
   const gap = (o) => (o.type === 'mob' && o.data.mob === 'golem') ? 2 : o.type === 'build' ? 0 : 1.2;
   for (let i = 0; i < 40 && objects.some((o) => o.root.position.distanceTo(p) < gap(o)); i++) p.x += 1;
-  p.y = surfaceAt(p.x, p.z, from); // stands on the floor, the table, the hill… under it
+  if (snapOn) p.y = surfaceAt(p.x, p.z, from); // with 🧲 on: stands on the floor, the table, the hill… under it
   return p;
 }
 
@@ -1149,7 +1149,7 @@ function spawnSpot() {
 // that characters and things stand on, like Blender's "snap to face". Used when adding, dragging,
 // walking a path, ready-made moves that go forward and the AI's "place".
 // ===========================================================================
-let snapOn = true; try { snapOn = localStorage.getItem('animator-snap') !== '0'; } catch (e) { /* private mode */ }
+let snapOn = false; try { snapOn = localStorage.getItem('animator-snap2') === '1'; } catch (e) { /* private mode */ } // off until you press 🧲
 const downRay = new THREE.Raycaster(); downRay.far = 1000;
 const DOWN = new THREE.Vector3(0, -1, 0);
 // what can be stood on: not characters, lights or the camera (and not the things in "except")
@@ -1174,7 +1174,7 @@ function surfaceAt(x, z, fromY = 1000, except = null) {
 }
 // how high a character or thing can step up onto (a stair, a pavement), from its own size
 function stepUp(o) { return Math.max(0.35, 0.45 * (o.k || 1) * (o.root.scale.y || 1)); }
-function setSnap(v) { snapOn = v; try { localStorage.setItem('animator-snap', v ? '1' : '0'); } catch (e) { /* ignore */ } $('snapBtn').classList.toggle('on', v); }
+function setSnap(v) { snapOn = v; try { localStorage.setItem('animator-snap2', v ? '1' : '0'); } catch (e) { /* ignore */ } $('snapBtn').classList.toggle('on', v); }
 
 // ===========================================================================
 // Animation: saved poses on frames, frames in between filled in
@@ -2036,7 +2036,7 @@ function stopPathDrawing() {
 }
 function addPathPoint() {
   const o = objectById(drawingPath); if (!o) return;
-  const hit = raycaster.intersectObjects(surfaceMeshes(o), false)[0];
+  const hit = raycaster.intersectObjects(snapOn ? surfaceMeshes(o) : [ground, ...objects.filter((b) => b.type === 'block' || b.type === 'build').flatMap((b) => b.root.children.filter((m) => m.isMesh))], false)[0];
   if (!hit) return;
   o.data.path.push([+hit.point.x.toFixed(3), +Math.max(0, hit.point.y).toFixed(3), +hit.point.z.toFixed(3)]);
   drawPath(); updatePathInfo();
@@ -2554,7 +2554,8 @@ function drawKeyDots() {
   for (const m of allMarks()) {
     const d = document.createElement('div');
     const on = selMark && selMark.type === m.type && selMark.f === m.f && selMark.obj === m.obj;
-    d.className = 'mark ' + m.type + (on ? ' on' : ''); d.textContent = m.type === 'cut' ? '✂️' : m.type === 'sky' ? skyIcon(m.f) : '🎨';
+    d.className = 'mark ' + m.type + (on ? ' on' : '');
+    if (m.type === 'cut') d.textContent = '\u2702\uFE0E'; else if (m.type === 'sky') d.innerHTML = skyIcon(m.f) === '🌙' ? MOON_SVG : SUN_SVG;
     d.style.left = pct(m.f) + '%'; d.dataset.f = m.f; d.dataset.type = m.type; if (m.obj) d.dataset.obj = m.obj;
     d.title = (m.type === 'cut' ? 'Camera cut on frame ' + m.f : m.type === 'sky' ? skyIcon(m.f) + ' Sky: ' + world.label(keys.get(m.f).sky[0]) + ' on frame ' + m.f : '🎨 ' + (objectById(m.obj) || {}).name + "'s skin changes on frame " + m.f) + ' — drag to move it · click it, then Delete to remove it';
     el.appendChild(d);
@@ -2567,12 +2568,14 @@ function drawKeyDots() {
   updateTimelineUI();
 }
 // every camera cut and skin change on the timeline
+const SUN_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="4.5" fill="currentColor"/><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1"/></svg>';
+const MOON_SVG = '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M20.5 14.6A8.6 8.6 0 0 1 9.4 3.5a8.6 8.6 0 1 0 11.1 11.1z"/></svg>';
 let selMark = null, markDrag = null;
 function allMarks() {
   const out = [];
   for (const [f, k] of keys) if (isCut(k) && f < totalFrames()) out.push({ type: 'cut', f });
   for (const [f, k] of keys) if (k.sky && f < totalFrames()) out.push({ type: 'sky', f });
-  for (const o of objects) for (const [f] of o.data.skinKeys || []) if (f < totalFrames()) out.push({ type: 'skin', f, obj: o.id });
+  for (const o of skinObjs()) for (const [f] of o.data.skinKeys || []) if (f < totalFrames()) out.push({ type: 'skin', f, obj: o.id });
   return out;
 }
 // move one cut or skin change from frame "from" to frame "to"
@@ -3504,7 +3507,7 @@ async function addArmature(type) {
   const obj = await addObject('armature', data, null, false);
   if (frame) frame.decompose(obj.root.position, obj.root.quaternion, obj.root.scale); else obj.root.position.copy(spawnSpot());
   for (const p of obj.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
-  for (const k of keys.values()) for (const p of obj.parts) k[p.nodeId] = pack(nodes.get(p.nodeId));
+  for (const k of poseKeys()) for (const p of obj.parts) k[p.nodeId] = pack(nodes.get(p.nodeId));
   tracksDirty = true; changed();
   startBoneEdit(obj, true);
   toast(target ? '🦴 Bones put inside ' + target.name + '. Fix any point, press Done, then join them (Ctrl+G).' : '🦴 Bones added. Move them into your object, fix the points, press Done.');
@@ -4654,7 +4657,7 @@ async function duplicate() {
     o.parts.forEach((p, i) => { const src = nodes.get(p.nodeId), dst = c.parts[i] && nodes.get(c.parts[i].nodeId); if (dst) unpack(dst, pack(src)); });
     c.root.position.x += 1.2;
     for (const p of c.parts) restPose.set(p.nodeId, restPose.get(o.parts.find((q) => q.label === p.label)?.nodeId) || pack(nodes.get(p.nodeId)));
-    for (const k of keys.values()) for (const p of c.parts) k[p.nodeId] = pack(nodes.get(p.nodeId));
+    for (const k of poseKeys()) for (const p of c.parts) k[p.nodeId] = pack(nodes.get(p.nodeId));
     made.push(c.id);
   }
   tracksDirty = true; selectMany(made); changed(); toast('➕ Copied');
@@ -4670,7 +4673,7 @@ async function addAndPlace(type, data, pos = null) {
   const obj = await addObject(type, data);
   obj.root.position.copy(spot);
   for (const p of obj.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
-  for (const k of keys.values()) for (const p of obj.parts) k[p.nodeId] = pack(nodes.get(p.nodeId));
+  for (const k of poseKeys()) for (const p of obj.parts) k[p.nodeId] = pack(nodes.get(p.nodeId));
   tracksDirty = true; changed();
   return obj;
 }
@@ -4748,7 +4751,7 @@ async function addRealAnimal(m, pos = null) {
     obj.data = { ...obj.data, armature: { ...armature, points } };
     await rebuildModelObj(obj);
     for (const p of obj.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
-    for (const k of keys.values()) for (const p of obj.parts) k[p.nodeId] = pack(nodes.get(p.nodeId));
+    for (const k of poseKeys()) for (const p of obj.parts) k[p.nodeId] = pack(nodes.get(p.nodeId));
     tracksDirty = true;
   }
   toast('🐾 ' + A.name + ' added with real bones. Use the moves on the right, or the 🎯 controls.');
@@ -5170,6 +5173,8 @@ function updateDial() {
   $('dayDial').setAttribute('aria-valuetext', world.label(h));
 }
 const skyKeyed = () => [...keys.values()].some((k) => k.sky);
+// the keyframes that hold poses (not the frames that only mark the sky)
+function poseKeys() { return [...keys.values()].filter((k) => Object.keys(k).some((id) => id !== 'sky')); }
 // the picture of a sky mark: ☀️ day, 🌅 sunrise / sunset, 🌙 night
 function skyIcon(f) { const k = keys.get(f); const h = k && k.sky ? ((k.sky[0] % 24) + 24) % 24 : 12; return world.isNight(h) ? '🌙' : (h < 8 || h > 16.5) ? '🌅' : '☀️'; }
 function setSkyTime(h, { save = false } = {}) {
@@ -5324,7 +5329,7 @@ async function buildWorld(make, label, noQuestion = false) {
   worldBusy = true;
   try { await fillWorld(w); } finally { worldBusy = false; }
   showPlaces(w.places);
-  setSkyTime(w.time, { save: true });
+  if ($('dayAnim').checked) setSkyTime(w.time, { save: true }); else setSkyTime(w.time);
   editCam.position.fromArray(w.camera.edit); orbit.target.fromArray(w.camera.target); orbit.update();
   shotCam.position.fromArray(w.camera.shot); shotCam.lookAt(new THREE.Vector3(...w.camera.look));
   for (const k of keys.values()) if (k.camera) k.camera = pack(shotCam);
@@ -5340,7 +5345,7 @@ async function fillWorld(w) {
     const o = await addObject(t.type, t.data ? { name: t.name, ...t.data } : { name: t.name, blocks: t.blocks, lights: t.lights }, null, false);
     o.root.position.fromArray(t.at); if (t.rot) o.root.rotation.y = t.rot;
     for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
-    for (const k of keys.values()) k[o.joints.root] = pack(o.root);
+    for (const k of poseKeys()) k[o.joints.root] = pack(o.root);
   }
   // move the characters onto the middle of the world, side by side
   objects.filter(isCharacter).forEach((o, i, all) => {
@@ -5362,7 +5367,7 @@ async function fillWorld(w) {
       const o = await addObject('mob', d, null, false);
       o.root.position.fromArray(at); o.root.rotation.y = ((turn || 0) * Math.PI) / 180;
       for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
-      for (const k of keys.values()) k[o.joints.root] = pack(o.root);
+      for (const k of poseKeys()) k[o.joints.root] = pack(o.root);
     }
   }
   // the people that come with the world (Roblox guys in their outfits)
@@ -5372,7 +5377,7 @@ async function fillWorld(w) {
       const o = await addObject('blocky', { name, ...(outfitPictures(outfit) || {}) }, null, false);
       o.root.position.fromArray(at); o.root.rotation.y = turn || 0;
       for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
-      for (const k of keys.values()) k[o.joints.root] = pack(o.root);
+      for (const k of poseKeys()) k[o.joints.root] = pack(o.root);
     }
   }
   // real low-poly people (rigged, with hair and clothes)
@@ -5382,7 +5387,7 @@ async function fillWorld(w) {
       const o = await addRealPerson(id, null, null, false).catch(() => null); if (!o) continue;
       o.root.position.fromArray(at); o.root.rotation.y = turn || 0;
       for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId)));
-      for (const k of keys.values()) k[o.joints.root] = pack(o.root);
+      for (const k of poseKeys()) k[o.joints.root] = pack(o.root);
     }
   }
 }
@@ -5801,7 +5806,7 @@ const aiApi = {
     const [make, label] = n.startsWith('s') ? [lowCity, 'Sunny City'] : n.startsWith('c') || n.startsWith('br') ? [robloxCity, 'Brick City'] : n.startsWith('t') ? [town, 'Obby town'] : n.startsWith('h') ? [hugeVillage, 'Huge village'] : n.startsWith('b') ? [bigVillage, 'Big village'] : [village, 'Block village'];
     return buildWorld(make, label, true);
   },
-  light(kind, at, brightness, color) { return addLight(kind === 'spot' ? 'spot' : 'lamp').then((o) => { if (at) o.root.position.set(at[0], at[1] ?? 2.5, at[2] ?? 0); if (brightness != null) o.root.scale.setScalar(Math.max(0.005, brightness / 3)); if (color) { o.data.color = color; updateLightLook(o); } for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId))); for (const k of keys.values()) k[o.joints.root] = pack(o.root); tracksDirty = true; return o; }); },
+  light(kind, at, brightness, color) { return addLight(kind === 'spot' ? 'spot' : 'lamp').then((o) => { if (at) o.root.position.set(at[0], at[1] ?? 2.5, at[2] ?? 0); if (brightness != null) o.root.scale.setScalar(Math.max(0.005, brightness / 3)); if (color) { o.data.color = color; updateLightLook(o); } for (const p of o.parts) restPose.set(p.nodeId, pack(nodes.get(p.nodeId))); for (const k of poseKeys()) k[o.joints.root] = pack(o.root); tracksDirty = true; return o; }); },
   glow(o, on = true, color, power) { o.data.glow = { on, color: color || '#ffd27a', power: power ?? 1.5, light: true }; applyGlow(o); changed(); },
   texture(o, t, faces) { const f = (o.data.faces || [null, null, null, null, null, null]).slice(); for (const i of faces || [0, 1, 2, 3, 4, 5]) f[i] = t ? { t } : null; o.data.faces = f; applyLook(o); changed(); },
   async sfx(id, frame, volume) {
